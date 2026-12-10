@@ -445,13 +445,13 @@ export function lookupQrTarget(rawCode: string): {
     }
   }
 
-  // 2. FMS-MHKN-* Daily Checklist / PPM QR
-  if (/^FMS-MHKN-/i.test(code)) {
+  // 2. FMS-MHKN-* Daily Checklist or FMS-PPM* Panel/HVAC QR
+  if (/^FMS-MHKN-/i.test(code) || /^FMS-PPM[\|\-]/i.test(code)) {
     return {
       kind: 'ppm',
-      title: `Checklist / PPM: ${code}`,
-      subtitle: 'Langsung membuka formulir inspeksi sistem terkait.',
-      targetUrl: `${window.location.pathname}?ppm_qr=${encodeURIComponent(code)}`,
+      title: `QR Unit / Checklist: ${code.split('\n')[0]}`,
+      subtitle: 'Langsung membuka detail unit atau formulir inspeksi sistem terkait.',
+      targetUrl: `${window.location.pathname}?ppm_qr=${encodeURIComponent(code.split('\n')[0])}`,
     };
   }
 
