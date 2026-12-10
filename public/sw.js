@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fms-mhkn-shell-v4';
+const CACHE_NAME = 'fms-mhkn-shell-v5';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -53,7 +53,7 @@ self.addEventListener('fetch', (event) => {
   // Navigation requests: network-first with cached index.html fallback (works offline in basement!)
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
@@ -64,10 +64,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Core app bundle: network-first so bug fixes apply immediately on reload, with offline cache fallback
+  // Core app bundle: network-first (no-cache) so updates apply immediately on reload, with offline cache fallback
   if (url.pathname.endsWith('/legacy/app.js') || url.pathname.endsWith('/legacy/app.css')) {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((networkRes) => {
           if (networkRes && networkRes.status === 200) {
             const copy = networkRes.clone();
