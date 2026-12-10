@@ -1,0 +1,179 @@
+import { getGasApiUrl, SESSION_TOKEN_STORAGE_KEY } from '../config/api';
+
+interface RpcResponse<T = unknown> {
+  ok: boolean;
+  result?: T;
+  error?: string;
+  authError?: boolean;
+}
+
+type SuccessCallback = (result: unknown, userObject?: unknown) => void;
+type FailureCallback = (error: Error, userObject?: unknown) => void;
+
+export function getStoredSessionToken(): string {
+  try {
+    return (sessionStorage.getItem(SESSION_TOKEN_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredSessionToken(token: string): void {
+  try {
+    const cleaned = token.trim();
+    if (cleaned) {
+      sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, cleaned);
+    } else {
+      sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Clean typed RPC client for new React + TypeScript modules in src/modules/.
+ * Uses Content-Type: text/plain so Google Apps Script does not fail CORS preflight (OPTIONS).
+ */
+export async function callGas<T = unknown>(fn: string, ...args: unknown[]): Promise<T> {
+  const apiUrl = getGasApiUrl();
+  if (!apiUrl) {
+    throw new Error('URL Backend Google Apps Script belum dikonfigurasi.');
+  }
+
+  const sessionToken = getStoredSessionToken();
+  const response = await fetch(apiUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      rpc: true,
+      fn,
+      args,
+      sessionToken,
+    }),
+    redirect: 'follow',
+  });
+
+  const rawText = await response.text();
+  let parsed: RpcResponse<T>;
+  try {
+    parsed = JSON.parse(rawText) as RpcResponse<T>;
+  } catch {
+    throw new Error(
+      `Respon server Apps Script tidak berupa JSON (HTTP ${response.status}). Pastikan Code.gs Rev.23 sudah di-Deploy -> New version dan akses Web App diset "Anyone".`
+    );
+  }
+
+  if (!parsed || parsed.ok !== true) {
+    if (parsed?.authError) {
+      setStoredSessionToken('');
+    }
+    throw new Error(parsed?.error || `Panggilan server ${fn} gagal.`);
+  }
+
+  // Capture fresh HMAC sessionToken upon login
+  if (
+    fn === 'authenticateUser' &&
+    parsed.result &&
+    typeof parsed.result === 'object' &&
+    'sessionToken' in parsed.result
+  ) {
+    const maybeToken = (parsed.result as { sessionToken?: unknown }).sessionToken;
+    if (typeof maybeToken === 'string' && maybeToken.trim()) {
+      setStoredSessionToken(maybeToken);
+    }
+  }
+
+  return parsed.result as T;
+}
+
+function createRunnerProxy(
+  onSuccess?: SuccessCallback,
+  onFailure?: FailureCallback,
+  userObject?: unknown
+): Record<string, unknown> {
+  return new Proxy(
+    {},
+    {
+      get(_target, prop: string | symbol) {
+        if (typeof prop !== 'string') return undefined;
+        if (prop === 'withSuccessHandler') {
+          return (cb: SuccessCallback) => createRunnerProxy(cb, onFailure, userObject);
+        }
+        if (prop === 'withFailureHandler') {
+          return (cb: FailureCallback) => createRunnerProxy(onSuccess, cb, userObject);
+        }
+        if (prop === 'withUserObject') {
+          return (obj: unknown) => createRunnerProxy(onSuccess, onFailure, obj);
+        }
+        return (...args: unknown[]) => {
+          callGas(prop, ...args)
+            .then((res) => {
+              if (onSuccess) onSuccess(res, userObject);
+            })
+            .catch((err) => {
+              const errorObj = err instanceof Error ? err : new Error(String(err));
+              if (onFailure) {
+                onFailure(errorObj, userObject);
+              } else {
+                console.error(`[FMS GAS Bridge] ${prop} error:`, errorObj);
+              }
+            });
+        };
+      },
+    }
+  );
+}
+
+/**
+ * Installs a transparent `window.google.script.run` bridge and intercepts
+ * legacy `/api/gemini/ocr-meter` fetch calls so all 20 modules work natively
+ * on GitHub Pages while reading/writing directly to Google Drive & 5 Sheets.
+ */
+export function installGasBridge(): void {
+  const win = window as unknown as {
+    google?: { script?: { run?: unknown } };
+    __FMS_GAS_BRIDGE_INSTALLED__?: boolean;
+  };
+
+  if (win.__FMS_GAS_BRIDGE_INSTALLED__) return;
+
+  // Only install shim when running outside native Google Apps Script HtmlService
+  if (!win.google?.script?.run) {
+    win.google = win.google || {};
+    win.google.script = win.google.script || {};
+    win.google.script.run = createRunnerProxy();
+  }
+
+  // Intercept legacy /api/gemini/ocr-meter -> forward to Code.gs ocrMeterWithGemini RPC
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (urlStr === '/api/gemini/ocr-meter' || urlStr.endsWith('/api/gemini/ocr-meter')) {
+      try {
+        const bodyObj = init?.body ? JSON.parse(String(init.body)) : {};
+        const ocrRes = await callGas('ocrMeterWithGemini', bodyObj);
+        return new Response(JSON.stringify(ocrRes), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      } catch (err) {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+    }
+    return nativeFetch(input, init);
+  };
+
+  win.__FMS_GAS_BRIDGE_INSTALLED__ = true;
+}
