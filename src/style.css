@@ -1436,10 +1436,11 @@ html.dark .fms-btn-secondary:hover {
 
 /* ==========================================================================
  * Desktop 3D Glass Left Sidebar (>= 1280px) — Mobile keeps bottom nav
+ * Scoped strictly to headers containing nav[aria-label="Navigasi Utama"]
+ * so Mode TV Wallboard stays 100% dark & fullscreen!
  * ========================================================================== */
 @media screen and (min-width: 1280px) {
-  /* Shift top bar to start after the 252px full-height sidebar */
-  #root header {
+  #root header:has(nav[aria-label="Navigasi Utama"]) {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
     background: rgba(255, 255, 255, 0.94) !important;
@@ -1447,16 +1448,16 @@ html.dark .fms-btn-secondary:hover {
     width: calc(100% - 252px) !important;
   }
 
-  html.dark #root header {
+  html.dark #root header:has(nav[aria-label="Navigasi Utama"]) {
     background: rgba(15, 23, 42, 0.94) !important;
   }
 
-  #root header > div:first-child {
+  #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child {
     justify-content: flex-end !important;
   }
 
   /* Pin Logo + Brand at the top of the full-height Left Sidebar */
-  #root header > div:first-child > button:first-child {
+  #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child > button:first-child {
     position: fixed !important;
     top: 0 !important;
     left: 0 !important;
@@ -1471,21 +1472,21 @@ html.dark .fms-btn-secondary:hover {
     background: rgba(255, 255, 255, 0.96) !important;
   }
 
-  html.dark #root header > div:first-child > button:first-child {
+  html.dark #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child > button:first-child {
     border-right: 1px solid rgba(51, 65, 85, 0.75) !important;
     border-bottom: 1px solid rgba(30, 41, 59, 0.85) !important;
     background: rgba(15, 23, 42, 0.96) !important;
   }
 
-  #root header > div:first-child > button:first-child:hover {
+  #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child > button:first-child:hover {
     transform: none !important;
   }
 
-  #root header > div:first-child > button:first-child span.sm\:text-base {
+  #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child > button:first-child span.sm\:text-base {
     font-size: 13.5px !important;
   }
 
-  #root header > div.xl\:block {
+  #root header:has(nav[aria-label="Navigasi Utama"]) > div.xl\:block {
     position: fixed !important;
     top: 60px !important;
     left: 0 !important;
@@ -1505,7 +1506,7 @@ html.dark .fms-btn-secondary:hover {
     padding: 14px 12px 24px !important;
   }
 
-  html.dark #root header > div.xl\:block {
+  html.dark #root header:has(nav[aria-label="Navigasi Utama"]) > div.xl\:block {
     border-right: 1px solid rgba(51, 65, 85, 0.75);
     background: rgba(15, 23, 42, 0.88) !important;
     box-shadow:
@@ -1638,6 +1639,13 @@ html.dark .fms-btn-secondary:hover {
   html.dark .fms-home-welcome {
     background: linear-gradient(135deg, #0f172a 0%, rgba(6, 78, 59, 0.38) 55%, rgba(12, 74, 110, 0.32) 100%) !important;
     border-color: rgba(16, 185, 129, 0.3) !important;
+  }
+
+  /* Ensure full 12-column span (since legacy Tailwind CSS did not compile lg:col-span-12) */
+  .fms-home-util-section,
+  .fms-home-quick-section {
+    grid-column: 1 / -1 !important;
+    width: 100% !important;
   }
 
   /* 3-Column Horizontal Utility Cards (Listrik KWH, Air PDAM, Tangki Solar) on desktop */
