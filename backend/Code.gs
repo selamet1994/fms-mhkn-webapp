@@ -4,7 +4,12 @@
  * Catatan: 100% kompatibel dengan 5 file Spreadsheet & folder Google Drive yang sudah ada (tanpa migrasi data).
  */
 const APP_TIMEZONE_ = 'Asia/Jakarta';
-const BACKEND_API_VERSION_ = 'Rev.23';
+const BACKEND_API_VERSION_ = 'Rev.24';
+// Set ke true jika dokumen sensitif (SPO, As-Built Drawing, Berita Acara Vendor) ingin dibatasi privat (tidak ANYONE_WITH_LINK).
+const SENSITIVE_DOC_PRIVATE_MODE = false;
+const BACKUP_DRIVE_ROOT_NAME = 'Backup_FMS_MHKN';
+const ARCHIVE_DRIVE_ROOT_NAME = 'Arsip_FMS_MHKN';
+const BMKG_ADM4_KUNINGAN_TIMUR = '31.74.02.1006';
 // Set ke true jika ingin mewajibkan login bahkan untuk tampilan baca (Mode TV/Dashboard).
 // Saat false, tampilan baca publik tetap menyamarkan PII (NIK, No HP/Email pelapor) dan menyembunyikan Audit_Log.
 const REQUIRE_LOGIN_FOR_READ = false;
@@ -1630,6 +1635,57 @@ function ensureSheetHeaders_(sheet, expectedHeaders) {
   }
 }
 
+function applyDriveFileSharing_(file, isSensitiveDoc) {
+  if (!file) return;
+  try {
+    if (isSensitiveDoc && SENSITIVE_DOC_PRIVATE_MODE) {
+      file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+      return;
+    }
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (e) {}
+}
+
+function extractDriveFileIds_(val) {
+  var raw = String(val === undefined || val === null ? '' : val).trim();
+  if (!raw) return [];
+  var ids = {};
+  var patterns = [
+    /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{15,})/g,
+    /lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{15,})/g,
+    /[?&]id=([a-zA-Z0-9_-]{15,})/g
+  ];
+  for (var p = 0; p < patterns.length; p++) {
+    var m;
+    while ((m = patterns[p].exec(raw)) !== null) {
+      if (m[1]) ids[m[1]] = true;
+    }
+  }
+  return Object.keys(ids);
+}
+
+function trashDriveFilesFromRowValues_(valuesList) {
+  var trashed = 0;
+  var seen = {};
+  var list = Array.isArray(valuesList) ? valuesList : [valuesList];
+  for (var i = 0; i < list.length; i++) {
+    var ids = extractDriveFileIds_(list[i]);
+    for (var j = 0; j < ids.length; j++) {
+      var fid = ids[j];
+      if (seen[fid]) continue;
+      seen[fid] = true;
+      try {
+        var f = DriveApp.getFileById(fid);
+        if (f && !f.isTrashed()) {
+          f.setTrashed(true);
+          trashed++;
+        }
+      } catch (e) {}
+    }
+  }
+  return trashed;
+}
+
 function sanitizeDriveSegment_(value, fallback) {
   var cleaned = String(value || '')
     .trim()
@@ -1708,11 +1764,7 @@ function saveBase64ImageToDrive_(dataUrl, moduleName, monthStr, filePrefix) {
 
   var targetFolder = getOrCreatePhotoFolder_(safeModule, monthStr);
   var file = targetFolder.createFile(blob);
-  try {
-    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-  } catch (e) {
-    // Tetap kembalikan URL jika kebijakan domain membatasi sharing publik
-  }
+  applyDriveFileSharing_(file, false);
   var fileId = file.getId();
   return {
     fileId: fileId,
@@ -2714,6 +2766,7 @@ function deleteReport(id, actorRole) {
     var targetId = stripLeadingQuote_(id);
     for (var i = 1; i < data.length; i++) {
       if (stripLeadingQuote_(data[i][0]) === targetId) {
+        trashDriveFilesFromRowValues_([data[i][17], data[i][18]]);
         sheet.deleteRow(i + 1);
         break;
       }
@@ -3474,7 +3527,7 @@ function savePdamLog(obj, actorRole) {
 }
 
 function deletePdamLog(id, actorRole) {
-  assertAdminActorRole_(actorRole);
+  const adminSession = assertAdminActorRole_(actorRole);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -3489,6 +3542,15 @@ function deletePdamLog(id, actorRole) {
       }
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'UTILITAS',
+      action: 'DELETE_PDAM',
+      targetId: String(id || ''),
+      summary: 'Menghapus catatan meter PDAM ' + String(id || '')
+    });
     return { ok: true, pdamLogs: readPdamLogsFromSheet_(ss) };
   } finally {
     lock.releaseLock();
@@ -3534,7 +3596,7 @@ function saveKwhLog(obj, actorRole) {
 }
 
 function deleteKwhLog(id, actorRole) {
-  assertAdminActorRole_(actorRole);
+  const adminSession = assertAdminActorRole_(actorRole);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -3549,6 +3611,15 @@ function deleteKwhLog(id, actorRole) {
       }
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'UTILITAS',
+      action: 'DELETE_KWH',
+      targetId: String(id || ''),
+      summary: 'Menghapus catatan meter KWH ' + String(id || '')
+    });
     return { ok: true, kwhLogs: readKwhLogsFromSheet_(ss) };
   } finally {
     lock.releaseLock();
@@ -3591,7 +3662,7 @@ function saveSolarLog(obj, actorRole) {
 }
 
 function deleteSolarLog(id, actorRole) {
-  assertAdminActorRole_(actorRole);
+  const adminSession = assertAdminActorRole_(actorRole);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -3606,6 +3677,15 @@ function deleteSolarLog(id, actorRole) {
       }
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'UTILITAS',
+      action: 'DELETE_SOLAR',
+      targetId: String(id || ''),
+      summary: 'Menghapus catatan Tangki Solar ' + String(id || '')
+    });
     return { ok: true, solarLogs: readSolarLogsFromSheet_(ss) };
   } finally {
     lock.releaseLock();
@@ -4346,7 +4426,7 @@ function saveUtilityTestLog(obj, actorRole) {
 }
 
 function deleteUtilityTestLog(id, actorRole) {
-  assertAdminActorRole_(actorRole);
+  const adminSession = assertAdminActorRole_(actorRole);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -4356,11 +4436,21 @@ function deleteUtilityTestLog(id, actorRole) {
     const data = sheet.getDataRange().getValues();
     for (var i = 1; i < data.length; i++) {
       if (String(data[i][0]) === String(id)) {
+        trashDriveFilesFromRowValues_(data[i]);
         sheet.deleteRow(i + 1);
         break;
       }
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'UJI_FUNGSI',
+      action: 'DELETE_UTILITY_TEST',
+      targetId: String(id || ''),
+      summary: 'Menghapus log Uji Fungsi ' + String(id || '')
+    });
     return { ok: true, utilityTestLogs: readUtilityTestLogsFromSheet_(ss) };
   } finally {
     lock.releaseLock();
@@ -4442,7 +4532,7 @@ function saveEquipmentHistoryItem(obj, actorRole) {
 }
 
 function deleteEquipmentHistoryItem(id, actorRole) {
-  assertAdminActorRole_(actorRole);
+  const adminSession = assertAdminActorRole_(actorRole);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -4452,11 +4542,21 @@ function deleteEquipmentHistoryItem(id, actorRole) {
     const data = sheet.getDataRange().getValues();
     for (var i = 1; i < data.length; i++) {
       if (String(data[i][0]) === String(id)) {
+        trashDriveFilesFromRowValues_([data[i][13], data[i][14]]);
         sheet.deleteRow(i + 1);
         break;
       }
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'HISTORI_ALAT',
+      action: 'DELETE_HISTORY',
+      targetId: String(id || ''),
+      summary: 'Menghapus histori alat ' + String(id || '')
+    });
     return { ok: true, equipmentHistory: readEquipmentHistoryFromSheet_(ss) };
   } finally {
     lock.releaseLock();
@@ -4762,7 +4862,7 @@ function savePanelKwhLogsBatch(logs, actorRole) {
 }
 
 function deletePanelKwhLog(id, actorRole) {
-  assertAdminActorRole_(actorRole);
+  const adminSession = assertAdminActorRole_(actorRole);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -4772,11 +4872,21 @@ function deletePanelKwhLog(id, actorRole) {
     const data = sheet.getDataRange().getValues();
     for (var i = 1; i < data.length; i++) {
       if (String(data[i][0]) === String(id)) {
+        trashDriveFilesFromRowValues_([data[i][12]]);
         sheet.deleteRow(i + 1);
         break;
       }
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'UTILITAS',
+      action: 'DELETE_PANEL_KWH',
+      targetId: String(id || ''),
+      summary: 'Menghapus catatan KWH Panel ' + String(id || '')
+    });
     return { ok: true, panelKwhLogs: readPanelKwhLogsFromSheet_(ss) };
   } finally {
     lock.releaseLock();
@@ -5177,7 +5287,7 @@ function saveDailyChecklistRecord(obj, actorRole) {
 }
 
 function deleteDailyChecklistRecord(id, actorRole) {
-  assertAdminActorRole_(actorRole);
+  const adminSession = assertAdminActorRole_(actorRole);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -5189,6 +5299,7 @@ function deleteDailyChecklistRecord(id, actorRole) {
     for (var i = 1; i < data.length; i++) {
       if (String(data[i][0]) === String(id)) {
         deletedKategori = String(data[i][6] || '');
+        trashDriveFilesFromRowValues_(data[i]);
         sheet.deleteRow(i + 1);
         break;
       }
@@ -5199,6 +5310,15 @@ function deleteDailyChecklistRecord(id, actorRole) {
       } catch (debitErr) {}
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'CEKLIS_HARIAN',
+      action: 'DELETE_CHECKLIST',
+      targetId: String(id || ''),
+      summary: 'Menghapus ceklis harian ' + String(id || '') + (deletedKategori ? ' (' + deletedKategori + ')' : '')
+    });
     var chkRange = getDefaultRecentDateRange_(DEFAULT_HISTORY_WINDOW_DAYS_);
     return { ok: true, dailyChecklistRecords: readDailyChecklistByDateRange_(ss, chkRange.startDate, chkRange.endDate) };
   } finally {
@@ -5234,7 +5354,7 @@ function upsertWorkProgramRow_(sheet, obj) {
 }
 
 function saveWorkProgram(obj, actorRole) {
-  assertAdminActorRole_(actorRole);
+  const adminSession = assertAdminActorRole_(actorRole);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -5242,6 +5362,15 @@ function saveWorkProgram(obj, actorRole) {
     const sheet = getSpreadsheet_().getSheetByName(SHEET_WORK_PROGRAMS);
     upsertWorkProgramRow_(sheet, obj || {});
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'PROGRAM_KERJA',
+      action: 'SAVE_WORK_PROGRAM',
+      targetId: String((obj && obj.id) || ''),
+      summary: 'Menyimpan Program Kerja: ' + String((obj && obj.judulProgram) || '').slice(0, 90)
+    });
     return { ok: true, saved: true };
   } finally {
     lock.releaseLock();
@@ -5249,7 +5378,7 @@ function saveWorkProgram(obj, actorRole) {
 }
 
 function deleteWorkProgram(id, actorRole) {
-  assertAdminActorRole_(actorRole);
+  const adminSession = assertAdminActorRole_(actorRole);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -5263,6 +5392,15 @@ function deleteWorkProgram(id, actorRole) {
       }
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'PROGRAM_KERJA',
+      action: 'DELETE_WORK_PROGRAM',
+      targetId: String(id || ''),
+      summary: 'Menghapus Program Kerja ' + String(id || '')
+    });
     return { ok: true, deleted: String(id || '') };
   } finally {
     lock.releaseLock();
@@ -5376,7 +5514,13 @@ function getRpcAllowlist_() {
     deleteFmsAsset: deleteFmsAsset,
     getDatabaseSplitStatus: getDatabaseSplitStatus,
     migrateToFiveSpreadsheets: migrateToFiveSpreadsheets,
-    ocrMeterWithGemini: ocrMeterWithGemini
+    ocrMeterWithGemini: ocrMeterWithGemini,
+    getBmkgWeather: getBmkgWeather,
+    getSystemOpsStatus: getSystemOpsStatus,
+    backupAllDatabasesToDrive: backupAllDatabasesToDrive,
+    archiveOldOperationalRows: archiveOldOperationalRows,
+    setupWeeklyBackupTrigger: setupWeeklyBackupTrigger,
+    removeWeeklyBackupTrigger: removeWeeklyBackupTrigger
   };
 }
 
@@ -5667,6 +5811,10 @@ function onOpen() {
       .addItem('Sync Tiket Portal dari Gmail Sekarang', 'syncTiketDariGmail')
       .addItem('Aktifkan Trigger Gmail Otomatis (5 Menit)', 'setupTriggerGmail')
       .addItem('Matikan Trigger Gmail Otomatis', 'removeTriggerGmail')
+      .addSeparator()
+      .addItem('Backup 5 Database ke Google Drive Sekarang', 'backupAllDatabasesToDrive')
+      .addItem('Aktifkan Backup Mingguan Otomatis (Minggu 02:00 WIB)', 'setupWeeklyBackupTrigger')
+      .addItem('Arsipkan Data Operasional (> 365 Hari)', 'archiveOldOperationalRows')
       .addToUi();
   } catch (e) {}
 }
@@ -6327,7 +6475,7 @@ function updatePortalTicketAction(ticketObj, actorRole) {
 }
 
 function deletePortalTicket(noTiket, actorRole) {
-  assertAdminActorRole_(actorRole);
+  var adminSession = assertAdminActorRole_(actorRole);
   var lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
@@ -6337,10 +6485,20 @@ function deletePortalTicket(noTiket, actorRole) {
     var data = sheet.getDataRange().getValues();
     for (var i = data.length - 1; i >= 1; i--) {
       if (normalizeTicketNo_(data[i][0]) === target) {
+        trashDriveFilesFromRowValues_([data[i][16]]);
         sheet.deleteRow(i + 1);
       }
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'TIKET_PORTAL',
+      action: 'DELETE_TICKET',
+      targetId: String(noTiket || ''),
+      summary: 'Menghapus tiket portal #' + String(noTiket || '')
+    });
     return {
       ok: true,
       deleted: String(noTiket || ''),
@@ -7035,9 +7193,7 @@ function uploadSpoFileToDrive(payload) {
     var catFolder = getOrCreateChildFolder_(rootFolder, kategori);
     var blob = Utilities.newBlob(bytes, mimeType, rawName);
     var file = catFolder.createFile(blob);
-    try {
-      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-    } catch (e) {}
+    applyDriveFileSharing_(file, true);
     var fileId = file.getId();
     var viewUrl = 'https://drive.google.com/file/d/' + fileId + '/view';
     return {
@@ -7118,6 +7274,7 @@ function deleteSpoDocument(id, actorRole) {
     var rows = sheet.getDataRange().getValues();
     for (var i = rows.length - 1; i >= 1; i--) {
       if (stripLeadingQuote_(rows[i][0]) === String(id)) {
+        trashDriveFilesFromRowValues_([rows[i][8]]);
         sheet.deleteRow(i + 1);
         break;
       }
@@ -7982,9 +8139,7 @@ function uploadTechnicalMeetingFileToDrive(payload) {
     var subFolder = getOrCreateChildFolder_(rootFolder, kind);
     var blob = Utilities.newBlob(bytes, mimeType, rawName);
     var file = subFolder.createFile(blob);
-    try {
-      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-    } catch (e) {}
+    applyDriveFileSharing_(file, false);
     var fileId = file.getId();
     var viewUrl = 'https://drive.google.com/file/d/' + fileId + '/view';
     return {
@@ -8146,7 +8301,7 @@ function saveTechnicalMeetingRecord(rec, actorRole) {
 }
 
 function deleteTechnicalMeetingRecord(id, actorRole) {
-  assertAdminActorRole_(actorRole);
+  var adminSession = assertAdminActorRole_(actorRole);
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -8155,11 +8310,21 @@ function deleteTechnicalMeetingRecord(id, actorRole) {
     var rows = sh.getDataRange().getValues();
     for (var i = rows.length - 1; i >= 1; i--) {
       if (stripLeadingQuote_(rows[i][0]) === String(id)) {
+        trashDriveFilesFromRowValues_(rows[i]);
         sh.deleteRow(i + 1);
         break;
       }
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'TECHNICAL_MEETING',
+      action: 'DELETE_MEETING',
+      targetId: String(id || ''),
+      summary: 'Menghapus rekaman/notulen Technical Meeting ' + String(id || '')
+    });
     return { ok: true, id: String(id), technicalMeetings: readTechnicalMeetingsFromSheet_(ss) };
   } finally {
     lock.releaseLock();
@@ -8253,9 +8418,7 @@ function uploadAsBuiltFileToDrive(payload) {
     var discFolder = getOrCreateChildFolder_(yearFolder, disiplin);
     var blob = Utilities.newBlob(bytes, mimeType, rawName);
     var file = discFolder.createFile(blob);
-    try {
-      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-    } catch (e) {}
+    applyDriveFileSharing_(file, true);
     var fileId = file.getId();
     var viewUrl = 'https://drive.google.com/file/d/' + fileId + '/view';
     return {
@@ -8337,7 +8500,7 @@ function saveAsBuiltDrawing(rec, actorRole) {
 }
 
 function deleteAsBuiltDrawing(id, actorRole) {
-  assertAdminActorRole_(actorRole);
+  var adminSession = assertAdminActorRole_(actorRole);
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -8346,11 +8509,21 @@ function deleteAsBuiltDrawing(id, actorRole) {
     var rows = sh.getDataRange().getValues();
     for (var i = rows.length - 1; i >= 1; i--) {
       if (stripLeadingQuote_(rows[i][0]) === String(id)) {
+        trashDriveFilesFromRowValues_([rows[i][12]]);
         sh.deleteRow(i + 1);
         break;
       }
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'AS_BUILT',
+      action: 'DELETE_AS_BUILT',
+      targetId: String(id || ''),
+      summary: 'Menghapus dokumen As-Built Drawing ' + String(id || '')
+    });
     return { ok: true, id: String(id), asBuiltDrawings: readAsBuiltDrawingsFromSheet_(ss) };
   } finally {
     lock.releaseLock();
@@ -8482,9 +8655,7 @@ function finalizeAsBuiltDriveFile(payload) {
     assertWritableActorRole_(payload.actorRole);
     var fileId = String(payload.fileId).trim();
     var file = DriveApp.getFileById(fileId);
-    try {
-      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-    } catch (e) {}
+    applyDriveFileSharing_(file, true);
     var viewUrl = 'https://drive.google.com/file/d/' + fileId + '/view';
     return {
       ok: true,
@@ -8678,7 +8849,7 @@ function saveVendorBa(rec, actorRole) {
 }
 
 function deleteVendorBa(id, actorRole) {
-  assertAdminActorRole_(actorRole);
+  var adminSession = assertAdminActorRole_(actorRole);
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -8687,11 +8858,21 @@ function deleteVendorBa(id, actorRole) {
     var rows = sh.getDataRange().getValues();
     for (var i = rows.length - 1; i >= 1; i--) {
       if (stripLeadingQuote_(rows[i][0]) === String(id)) {
+        trashDriveFilesFromRowValues_([rows[i][12]]);
         sh.deleteRow(i + 1);
         break;
       }
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'BERITA_ACARA',
+      action: 'DELETE_VENDOR_BA',
+      targetId: String(id || ''),
+      summary: 'Menghapus Berita Acara Vendor ' + String(id || '')
+    });
     return { ok: true, id: String(id), vendorBas: readVendorBaFromSheet_(ss) };
   } finally {
     lock.releaseLock();
@@ -8900,7 +9081,7 @@ function saveFmsAssetsBatch(items, actorRole, skipReturnList) {
 }
 
 function deleteFmsAsset(id, actorRole) {
-  assertAdminActorRole_(actorRole);
+  var adminSession = assertAdminActorRole_(actorRole);
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -8909,9 +9090,19 @@ function deleteFmsAsset(id, actorRole) {
     var rows = sh.getDataRange().getValues();
     var foundRow = findFmsAssetRowById_(rows, id);
     if (foundRow > 0) {
+      trashDriveFilesFromRowValues_([rows[foundRow - 1][13]]);
       sh.deleteRow(foundRow);
     }
     SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'ASET_FMS',
+      action: 'DELETE_ASSET',
+      targetId: String(id || ''),
+      summary: 'Menghapus Aset FMS ' + String(id || '')
+    });
     return { ok: true, id: String(id), fmsAssets: readFmsAssetsFromSheet_(ss) };
   } finally {
     lock.releaseLock();
@@ -8921,3 +9112,396 @@ function deleteFmsAsset(id, actorRole) {
 
 
 
+
+
+/* ============================================================================
+ * REV.24 — LIVE BMKG WEATHER, WEEKLY 5-DB BACKUP, ANNUAL ARCHIVER & OPS STATUS
+ * ============================================================================ */
+
+function mapBmkgConditionToFms_(desc, tempC, windKmh) {
+  var low = String(desc || '').toLowerCase();
+  var code = 'partly-cloudy';
+  var recType = 'safe';
+  var rec = 'Kondisi cuaca normal. Operasional AHU & Chiller berjalan optimal. Lakukan inspeksi rutin.';
+
+  if (low.indexOf('petir') !== -1 || low.indexOf('badai') !== -1 || low.indexOf('lebat') !== -1) {
+    code = 'thunder';
+    recType = 'alert';
+    rec = 'Siaga Hujan Lebat / Petir: Periksa pompa submersible sump pit Basement B1, talang Rooftop, proteksi petir, dan kesiapan auto-start Genset.';
+  } else if (low.indexOf('hujan') !== -1 || low.indexOf('gerimis') !== -1) {
+    code = 'rain';
+    recType = 'alert';
+    rec = 'Cuaca Hujan: Pastikan drainase area drop-off lobi utama dan IGD bebas genangan. Pantau kelembapan ruang genset & panel.';
+  } else if (low.indexOf('cerah') !== -1 && low.indexOf('berawan') === -1) {
+    code = 'sunny';
+    if (Number(tempC) >= 32) {
+      recType = 'warning';
+      rec = 'Beban pendingin puncak: Pantau suhu Chiller Plant, AHU ruang rawat inap, serta cold storage Farmasi.';
+    } else {
+      recType = 'safe';
+      rec = 'Kondisi cerah kondusif. Waktu tepat untuk pemeliharaan rutin outdoor & pengecekan kompresor rooftop.';
+    }
+  } else if (low.indexOf('berawan') !== -1 || low.indexOf('kabut') !== -1 || low.indexOf('udara') !== -1) {
+    code = low.indexOf('cerah') !== -1 ? 'partly-cloudy' : 'cloudy';
+    if (Number(windKmh) >= 25) {
+      recType = 'warning';
+      rec = 'Angin cukup kencang: Cek pengikat louver outdoor, pintu darurat rooftop, dan dudukan cooling tower.';
+    }
+  }
+
+  return { code: code, recommendation: rec, recommendationType: recType };
+}
+
+function getBmkgWeather(forceRefresh) {
+  var cacheKey = 'FMS_BMKG_LIVE_CACHE_V1';
+  var cache = CacheService.getScriptCache();
+  if (!forceRefresh && cache) {
+    try {
+      var cached = cache.get(cacheKey);
+      if (cached) {
+        return JSON.parse(cached);
+      }
+    } catch (e) {}
+  }
+
+  try {
+    var url = 'https://api.bmkg.go.id/publik/prakiraan-cuaca?adm4=' + encodeURIComponent(BMKG_ADM4_KUNINGAN_TIMUR);
+    var res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+    if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) {
+      throw new Error('HTTP ' + res.getResponseCode());
+    }
+    var json = JSON.parse(res.getContentText());
+    var slots = [];
+    if (json && Array.isArray(json.data) && json.data[0] && Array.isArray(json.data[0].cuaca)) {
+      var groups = json.data[0].cuaca;
+      for (var g = 0; g < groups.length; g++) {
+        if (Array.isArray(groups[g])) {
+          for (var s = 0; s < groups[g].length; s++) {
+            slots.push(groups[g][s]);
+          }
+        }
+      }
+    }
+    if (slots.length === 0) {
+      throw new Error('Slot prakiraan BMKG kosong.');
+    }
+
+    var nowMs = Date.now();
+    var best = slots[0];
+    var bestDiff = Infinity;
+    for (var i = 0; i < slots.length; i++) {
+      var dtStr = String(slots[i].local_datetime || slots[i].datetime || '').replace(' ', 'T');
+      var parsedMs = Date.parse(dtStr + (dtStr.indexOf('+') === -1 && dtStr.indexOf('Z') === -1 ? '+07:00' : ''));
+      if (!isNaN(parsedMs)) {
+        var diff = Math.abs(parsedMs - nowMs);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          best = slots[i];
+        }
+      }
+    }
+
+    var temp = Number(best.t);
+    if (isNaN(temp)) temp = 29;
+    var hum = Number(best.hu);
+    if (isNaN(hum)) hum = 75;
+    var wind = Math.round(Number(best.ws) || 10);
+    var windDir = String(best.wd || 'Barat Daya');
+    var desc = String(best.weather_desc || 'Cerah Berawan');
+    var mapped = mapBmkgConditionToFms_(desc, temp, wind);
+    var hourWib = Number(Utilities.formatDate(new Date(), APP_TIMEZONE_, 'H')) || 12;
+    var uvEst = mapped.code === 'sunny' && hourWib >= 10 && hourWib <= 15 ? 9 : (hourWib >= 8 && hourWib <= 16 ? 5 : 0);
+    var updatedLabel = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'HH.mm') + ' WIB';
+
+    var payload = {
+      ok: true,
+      live: true,
+      condition: desc,
+      code: mapped.code,
+      temp: temp,
+      humidity: hum,
+      windSpeed: wind,
+      windDir: windDir,
+      uvIndex: uvEst,
+      recommendation: mapped.recommendation,
+      recommendationType: mapped.recommendationType,
+      updatedAt: updatedLabel,
+      bmkgSlotTime: String(best.local_datetime || ''),
+      source: 'BMKG Resmi — Kuningan Timur, Setiabudi (Live API)'
+    };
+
+    if (cache) {
+      try {
+        cache.put(cacheKey, JSON.stringify(payload), 1800);
+      } catch (e) {}
+    }
+    return payload;
+  } catch (err) {
+    return {
+      ok: false,
+      live: false,
+      error: 'Gagal mengambil API BMKG: ' + (err && err.message ? err.message : String(err))
+    };
+  }
+}
+
+function getBackupRootFolder_() {
+  var myRoot = DriveApp.getRootFolder();
+  var iter = myRoot.getFoldersByName(BACKUP_DRIVE_ROOT_NAME);
+  while (iter.hasNext()) {
+    var f = iter.next();
+    if (!f.isTrashed()) return f;
+  }
+  return myRoot.createFolder(BACKUP_DRIVE_ROOT_NAME);
+}
+
+function backupAllDatabasesToDrive(actorRole) {
+  var isAutomatedTrigger = actorRole === undefined && !__currentRpcSession_ && !isScriptOwnerInteractiveRun_();
+  var adminSession = null;
+  if (!isAutomatedTrigger) {
+    adminSession = assertAdminActorRole_(actorRole);
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var backupRoot = getBackupRootFolder_();
+    var stamp = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM-dd_HHmm');
+    var runFolderName = 'Backup_' + stamp;
+    var runFolder = backupRoot.createFolder(runFolderName);
+    var copiedFiles = [];
+
+    for (var i = 0; i < SPLIT_DB_GROUP_ORDER_.length; i++) {
+      var gk = SPLIT_DB_GROUP_ORDER_[i];
+      var cfg = SPLIT_DB_GROUPS_[gk];
+      var ss = getSplitDbSpreadsheetByGroup_(gk);
+      var origFile = DriveApp.getFileById(ss.getId());
+      var copyName = cfg.fileName + '_' + stamp;
+      var copied = origFile.makeCopy(copyName, runFolder);
+      copiedFiles.push({
+        group: gk,
+        fileName: copyName,
+        id: copied.getId(),
+        url: copied.getUrl()
+      });
+    }
+
+    var allFolders = [];
+    var fIter = backupRoot.getFolders();
+    while (fIter.hasNext()) {
+      var sub = fIter.next();
+      if (!sub.isTrashed()) {
+        allFolders.push({ folder: sub, name: sub.getName() });
+      }
+    }
+    allFolders.sort(function (a, b) { return a.name < b.name ? 1 : (a.name > b.name ? -1 : 0); });
+    var pruned = 0;
+    for (var p = 8; p < allFolders.length; p++) {
+      try {
+        allFolders[p].folder.setTrashed(true);
+        pruned++;
+      } catch (e) {}
+    }
+
+    var props = PropertiesService.getScriptProperties();
+    var nowIso = nowWibIso_();
+    props.setProperty('FMS_LAST_BACKUP_AT', nowIso);
+    props.setProperty('FMS_LAST_BACKUP_URL', runFolder.getUrl());
+
+    appendAuditLog_({
+      actorUsername: adminSession ? adminSession.username : 'system',
+      actorName: adminSession ? adminSession.username : 'Auto Backup Mingguan',
+      actorRole: adminSession ? 'admin' : 'system',
+      module: 'SISTEM',
+      action: 'BACKUP_5_DB',
+      targetId: runFolder.getId(),
+      summary: 'Backup ' + copiedFiles.length + ' file DB ke ' + runFolderName + (pruned > 0 ? ' (rotasi hapus ' + pruned + ' backup lama)' : '')
+    });
+
+    return {
+      ok: true,
+      folderName: runFolderName,
+      folderUrl: runFolder.getUrl(),
+      timestamp: nowIso,
+      backedUpCount: copiedFiles.length,
+      prunedCount: pruned,
+      files: copiedFiles
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function setupWeeklyBackupTrigger(actorRole) {
+  var adminSession = assertAdminActorRole_(actorRole);
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'backupAllDatabasesToDrive') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  ScriptApp.newTrigger('backupAllDatabasesToDrive')
+    .timeBased()
+    .onWeekDay(ScriptApp.WeekDay.SUNDAY)
+    .atHour(2)
+    .inTimezone(APP_TIMEZONE_)
+    .create();
+  appendAuditLog_({
+    actorUsername: adminSession.username,
+    actorName: adminSession.username,
+    actorRole: 'admin',
+    module: 'SISTEM',
+    action: 'ENABLE_WEEKLY_BACKUP',
+    targetId: 'backupAllDatabasesToDrive',
+    summary: 'Mengaktifkan trigger backup mingguan otomatis (Minggu 02:00 WIB)'
+  });
+  return { ok: true, message: 'Backup mingguan otomatis aktif setiap hari Minggu pukul 02:00 WIB.' };
+}
+
+function removeWeeklyBackupTrigger(actorRole) {
+  var adminSession = assertAdminActorRole_(actorRole);
+  var triggers = ScriptApp.getProjectTriggers();
+  var removed = 0;
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'backupAllDatabasesToDrive') {
+      ScriptApp.deleteTrigger(triggers[i]);
+      removed++;
+    }
+  }
+  appendAuditLog_({
+    actorUsername: adminSession.username,
+    actorName: adminSession.username,
+    actorRole: 'admin',
+    module: 'SISTEM',
+    action: 'DISABLE_WEEKLY_BACKUP',
+    targetId: 'backupAllDatabasesToDrive',
+    summary: 'Menonaktifkan trigger backup mingguan otomatis'
+  });
+  return { ok: true, removed: removed, message: removed > 0 ? 'Trigger backup mingguan dinonaktifkan.' : 'Tidak ada trigger backup aktif.' };
+}
+
+function getOrCreateArchiveSpreadsheet_(yearLabel) {
+  var myRoot = DriveApp.getRootFolder();
+  var rootFolder = getOrCreateChildFolder_(myRoot, ARCHIVE_DRIVE_ROOT_NAME);
+  var fileName = 'Arsip_FMS_MHKN_' + yearLabel;
+  var iter = rootFolder.getFilesByName(fileName);
+  while (iter.hasNext()) {
+    var f = iter.next();
+    if (!f.isTrashed() && f.getMimeType() === MimeType.GOOGLE_SHEETS) {
+      return SpreadsheetApp.openById(f.getId());
+    }
+  }
+  var created = SpreadsheetApp.create(fileName);
+  DriveApp.getFileById(created.getId()).moveTo(rootFolder);
+  return created;
+}
+
+function archiveSheetRowsOlderThan_(sourceSheet, sheetName, dateColIdx, cutoffYmd) {
+  if (!sourceSheet || sourceSheet.getLastRow() <= 1) return { archived: 0, archiveUrl: '' };
+  var data = sourceSheet.getDataRange().getValues();
+  var headers = data[0];
+  var keepRows = [headers];
+  var byYear = {};
+  var archivedCount = 0;
+
+  for (var i = 1; i < data.length; i++) {
+    var dKey = normalizeDateKey_(data[i][dateColIdx]);
+    if (dKey && dKey < cutoffYmd) {
+      var yr = dKey.slice(0, 4);
+      if (!byYear[yr]) byYear[yr] = [];
+      byYear[yr].push(data[i]);
+      archivedCount++;
+    } else {
+      keepRows.push(data[i]);
+    }
+  }
+  if (archivedCount === 0) return { archived: 0, archiveUrl: '' };
+
+  var lastUrl = '';
+  var years = Object.keys(byYear);
+  for (var y = 0; y < years.length; y++) {
+    var yrKey = years[y];
+    var archiveSs = getOrCreateArchiveSpreadsheet_(yrKey);
+    lastUrl = archiveSs.getUrl();
+    var targetSheet = archiveSs.getSheetByName(sheetName);
+    if (!targetSheet) {
+      targetSheet = insertSheetCleanlyIntoTarget_(archiveSs, sheetName);
+      targetSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+      targetSheet.setFrozenRows(1);
+    }
+    var rowsToWrite = byYear[yrKey];
+    targetSheet.getRange(targetSheet.getLastRow() + 1, 1, rowsToWrite.length, headers.length).setValues(rowsToWrite);
+  }
+
+  sourceSheet.clearContents();
+  sourceSheet.getRange(1, 1, keepRows.length, headers.length).setValues(keepRows);
+  return { archived: archivedCount, archiveUrl: lastUrl };
+}
+
+function archiveOldOperationalRows(daysToKeep, actorRole) {
+  var adminSession = assertAdminActorRole_(actorRole);
+  var safeDays = Math.max(90, Number(daysToKeep) || 365);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    setupSheets_();
+    var ss = getSpreadsheet_();
+    var cutoffDate = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
+    var cutoffYmd = Utilities.formatDate(cutoffDate, APP_TIMEZONE_, 'yyyy-MM-dd');
+
+    var repRes = archiveSheetRowsOlderThan_(ss.getSheetByName(SHEET_REPORTS), SHEET_REPORTS, 4, cutoffYmd);
+    var chkRes = archiveSheetRowsOlderThan_(ss.getSheetByName(SHEET_DAILY_CHECKLIST), SHEET_DAILY_CHECKLIST, 3, cutoffYmd);
+    SpreadsheetApp.flush();
+
+    var totalArchived = repRes.archived + chkRes.archived;
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'SISTEM',
+      action: 'ARCHIVE_OPERATIONAL',
+      targetId: cutoffYmd,
+      summary: 'Mengarsipkan ' + totalArchived + ' baris (Reports: ' + repRes.archived + ', Ceklis: ' + chkRes.archived + ') sebelum ' + cutoffYmd
+    });
+
+    return {
+      ok: true,
+      cutoffDate: cutoffYmd,
+      daysKept: safeDays,
+      reportsArchived: repRes.archived,
+      checklistsArchived: chkRes.archived,
+      totalArchived: totalArchived,
+      archiveUrl: repRes.archiveUrl || chkRes.archiveUrl || ''
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getSystemOpsStatus(actorRole) {
+  assertAdminActorRole_(actorRole);
+  var props = PropertiesService.getScriptProperties();
+  var triggers = [];
+  try {
+    var list = ScriptApp.getProjectTriggers();
+    for (var i = 0; i < list.length; i++) {
+      triggers.push(list[i].getHandlerFunction());
+    }
+  } catch (e) {}
+
+  return {
+    ok: true,
+    version: BACKEND_API_VERSION_,
+    splitDb: ENABLE_FIVE_SPREADSHEET_SPLIT,
+    requireLoginForRead: REQUIRE_LOGIN_FOR_READ,
+    sensitiveDocPrivateMode: SENSITIVE_DOC_PRIVATE_MODE,
+    geminiOcrConfigured: Boolean(props.getProperty('GEMINI_API_KEY')),
+    lastBackupAt: props.getProperty('FMS_LAST_BACKUP_AT') || '',
+    lastBackupUrl: props.getProperty('FMS_LAST_BACKUP_URL') || '',
+    triggers: {
+      gmailSync: triggers.indexOf('syncTiketDariGmail') !== -1,
+      dailyReminder: triggers.indexOf('sendDailyFmsReminderEmail') !== -1,
+      weeklyBackup: triggers.indexOf('backupAllDatabasesToDrive') !== -1,
+      yearlyPpm: triggers.indexOf('autoRenewPpmHvacYearly') !== -1
+    }
+  };
+}

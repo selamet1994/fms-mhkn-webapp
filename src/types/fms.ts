@@ -1,0 +1,74 @@
+export type UserRole = 'admin' | 'user' | 'tamu';
+
+export interface FmsUser {
+  id: string;
+  username: string;
+  nama_lengkap: string;
+  nik: string;
+  role: UserRole;
+  jabatan: string;
+  status: 'Aktif' | 'Nonaktif';
+  tim: string;
+  avatar: string;
+  updatedAt: string;
+}
+
+export interface BmkgWeather {
+  ok?: boolean;
+  live: boolean;
+  condition: string;
+  code: 'sunny' | 'partly-cloudy' | 'cloudy' | 'rain' | 'thunder';
+  temp: number;
+  humidity: number;
+  windSpeed: number;
+  windDir: string;
+  uvIndex: number;
+  recommendation: string;
+  recommendationType: 'safe' | 'warning' | 'alert';
+  updatedAt: string;
+  bmkgSlotTime?: string;
+  source: string;
+  error?: string;
+}
+
+export interface SystemOpsStatus {
+  ok: boolean;
+  version: string;
+  splitDb: boolean;
+  requireLoginForRead: boolean;
+  sensitiveDocPrivateMode: boolean;
+  geminiOcrConfigured: boolean;
+  lastBackupAt: string;
+  lastBackupUrl: string;
+  triggers: {
+    gmailSync: boolean;
+    dailyReminder: boolean;
+    weeklyBackup: boolean;
+    yearlyPpm: boolean;
+  };
+}
+
+export interface BackupDatabaseResult {
+  ok: boolean;
+  folderName: string;
+  folderUrl: string;
+  timestamp: string;
+  backedUpCount: number;
+  prunedCount: number;
+  files: Array<{
+    group: string;
+    fileName: string;
+    id: string;
+    url: string;
+  }>;
+}
+
+export interface ArchiveOperationalResult {
+  ok: boolean;
+  cutoffDate: string;
+  daysKept: number;
+  reportsArchived: number;
+  checklistsArchived: number;
+  totalArchived: number;
+  archiveUrl: string;
+}
