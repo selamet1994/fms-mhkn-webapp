@@ -188,7 +188,18 @@ function installMenuTransitionEffects(): void {
   win.__FMS_TRANSITION_INSTALLED__ = true;
 
   let lastTriggerAt = 0;
-  const triggerTransition = () => {
+  const scrollToTop = () => {
+    try {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    } catch {
+      window.scrollTo(0, 0);
+    }
+  };
+
+  const triggerTransition = (shouldScrollTop = true) => {
+    if (shouldScrollTop) scrollToTop();
     const now = Date.now();
     if (now - lastTriggerAt < 180) return;
     lastTriggerAt = now;
@@ -204,16 +215,25 @@ function installMenuTransitionEffects(): void {
     (e) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
-      const btn = target.closest('header nav button, header a, nav button, [data-nav-item]');
-      if (btn) {
-        window.requestAnimationFrame(triggerTransition);
-      }
+      const navItem = target.closest(
+        'header nav button, header a, nav button, [role="menuitem"], [data-nav-item]'
+      ) as HTMLElement | null;
+      if (!navItem) return;
+      // Don't scroll when merely toggling a sidebar accordion parent (aria-haspopup="menu")
+      const isAccordionToggle = navItem.getAttribute('aria-haspopup') === 'menu';
+      if (isAccordionToggle) return;
+
+      scrollToTop();
+      window.requestAnimationFrame(() => {
+        triggerTransition(true);
+        window.setTimeout(scrollToTop, 60);
+      });
     },
     true
   );
 
   window.addEventListener('popstate', () => {
-    window.requestAnimationFrame(triggerTransition);
+    window.requestAnimationFrame(() => triggerTransition(true));
   });
 }
 
