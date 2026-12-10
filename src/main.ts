@@ -182,6 +182,50 @@ async function hydrateBootstrapGlobals(): Promise<void> {
   }
 }
 
+function installMenuTransitionEffects(): void {
+  const win = window as unknown as { __FMS_TRANSITION_INSTALLED__?: boolean };
+  if (win.__FMS_TRANSITION_INSTALLED__) return;
+  win.__FMS_TRANSITION_INSTALLED__ = true;
+
+  let lastTriggerAt = 0;
+  const triggerTransition = () => {
+    const now = Date.now();
+    if (now - lastTriggerAt < 120) return;
+    lastTriggerAt = now;
+    const main = document.querySelector('#root main');
+    if (!main) return;
+    main.classList.remove('fms-view-transition');
+    void (main as HTMLElement).offsetWidth;
+    main.classList.add('fms-view-transition');
+  };
+
+  document.addEventListener(
+    'click',
+    (e) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      const btn = target.closest('header nav button, header a, nav button, [data-nav-item]');
+      if (btn) {
+        window.requestAnimationFrame(triggerTransition);
+      }
+    },
+    true
+  );
+
+  const root = document.getElementById('root');
+  if (root && typeof MutationObserver !== 'undefined') {
+    let prevMain: Element | null = null;
+    const observer = new MutationObserver(() => {
+      const currentMain = document.querySelector('#root main');
+      if (currentMain && currentMain !== prevMain) {
+        prevMain = currentMain;
+        triggerTransition();
+      }
+    });
+    observer.observe(root, { childList: true, subtree: true });
+  }
+}
+
 async function bootLegacyApp(): Promise<void> {
   const root = document.getElementById('root');
   if (root) {
@@ -193,6 +237,7 @@ async function bootLegacyApp(): Promise<void> {
   installGasBridge();
   await hydrateBootstrapGlobals();
   mountOpsOverlay();
+  installMenuTransitionEffects();
   // Mulai fetch cuaca BMKG resmi secara non-blocking di background
   void fetchLiveBmkgWeather(false);
 
