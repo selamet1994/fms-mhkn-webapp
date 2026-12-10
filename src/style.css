@@ -385,6 +385,43 @@
   filter: brightness(1.07);
 }
 
+.fms-dock-collapse {
+  padding: 6px 8px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+@media (max-width: 1279px) {
+  .fms-smart-dock {
+    left: auto;
+    right: 12px;
+    bottom: 72px;
+    max-width: calc(100vw - 24px);
+    flex-wrap: wrap;
+    border-radius: 20px;
+  }
+
+  .fms-smart-dock.collapsed {
+    border-radius: 999px;
+  }
+
+  .fms-sync-pill {
+    left: 12px;
+    bottom: 72px;
+  }
+
+  .fms-pwa-banner {
+    right: 12px;
+    bottom: 120px;
+  }
+
+  #fms-ops-fab {
+    left: 12px;
+    right: auto;
+    bottom: 74px;
+  }
+}
+
 .fms-sync-pill {
   position: fixed;
   left: 14px;
