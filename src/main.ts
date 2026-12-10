@@ -190,7 +190,7 @@ function installMenuTransitionEffects(): void {
   let lastTriggerAt = 0;
   const triggerTransition = () => {
     const now = Date.now();
-    if (now - lastTriggerAt < 120) return;
+    if (now - lastTriggerAt < 180) return;
     lastTriggerAt = now;
     const main = document.querySelector('#root main');
     if (!main) return;
@@ -212,18 +212,9 @@ function installMenuTransitionEffects(): void {
     true
   );
 
-  const root = document.getElementById('root');
-  if (root && typeof MutationObserver !== 'undefined') {
-    let prevMain: Element | null = null;
-    const observer = new MutationObserver(() => {
-      const currentMain = document.querySelector('#root main');
-      if (currentMain && currentMain !== prevMain) {
-        prevMain = currentMain;
-        triggerTransition();
-      }
-    });
-    observer.observe(root, { childList: true, subtree: true });
-  }
+  window.addEventListener('popstate', () => {
+    window.requestAnimationFrame(triggerTransition);
+  });
 }
 
 async function bootLegacyApp(): Promise<void> {
