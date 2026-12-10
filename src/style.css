@@ -1438,29 +1438,65 @@ html.dark .fms-btn-secondary:hover {
  * Desktop 3D Glass Left Sidebar (>= 1280px) — Mobile keeps bottom nav
  * ========================================================================== */
 @media screen and (min-width: 1280px) {
-  /* Disable backdrop-filter on header so position:fixed sidebar inside header is not clipped to header height */
+  /* Shift top bar to start after the 252px full-height sidebar */
   #root header {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
-    background: rgba(255, 255, 255, 0.96) !important;
+    background: rgba(255, 255, 255, 0.94) !important;
+    margin-left: 252px !important;
+    width: calc(100% - 252px) !important;
   }
 
   html.dark #root header {
+    background: rgba(15, 23, 42, 0.94) !important;
+  }
+
+  #root header > div:first-child {
+    justify-content: flex-end !important;
+  }
+
+  /* Pin Logo + Brand at the top of the full-height Left Sidebar */
+  #root header > div:first-child > button:first-child {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 252px !important;
+    height: 60px !important;
+    z-index: 52 !important;
+    padding: 10px 16px !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    border-right: 1px solid rgba(203, 213, 225, 0.75) !important;
+    border-bottom: 1px solid rgba(226, 232, 240, 0.7) !important;
+    background: rgba(255, 255, 255, 0.96) !important;
+  }
+
+  html.dark #root header > div:first-child > button:first-child {
+    border-right: 1px solid rgba(51, 65, 85, 0.75) !important;
+    border-bottom: 1px solid rgba(30, 41, 59, 0.85) !important;
     background: rgba(15, 23, 42, 0.96) !important;
+  }
+
+  #root header > div:first-child > button:first-child:hover {
+    transform: none !important;
+  }
+
+  #root header > div:first-child > button:first-child span.sm\:text-base {
+    font-size: 13.5px !important;
   }
 
   #root header > div.xl\:block {
     position: fixed !important;
-    top: 57px !important;
+    top: 60px !important;
     left: 0 !important;
     bottom: 0 !important;
-    height: calc(100dvh - 57px) !important;
+    height: calc(100dvh - 60px) !important;
     width: 252px !important;
     z-index: 45;
     overflow-y: auto !important;
     border-top: none !important;
     border-right: 1px solid rgba(203, 213, 225, 0.75);
-    background: rgba(255, 255, 255, 0.9) !important;
+    background: rgba(255, 255, 255, 0.92) !important;
     backdrop-filter: blur(20px) saturate(1.6) !important;
     -webkit-backdrop-filter: blur(20px) saturate(1.6) !important;
     box-shadow:
