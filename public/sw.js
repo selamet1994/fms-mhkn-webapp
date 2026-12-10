@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fms-mhkn-shell-v2';
+const CACHE_NAME = 'fms-mhkn-shell-v3';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -58,6 +58,22 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
         .catch(() => caches.match('./index.html') || caches.match('./'))
+    );
+    return;
+  }
+
+  // Core app bundle: network-first so bug fixes apply immediately on reload, with offline cache fallback
+  if (url.pathname.endsWith('/legacy/app.js') || url.pathname.endsWith('/legacy/app.css')) {
+    event.respondWith(
+      fetch(req)
+        .then((networkRes) => {
+          if (networkRes && networkRes.status === 200) {
+            const copy = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return networkRes;
+        })
+        .catch(() => caches.match(req))
     );
     return;
   }
