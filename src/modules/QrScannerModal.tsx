@@ -59,8 +59,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ onClose }) => {
               } else {
                 const canvas = canvasRef.current || document.createElement('canvas');
                 canvasRef.current = canvas;
-                canvas.width = video.videoWidth;
-                canvas.height = video.videoHeight;
+                const scale = Math.min(1, 520 / Math.max(video.videoWidth, video.videoHeight));
+                canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+                canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
                 const ctx = canvas.getContext('2d', { willReadFrequently: true });
                 if (ctx) {
                   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
