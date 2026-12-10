@@ -172,7 +172,13 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
           title="FMS Smart Command Hub: KPI, Anomali, Peta Lantai & Leaderboard (Ctrl+Shift+K)"
           onClick={() => setHubTab('executive')}
         >
-          Command Hub
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="9" rx="1.5" />
+            <rect x="14" y="3" width="7" height="5" rx="1.5" />
+            <rect x="14" y="12" width="7" height="9" rx="1.5" />
+            <rect x="3" y="16" width="7" height="5" rx="1.5" />
+          </svg>
+          <span>Command Hub</span>
         </button>
         <button
           type="button"
@@ -180,7 +186,17 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
           title="Scan QR Stiker Aset / Checklist"
           onClick={() => setQrOpen(true)}
         >
-          Scan QR
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+            <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+            <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+            <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+            <rect x="7" y="7" width="4" height="4" />
+            <rect x="13" y="7" width="4" height="4" />
+            <rect x="7" y="13" width="4" height="4" />
+            <path d="M13 13h4v4" />
+          </svg>
+          <span>Scan QR</span>
         </button>
         <button
           type="button"
@@ -188,7 +204,12 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
           title="Mode TV Command Center (Auto-Carousel)"
           onClick={() => setHubTab('tv')}
         >
-          TV Live
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="2" y="4" width="20" height="14" rx="2" />
+            <path d="M8 21h8" />
+            <path d="M12 18v3" />
+          </svg>
+          <span>TV Live</span>
         </button>
       </div>
 

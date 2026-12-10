@@ -355,30 +355,34 @@
 }
 
 .fms-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border: none;
   background: transparent;
   color: #e2e8f0;
   font-size: 11.5px;
   font-weight: 700;
-  padding: 6px 11px;
+  padding: 7px 12px;
   border-radius: 999px;
   cursor: pointer;
-  transition: background-color 0.15s ease, transform 0.15s ease;
+  transition: background-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
   white-space: nowrap;
 }
 
 .fms-dock-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.13);
 }
 
 .fms-dock-btn.primary {
-  background: linear-gradient(135deg, #059669, #0284c7);
+  background: linear-gradient(135deg, #10b981, #0284c7);
   color: #ffffff;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);
 }
 
 .fms-dock-btn.primary:hover {
   transform: translateY(-1px);
-  filter: brightness(1.06);
+  filter: brightness(1.07);
 }
 
 .fms-sync-pill {
@@ -1095,5 +1099,184 @@
 .fms-tv-dots button.active {
   width: 28px;
   background: #34d399;
+}
+
+/* ==========================================================================
+ * Modern Glass & Bento UI Polish (Light + Dark Mode)
+ * ========================================================================== */
+@media screen {
+  body {
+    background-image:
+      radial-gradient(circle at 12% -10%, rgba(16, 185, 129, 0.11), transparent 42%),
+      radial-gradient(circle at 88% 8%, rgba(14, 165, 233, 0.1), transparent 38%),
+      radial-gradient(circle at 50% 100%, rgba(16, 185, 129, 0.05), transparent 45%) !important;
+    background-attachment: fixed !important;
+  }
+
+  html.dark body {
+    background-image:
+      radial-gradient(circle at 12% -10%, rgba(16, 185, 129, 0.14), transparent 42%),
+      radial-gradient(circle at 88% 6%, rgba(56, 189, 248, 0.11), transparent 40%),
+      radial-gradient(circle at 50% 100%, rgba(15, 23, 42, 0.8), transparent 55%) !important;
+  }
+
+  /* Glassmorphic sticky header */
+  #app-root header,
+  #root header {
+    backdrop-filter: blur(18px) saturate(1.55) !important;
+    -webkit-backdrop-filter: blur(18px) saturate(1.55) !important;
+    box-shadow: 0 4px 24px -8px rgba(15, 23, 42, 0.08);
+  }
+
+  /* Bento card elevation & subtle hover polish */
+  #root main section,
+  #root main .rounded-2xl,
+  #root main .rounded-xl {
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
+  }
+
+  #root main .rounded-2xl.bg-white,
+  #root main .rounded-2xl.bg-white\/90,
+  #root main .rounded-2xl.bg-white\/80 {
+    box-shadow: 0 6px 24px -6px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.03);
+  }
+
+  html.dark #root main .rounded-2xl {
+    box-shadow: 0 8px 28px -8px rgba(2, 6, 23, 0.45);
+  }
+
+  /* Sleek buttons & interactive pills */
+  #root button,
+  #root a {
+    transition: transform 0.14s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+  }
+
+  #root button:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  /* Modern thin scrollbars */
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(100, 116, 139, 0.35);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(16, 185, 129, 0.55);
+  }
+}
+
+/* Dark Mode support for Smart Command Hub, QR Modal & Ops Panel */
+html.dark .fms-ops-modal,
+html.dark .fms-ops-loading,
+html.dark .fms-pwa-banner {
+  background: #0f172a;
+  color: #f1f5f9;
+  border-color: #1e293b;
+}
+
+html.dark .fms-ops-header p,
+html.dark .fms-ops-kicker,
+html.dark .fms-floor-detail-head p,
+html.dark .fms-floor-asset-row small,
+html.dark .fms-hub-anomaly-item p {
+  color: #94a3b8;
+}
+
+html.dark .fms-ops-close,
+html.dark .fms-ops-box,
+html.dark .fms-hub-kpi-card,
+html.dark .fms-floor-detail,
+html.dark .fms-floor-btn,
+html.dark .fms-hub-tabs button {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+html.dark .fms-ops-box strong,
+html.dark .fms-hub-hero-text h3,
+html.dark .fms-hub-section-title,
+html.dark .fms-hub-anomaly-item strong,
+html.dark .fms-floor-asset-row strong,
+html.dark .fms-leader-label {
+  color: #f8fafc;
+}
+
+html.dark .fms-hub-tabs {
+  border-bottom-color: #1e293b;
+}
+
+html.dark .fms-hub-tabs button.active,
+html.dark .fms-floor-btn.active {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+}
+
+html.dark .fms-hub-hero {
+  background: linear-gradient(135deg, rgba(6, 78, 59, 0.45) 0%, rgba(12, 74, 110, 0.45) 100%);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+html.dark .fms-hub-hero-text p {
+  color: #cbd5e1;
+}
+
+html.dark .fms-hub-score-ring {
+  background: #0f172a;
+}
+
+html.dark .fms-hub-kpi-top {
+  color: #cbd5e1;
+}
+
+html.dark .fms-hub-anomaly-item,
+html.dark .fms-floor-asset-row,
+html.dark .fms-floor-chip,
+html.dark .fms-setup-input {
+  background: #0b1220;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+
+html.dark .fms-hub-anomaly-item.critical {
+  background: rgba(127, 29, 29, 0.35);
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+html.dark .fms-hub-anomaly-item.warning {
+  background: rgba(120, 53, 15, 0.35);
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+html.dark .fms-qr-result {
+  background: rgba(6, 78, 59, 0.35);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #ecfdf5;
+}
+
+html.dark .fms-qr-result p,
+html.dark .fms-qr-meta {
+  color: #a7f3d0;
+}
+
+html.dark .fms-btn-secondary {
+  background: #1e293b;
+  color: #e2e8f0;
+  border-color: #334155;
+}
+
+html.dark .fms-btn-secondary:hover {
+  background: #334155;
 }
 
