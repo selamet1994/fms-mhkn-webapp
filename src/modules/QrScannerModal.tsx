@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import jsQR from 'jsqr';
 import { lookupQrTarget } from '../utils/fmsDataReader';
 
 interface QrScannerModalProps {
@@ -11,6 +12,7 @@ interface BarcodeDetectorLike {
 
 export const QrScannerModal: React.FC<QrScannerModalProps> = ({ onClose }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [manualCode, setManualCode] = useState('');
   const [cameraError, setCameraError] = useState('');
   const [cameraReady, setCameraReady] = useState(false);
@@ -18,7 +20,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ onClose }) => {
 
   useEffect(() => {
     let stream: MediaStream | null = null;
-    let rafId = 0;
+    let timerId = 0;
     let stopped = false;
 
     const startCamera = async () => {
@@ -43,31 +45,44 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ onClose }) => {
 
         const BarcodeCtor = (window as unknown as { BarcodeDetector?: new (opts: { formats: string[] }) => BarcodeDetectorLike })
           .BarcodeDetector;
-        if (!BarcodeCtor) {
-          setCameraError('Deteksi QR otomatis belum didukung di browser ini — tempel kode QR secara manual di bawah.');
-          return;
-        }
+        const detector = BarcodeCtor ? new BarcodeCtor({ formats: ['qr_code', 'code_128', 'code_39'] }) : null;
 
-        const detector = new BarcodeCtor({ formats: ['qr_code', 'code_128', 'code_39'] });
         const scanLoop = async () => {
           if (stopped) return;
           try {
-            if (videoRef.current && videoRef.current.readyState >= 2) {
-              const codes = await detector.detect(videoRef.current);
-              const first = codes.find((c) => c.rawValue && c.rawValue.trim());
-              if (first?.rawValue) {
-                const res = lookupQrTarget(first.rawValue);
+            const video = videoRef.current;
+            if (video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+              let foundValue = '';
+              if (detector) {
+                const codes = await detector.detect(video);
+                foundValue = codes.find((c) => c.rawValue && c.rawValue.trim())?.rawValue || '';
+              } else {
+                const canvas = canvasRef.current || document.createElement('canvas');
+                canvasRef.current = canvas;
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                if (ctx) {
+                  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                  const qr = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'dontInvert' });
+                  if (qr?.data) foundValue = qr.data;
+                }
+              }
+
+              if (foundValue.trim()) {
+                const res = lookupQrTarget(foundValue);
                 setDetected(res);
-                setManualCode(first.rawValue);
+                setManualCode(foundValue);
                 return;
               }
             }
           } catch {
             // ignore transient frame errors
           }
-          rafId = window.requestAnimationFrame(() => {
-            window.setTimeout(scanLoop, 220);
-          });
+          timerId = window.setTimeout(() => {
+            void scanLoop();
+          }, 220);
         };
         void scanLoop();
       } catch (err) {
@@ -82,7 +97,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ onClose }) => {
     void startCamera();
     return () => {
       stopped = true;
-      if (rafId) window.cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
       if (stream) {
         stream.getTracks().forEach((t) => t.stop());
       }

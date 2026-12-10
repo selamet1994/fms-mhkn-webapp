@@ -1,3 +1,5 @@
+import { callGas, getStoredSessionToken } from '../services/gasBridge';
+
 export interface AssetRecord {
   id: string;
   no?: number;
@@ -497,4 +499,66 @@ export function lookupQrTarget(rawCode: string): {
     subtitle: 'Belum cocok dengan ID/SN lokal. Anda dapat membuka Daftar Aset atau Biomedis untuk mencarinya.',
     targetUrl: `${window.location.pathname}?view=fms-assets`,
   };
+}
+
+function safeWriteJson(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore QuotaExceededError gracefully
+  }
+}
+
+export async function hydrateMissingSmartData(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  const token = getStoredSessionToken();
+  let updated = false;
+  const tasks: Array<Promise<void>> = [];
+
+  const hasAssets = safeReadJson<unknown[]>('fms_mhkn_assets_v1', []).length > 0;
+  if (!hasAssets) {
+    tasks.push(
+      callGas<{ fmsAssets?: unknown[] }>('getModuleData', 'aset', token || undefined)
+        .then((res) => {
+          if (Array.isArray(res?.fmsAssets) && res.fmsAssets.length > 0) {
+            safeWriteJson('fms_mhkn_assets_v1', res.fmsAssets);
+            updated = true;
+          }
+        })
+        .catch(() => {})
+    );
+  }
+
+  const bioRaw = safeReadJson<{ assets?: unknown[] }>('fms_mhkn_biomedis_v1', {});
+  if (!Array.isArray(bioRaw?.assets) || bioRaw.assets.length === 0) {
+    tasks.push(
+      callGas<{ biomedisData?: unknown }>('getModuleData', 'biomedis', token || undefined)
+        .then((res) => {
+          if (res?.biomedisData) {
+            safeWriteJson('fms_mhkn_biomedis_v1', res.biomedisData);
+            updated = true;
+          }
+        })
+        .catch(() => {})
+    );
+  }
+
+  const hasQuiz = safeReadJson<unknown[]>('laporanTim_weekly_quiz_submissions_v1', []).length > 0;
+  if (!hasQuiz) {
+    tasks.push(
+      callGas<{ weeklyQuizSubmissions?: unknown[] }>('getModuleData', 'sdm', token || undefined)
+        .then((res) => {
+          if (Array.isArray(res?.weeklyQuizSubmissions) && res.weeklyQuizSubmissions.length > 0) {
+            safeWriteJson('laporanTim_weekly_quiz_submissions_v1', res.weeklyQuizSubmissions);
+            updated = true;
+          }
+        })
+        .catch(() => {})
+    );
+  }
+
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks);
+  }
+  return updated;
 }

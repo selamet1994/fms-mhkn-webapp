@@ -1,8 +1,10 @@
-const CACHE_NAME = 'fms-mhkn-shell-v3';
+const CACHE_NAME = 'fms-mhkn-shell-v4';
 const PRECACHE_URLS = [
   './',
   './index.html',
   './logo.png',
+  './icon-192.png',
+  './icon-512.png',
   './manifest.webmanifest',
   './legacy/app.css',
   './legacy/app.js',

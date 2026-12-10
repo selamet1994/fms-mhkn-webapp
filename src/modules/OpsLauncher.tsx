@@ -141,6 +141,16 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
     }
   };
 
+  const clearOfflineQueue = () => {
+    try {
+      localStorage.setItem('fms_offline_mutation_queue_v1', '[]');
+      window.dispatchEvent(new CustomEvent('fms-offline-queue-change', { detail: 0 }));
+      setQueueCount(0);
+    } catch {
+      // ignore
+    }
+  };
+
   return (
     <>
       {(!isOnline || queueCount > 0) && (
@@ -151,6 +161,25 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
               ? `Mode Offline (Basement)${queueCount > 0 ? ` · ${queueCount} data menunggu sinyal` : ''}`
               : `${queueCount} data antrean siap disinkronkan`}
           </span>
+          {queueCount > 0 && (
+            <button
+              type="button"
+              onClick={clearOfflineQueue}
+              title="Bersihkan antrean lokal yang macet"
+              style={{
+                border: 'none',
+                background: 'rgba(255,255,255,0.2)',
+                color: 'inherit',
+                borderRadius: 999,
+                padding: '1px 7px',
+                fontSize: 10.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Bersihkan
+            </button>
+          )}
         </div>
       )}
 

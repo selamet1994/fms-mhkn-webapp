@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { getSmartDashboardSnapshot, type SmartDashboardSnapshot } from '../utils/fmsDataReader';
+import {
+  getSmartDashboardSnapshot,
+  hydrateMissingSmartData,
+  type SmartDashboardSnapshot,
+} from '../utils/fmsDataReader';
 
 export type SmartHubTab = 'executive' | 'floorplan' | 'leaderboard' | 'tv';
 
@@ -44,6 +48,9 @@ export const SmartCommandHub: React.FC<SmartCommandHubProps> = ({ initialTab = '
 
   useEffect(() => {
     const refresh = () => setSnapshot(getSmartDashboardSnapshot());
+    void hydrateMissingSmartData().then((updated) => {
+      if (updated) refresh();
+    });
     const timer = window.setInterval(refresh, 5000);
     window.addEventListener('storage', refresh);
     return () => {
