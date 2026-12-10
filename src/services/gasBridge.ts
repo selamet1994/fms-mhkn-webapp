@@ -10,9 +10,18 @@ interface RpcResponse<T = unknown> {
 type SuccessCallback = (result: unknown, userObject?: unknown) => void;
 type FailureCallback = (error: Error, userObject?: unknown) => void;
 
+const inFlightWrites = new Map<string, Promise<unknown>>();
+
 export function getStoredSessionToken(): string {
   try {
-    return (sessionStorage.getItem(SESSION_TOKEN_STORAGE_KEY) || '').trim();
+    const fromSession = (sessionStorage.getItem(SESSION_TOKEN_STORAGE_KEY) || '').trim();
+    if (fromSession) return fromSession;
+    const fromLocal = (localStorage.getItem(SESSION_TOKEN_STORAGE_KEY) || '').trim();
+    if (fromLocal) {
+      sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, fromLocal);
+      return fromLocal;
+    }
+    return '';
   } catch {
     return '';
   }
@@ -23,17 +32,24 @@ export function setStoredSessionToken(token: string): void {
     const cleaned = token.trim();
     if (cleaned) {
       sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, cleaned);
+      localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, cleaned);
     } else {
       sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+      localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
     }
   } catch {
     // ignore storage errors
   }
 }
 
+function isWriteRpc(fn: string): boolean {
+  return /^(save|delete|update|import|upload|create|add|remove|migrate|backup|archive)/i.test(fn);
+}
+
 /**
- * Clean typed RPC client for new React + TypeScript modules in src/modules/.
- * Uses Content-Type: text/plain so Google Apps Script does not fail CORS preflight (OPTIONS).
+ * Clean typed RPC client for React + TypeScript modules.
+ * Uses Content-Type: text/plain so Google Apps Script does not fail CORS preflight (OPTIONS),
+ * with AbortController timeout and in-flight write deduplication to prevent double submits.
  */
 export async function callGas<T = unknown>(fn: string, ...args: unknown[]): Promise<T> {
   const apiUrl = getGasApiUrl();
@@ -41,52 +57,90 @@ export async function callGas<T = unknown>(fn: string, ...args: unknown[]): Prom
     throw new Error('URL Backend Google Apps Script belum dikonfigurasi.');
   }
 
-  const sessionToken = getStoredSessionToken();
-  const response = await fetch(apiUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'text/plain;charset=utf-8',
-    },
-    body: JSON.stringify({
-      rpc: true,
-      fn,
-      args,
-      sessionToken,
-    }),
-    redirect: 'follow',
-  });
-
-  const rawText = await response.text();
-  let parsed: RpcResponse<T>;
-  try {
-    parsed = JSON.parse(rawText) as RpcResponse<T>;
-  } catch {
-    throw new Error(
-      `Respon server Apps Script tidak berupa JSON (HTTP ${response.status}). Pastikan Code.gs Rev.23 sudah di-Deploy -> New version dan akses Web App diset "Anyone".`
-    );
-  }
-
-  if (!parsed || parsed.ok !== true) {
-    if (parsed?.authError) {
-      setStoredSessionToken('');
+  let dedupeKey = '';
+  if (isWriteRpc(fn)) {
+    try {
+      dedupeKey = `${fn}:${JSON.stringify(args)}`;
+    } catch {
+      dedupeKey = '';
     }
-    throw new Error(parsed?.error || `Panggilan server ${fn} gagal.`);
-  }
-
-  // Capture fresh HMAC sessionToken upon login
-  if (
-    fn === 'authenticateUser' &&
-    parsed.result &&
-    typeof parsed.result === 'object' &&
-    'sessionToken' in parsed.result
-  ) {
-    const maybeToken = (parsed.result as { sessionToken?: unknown }).sessionToken;
-    if (typeof maybeToken === 'string' && maybeToken.trim()) {
-      setStoredSessionToken(maybeToken);
+    if (dedupeKey && inFlightWrites.has(dedupeKey)) {
+      return inFlightWrites.get(dedupeKey) as Promise<T>;
     }
   }
 
-  return parsed.result as T;
+  const timeoutMs = /batch|backup|archive|migrate|upload/i.test(fn) ? 90000 : 45000;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : 0;
+
+  const task = (async (): Promise<T> => {
+    try {
+      const sessionToken = getStoredSessionToken();
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'text/plain;charset=utf-8',
+        },
+        body: JSON.stringify({
+          rpc: true,
+          fn,
+          args,
+          sessionToken,
+        }),
+        redirect: 'follow',
+        signal: controller?.signal,
+      });
+
+      const rawText = await response.text();
+      if (!response.ok) {
+        throw new Error(`Server Apps Script merespons HTTP ${response.status}. Silakan coba lagi.`);
+      }
+
+      let parsed: RpcResponse<T>;
+      try {
+        parsed = JSON.parse(rawText) as RpcResponse<T>;
+      } catch {
+        throw new Error(
+          `Respon server Apps Script tidak berupa JSON (HTTP ${response.status}). Pastikan Code.gs Rev.24 sudah di-Deploy -> New version dan akses Web App diset "Anyone".`
+        );
+      }
+
+      if (!parsed || parsed.ok !== true) {
+        if (parsed?.authError) {
+          setStoredSessionToken('');
+        }
+        throw new Error(parsed?.error || `Panggilan server ${fn} gagal.`);
+      }
+
+      // Capture fresh HMAC sessionToken upon login
+      if (
+        fn === 'authenticateUser' &&
+        parsed.result &&
+        typeof parsed.result === 'object' &&
+        'sessionToken' in parsed.result
+      ) {
+        const maybeToken = (parsed.result as { sessionToken?: unknown }).sessionToken;
+        if (typeof maybeToken === 'string' && maybeToken.trim()) {
+          setStoredSessionToken(maybeToken);
+        }
+      }
+
+      return parsed.result as T;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new Error(`Koneksi ke Google Apps Script timeout (${Math.round(timeoutMs / 1000)} dtk). Periksa sinyal internet Anda.`);
+      }
+      throw err;
+    } finally {
+      if (timer) window.clearTimeout(timer);
+      if (dedupeKey) inFlightWrites.delete(dedupeKey);
+    }
+  })();
+
+  if (dedupeKey) {
+    inFlightWrites.set(dedupeKey, task);
+  }
+  return task;
 }
 
 function createRunnerProxy(

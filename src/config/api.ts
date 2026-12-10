@@ -25,10 +25,19 @@ export function isValidGasWebAppUrl(raw: string): boolean {
  *  3) Build-time Vite env variable VITE_GAS_API_URL
  */
 export function getGasApiUrl(): string {
+  let saved = '';
+  try {
+    saved = localStorage.getItem(GAS_API_STORAGE_KEY)?.trim() || '';
+  } catch {
+    // ignore storage errors
+  }
+  const fromEnv = (import.meta.env.VITE_GAS_API_URL || '').trim();
+
   try {
     const params = new URLSearchParams(window.location.search);
     const fromQuery = params.get('gas_api')?.trim() || '';
-    if (isValidGasWebAppUrl(fromQuery)) {
+    const allowOverride = params.get('setup') === '1' || (!isValidGasWebAppUrl(saved) && !isValidGasWebAppUrl(fromEnv));
+    if (allowOverride && isValidGasWebAppUrl(fromQuery)) {
       localStorage.setItem(GAS_API_STORAGE_KEY, fromQuery);
       params.delete('gas_api');
       const nextSearch = params.toString();
@@ -40,16 +49,10 @@ export function getGasApiUrl(): string {
     // ignore storage/history errors
   }
 
-  try {
-    const saved = localStorage.getItem(GAS_API_STORAGE_KEY)?.trim() || '';
-    if (isValidGasWebAppUrl(saved)) {
-      return saved;
-    }
-  } catch {
-    // ignore storage errors
+  if (isValidGasWebAppUrl(saved)) {
+    return saved;
   }
 
-  const fromEnv = (import.meta.env.VITE_GAS_API_URL || '').trim();
   if (isValidGasWebAppUrl(fromEnv)) {
     return fromEnv;
   }
@@ -84,11 +87,14 @@ export async function testGasApiHealth(apiUrl: string): Promise<{
       error: 'Format URL tidak valid. Pastikan diawali https://script.google.com/macros/s/ dan diakhiri /exec',
     };
   }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), 20000) : 0;
   try {
     const sep = cleaned.includes('?') ? '&' : '?';
     const resp = await fetch(`${cleaned}${sep}api=health`, {
       method: 'GET',
       redirect: 'follow',
+      signal: controller?.signal,
     });
     const text = await resp.text();
     const json = JSON.parse(text) as { ok?: boolean; version?: string; splitDb?: boolean; error?: string };
@@ -97,9 +103,12 @@ export async function testGasApiHealth(apiUrl: string): Promise<{
     }
     return {
       ok: false,
-      error: json?.error || 'Backend merespons tetapi belum menggunakan Code.gs Rev.23.',
+      error: json?.error || 'Backend merespons tetapi belum menggunakan Code.gs Rev.24.',
     };
   } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { ok: false, error: 'Tes koneksi timeout (20 dtk). Periksa jaringan atau URL Apps Script.' };
+    }
     return {
       ok: false,
       error:
@@ -107,5 +116,7 @@ export async function testGasApiHealth(apiUrl: string): Promise<{
           ? `Gagal terhubung ke Apps Script (${err.message}). Pastikan Deploy -> Web app diatur "Who has access: Anyone".`
           : 'Gagal terhubung ke Apps Script.',
     };
+  } finally {
+    if (timer) window.clearTimeout(timer);
   }
 }

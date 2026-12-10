@@ -2646,6 +2646,22 @@ function formatSheetMonth_(val) {
 
 function saveReport(obj, actorRole) {
   const actorSession = assertWritableActorRole_(actorRole || (obj && obj.actorRole));
+  if (!obj || !String(obj.id || '').trim()) {
+    throw new Error('ID laporan wajib diisi.');
+  }
+  const monthKey = normalizePhotoMonth_(obj.tanggal);
+  const lampiranRes = ensureDrivePhotoList_(
+    obj.fotoLampiran,
+    'Laporan_Harian',
+    monthKey,
+    'laporan_' + sanitizeDriveSegment_(obj.tim || 'fms', 'fms')
+  );
+  const penyelesaianUrl = ensureDrivePhotoUrl_(
+    obj.fotoPenyelesaian || '',
+    'Penyelesaian_Laporan',
+    monthKey,
+    'selesai_' + sanitizeDriveSegment_(obj.tim || 'fms', 'fms')
+  );
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -2656,19 +2672,6 @@ function saveReport(obj, actorRole) {
     }
     const sheet = ss.getSheetByName(SHEET_REPORTS);
     const data = sheet.getDataRange().getValues();
-    const monthKey = normalizePhotoMonth_(obj.tanggal);
-    const lampiranRes = ensureDrivePhotoList_(
-      obj.fotoLampiran,
-      'Laporan_Harian',
-      monthKey,
-      'laporan_' + sanitizeDriveSegment_(obj.tim || 'fms', 'fms')
-    );
-    const penyelesaianUrl = ensureDrivePhotoUrl_(
-      obj.fotoPenyelesaian || '',
-      'Penyelesaian_Laporan',
-      monthKey,
-      'selesai_' + sanitizeDriveSegment_(obj.tim || 'fms', 'fms')
-    );
     var targetId = stripLeadingQuote_(obj.id);
     var existingCreatedBy = '';
     var matchedRowIdx = -1;
@@ -3494,6 +3497,13 @@ function saveUtilityLog(utilObj, actorRole) {
 
 function savePdamLog(obj, actorRole) {
   assertWritableActorRole_(actorRole || (obj && obj.actorRole));
+  if (!obj || !String(obj.id || '').trim()) {
+    throw new Error('ID catatan PDAM wajib diisi.');
+  }
+  var waterMeterVal = Number(obj.waterMeter);
+  if (!isFinite(waterMeterVal) || waterMeterVal < 0) {
+    throw new Error('Nilai Water Meter PDAM tidak valid (harus >= 0).');
+  }
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -3505,7 +3515,7 @@ function savePdamLog(obj, actorRole) {
       "'" + String(obj.tanggal || ''),
       "'" + String(obj.jam || '06:00'),
       sanitizeSheetText_(obj.pic || '', 120),
-      Number(obj.waterMeter) || 0,
+      waterMeterVal,
       Number(obj.tarifPerM3) || 17500,
       sanitizeSheetText_(obj.keterangan || '', 500),
       obj.createdAt || Date.now()
@@ -3559,6 +3569,15 @@ function deletePdamLog(id, actorRole) {
 
 function saveKwhLog(obj, actorRole) {
   assertWritableActorRole_(actorRole || (obj && obj.actorRole));
+  if (!obj || !String(obj.id || '').trim()) {
+    throw new Error('ID catatan KWH wajib diisi.');
+  }
+  var kwhWbpVal = Number(obj.kwhWbp) || 0;
+  var kwhLwbpVal = Number(obj.kwhLwbp) || 0;
+  var kwhKvarhVal = Number(obj.kwhKvarh) || 0;
+  if (kwhWbpVal < 0 || kwhLwbpVal < 0 || kwhKvarhVal < 0) {
+    throw new Error('Nilai meter KWH tidak boleh negatif.');
+  }
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -3570,9 +3589,9 @@ function saveKwhLog(obj, actorRole) {
       "'" + String(obj.tanggal || ''),
       "'" + String(obj.jam || '06:00'),
       sanitizeSheetText_(obj.pic || '', 120),
-      Number(obj.kwhWbp) || 0,
-      Number(obj.kwhLwbp) || 0,
-      Number(obj.kwhKvarh) || 0,
+      kwhWbpVal,
+      kwhLwbpVal,
+      kwhKvarhVal,
       Number(obj.faktorKali) || 2000,
       Number(obj.tarifWbp) || 1433.25,
       Number(obj.tarifLwbp) || 955.5,
@@ -5145,6 +5164,25 @@ function syncMorningChecklistToUtilitySheet_(ss, obj) {
 
 function saveDailyChecklistRecord(obj, actorRole) {
   assertWritableActorRole_(actorRole || (obj && obj.actorRole));
+  if (!obj || !String(obj.id || '').trim()) {
+    throw new Error('ID catatan ceklis harian wajib diisi.');
+  }
+  const monthKey = normalizePhotoMonth_(obj.bulan || obj.tanggal);
+  const kategoriVal = String(obj.kategori || '');
+  const tanggalVal = String(obj.tanggal || '');
+  const tag = sanitizeDriveSegment_(kategoriVal || 'ceklis', 'ceklis');
+  const fotoList = Array.isArray(obj.fotoDokumentasi)
+    ? obj.fotoDokumentasi
+        .map(function (f, idx) {
+          return ensureDrivePhotoUrl_(f, 'Daily_Checklist', monthKey, 'ceklis_' + tag + '_' + (idx + 1));
+        })
+        .filter(Boolean)
+    : [];
+  const docUrl = obj.dokumentasi
+    ? ensureDrivePhotoUrl_(obj.dokumentasi, 'Daily_Checklist', monthKey, 'ceklis_doc_' + tag)
+    : (fotoList[0] || '');
+  const ttdUrl = ensureDriveSignature_(obj.ttdPetugas || '', monthKey, 'ttd_ceklis_' + tag);
+
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -5152,21 +5190,6 @@ function saveDailyChecklistRecord(obj, actorRole) {
     const ss = getSpreadsheet_();
     const sheet = ss.getSheetByName(SHEET_DAILY_CHECKLIST);
     const data = sheet.getDataRange().getValues();
-    const monthKey = normalizePhotoMonth_(obj.bulan || obj.tanggal);
-    const kategoriVal = String(obj.kategori || '');
-    const tanggalVal = String(obj.tanggal || '');
-    const tag = sanitizeDriveSegment_(kategoriVal || 'ceklis', 'ceklis');
-    const fotoList = Array.isArray(obj.fotoDokumentasi)
-      ? obj.fotoDokumentasi
-          .map(function (f, idx) {
-            return ensureDrivePhotoUrl_(f, 'Daily_Checklist', monthKey, 'ceklis_' + tag + '_' + (idx + 1));
-          })
-          .filter(Boolean)
-      : [];
-    const docUrl = obj.dokumentasi
-      ? ensureDrivePhotoUrl_(obj.dokumentasi, 'Daily_Checklist', monthKey, 'ceklis_doc_' + tag)
-      : (fotoList[0] || '');
-    const ttdUrl = ensureDriveSignature_(obj.ttdPetugas || '', monthKey, 'ttd_ceklis_' + tag);
 
     var matchedIdx = -1;
     for (var i = 1; i < data.length; i++) {

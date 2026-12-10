@@ -240,9 +240,9 @@ function installMenuTransitionEffects(): void {
 async function bootLegacyApp(): Promise<void> {
   const root = document.getElementById('root');
   if (root) {
-    root.style.padding = '24px';
-    root.style.textAlign = 'center';
-    root.textContent = 'Memuat FMS MHKN...';
+    root.style.padding = '';
+    root.style.textAlign = '';
+    root.innerHTML = '<div style="padding: 24px; text-align: center">Memuat FMS MHKN...</div>';
   }
 
   installGasBridge();
@@ -254,7 +254,7 @@ async function bootLegacyApp(): Promise<void> {
 
   await new Promise<void>((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = './legacy/app.js?v=20261210-r5';
+    script.src = './legacy/app.js?v=20261210-r6';
     script.async = false;
     script.onload = () => resolve();
     script.onerror = () => reject(new Error('Gagal memuat ./legacy/app.js'));
