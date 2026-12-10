@@ -1544,15 +1544,15 @@ html.dark .fms-btn-secondary:hover {
     background: rgba(255, 255, 255, 0.04);
   }
 
-  /* Sidebar buttons */
+  /* Sidebar buttons — sleek compact density so all open menus fit comfortably */
   #root nav[aria-label="Navigasi Utama"] > div:first-child > button,
   #root nav[aria-label="Navigasi Utama"] > div:first-child > div > button {
     width: 100%;
     justify-content: flex-start !important;
-    padding: 9px 12px !important;
-    border-radius: 12px !important;
-    font-size: 13px !important;
-    gap: 10px !important;
+    padding: 6.5px 11px !important;
+    border-radius: 10px !important;
+    font-size: 12.5px !important;
+    gap: 8px !important;
   }
 
   /* Active top-level sidebar pill (emerald-to-mint gradient matching mockup) */
@@ -1562,7 +1562,7 @@ html.dark .fms-btn-secondary:hover {
     color: #ffffff !important;
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.32),
-      0 8px 20px -6px rgba(16, 185, 129, 0.5) !important;
+      0 6px 16px -6px rgba(16, 185, 129, 0.45) !important;
   }
 
   #root nav[aria-label="Navigasi Utama"] > div:first-child > button.text-emerald-700 span,
@@ -1586,13 +1586,13 @@ html.dark .fms-btn-secondary:hover {
   #root nav[aria-label="Navigasi Utama"] [role="menu"] {
     position: static !important;
     width: auto !important;
-    margin: 4px 0 6px 18px !important;
+    margin: 2px 0 4px 16px !important;
     box-shadow: none !important;
     border-radius: 0 !important;
     background: transparent !important;
     border: none !important;
     border-left: 1.5px solid rgba(148, 163, 184, 0.35) !important;
-    padding: 2px 0 2px 10px !important;
+    padding: 1px 0 1px 8px !important;
   }
 
   html.dark #root nav[aria-label="Navigasi Utama"] [role="menu"] {
@@ -1600,9 +1600,9 @@ html.dark .fms-btn-secondary:hover {
   }
 
   #root nav[aria-label="Navigasi Utama"] [role="menuitem"] {
-    padding: 7px 10px !important;
-    border-radius: 10px !important;
-    font-size: 12.5px !important;
+    padding: 5px 9px !important;
+    border-radius: 8px !important;
+    font-size: 12px !important;
   }
 
   /* Hide sub-descriptions inside compact sidebar accordion to keep it super clean */
@@ -1619,7 +1619,7 @@ html.dark .fms-btn-secondary:hover {
 }
 
 /* ==========================================================================
- * Mockup-Matched Home Dashboard Styling (Welcome Hero + 3-Col Utility Cards)
+ * Compact & Refined Home Dashboard Styling
  * ========================================================================== */
 @media screen {
   body {
@@ -1630,10 +1630,29 @@ html.dark .fms-btn-secondary:hover {
     background-color: #0b1220 !important;
   }
 
-  /* Soft mint-emerald hero banner matching mockup */
+  /* Tighter, cleaner vertical rhythm on Home */
+  .fms-home-dashboard {
+    max-width: 1260px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .fms-home-dashboard > section,
+  .fms-home-dashboard .rounded-2xl {
+    padding: 14px 18px !important;
+    border-radius: 16px !important;
+  }
+
+  /* Sleek mint-emerald Welcome Hero banner */
   .fms-home-welcome {
     background: linear-gradient(135deg, #ffffff 0%, #ecfdf5 55%, #e0f2fe 100%) !important;
-    border-color: rgba(167, 243, 208, 0.8) !important;
+    border-color: rgba(167, 243, 208, 0.85) !important;
+    padding: 13px 18px !important;
+  }
+
+  .fms-home-welcome h1 {
+    font-size: 1.2rem !important;
+    line-height: 1.25 !important;
   }
 
   html.dark .fms-home-welcome {
@@ -1648,13 +1667,14 @@ html.dark .fms-btn-secondary:hover {
     width: 100% !important;
   }
 
-  /* 3-Column Horizontal Utility Cards (Listrik KWH, Air PDAM, Tangki Solar) on desktop */
+  /* Sleek 3-Column Utility Cards & 4-Column Akses Cepat Grid on desktop */
   @media (min-width: 1024px) {
     .fms-home-util-section > div:first-child > div.space-y-2\.5 {
       display: grid !important;
       grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-      gap: 14px !important;
+      gap: 12px !important;
       align-items: stretch !important;
+      margin-top: 12px !important;
     }
 
     /* Flatten inner 2-col wrapper so Listrik KWH, Air PDAM, and Tangki Solar become 3 equal siblings */
@@ -1665,17 +1685,30 @@ html.dark .fms-btn-secondary:hover {
     .fms-home-util-section > div:first-child > div.space-y-2\.5 > div:first-child > div,
     .fms-home-util-section > div:first-child > div.space-y-2\.5 > div:last-child {
       margin: 0 !important;
-      padding: 16px 18px !important;
-      border-radius: 16px !important;
+      padding: 12px 15px !important;
+      border-radius: 14px !important;
       background: #ffffff !important;
       border: 1px solid rgba(226, 232, 240, 0.9) !important;
       box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.95),
-        0 10px 24px -10px rgba(15, 23, 42, 0.1) !important;
+        0 6px 16px -8px rgba(15, 23, 42, 0.08) !important;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      min-height: 118px;
+      min-height: 92px;
+    }
+
+    /* Subtle colored top accent bars for Listrik (emerald), PDAM (sky), Solar (amber) */
+    .fms-home-util-section > div:first-child > div.space-y-2\.5 > div:first-child > div:nth-child(1) {
+      border-top: 3px solid #10b981 !important;
+    }
+
+    .fms-home-util-section > div:first-child > div.space-y-2\.5 > div:first-child > div:nth-child(2) {
+      border-top: 3px solid #0ea5e9 !important;
+    }
+
+    .fms-home-util-section > div:first-child > div.space-y-2\.5 > div:last-child {
+      border-top: 3px solid #f59e0b !important;
     }
 
     html.dark .fms-home-util-section > div:first-child > div.space-y-2\.5 > div:first-child > div,
@@ -1684,12 +1717,24 @@ html.dark .fms-btn-secondary:hover {
       border-color: rgba(51, 65, 85, 0.85) !important;
     }
 
-    /* Prominent mockup-style numbers inside the 3 utility cards */
     .fms-home-util-section .text-base.font-extrabold,
     .fms-home-util-section .text-sm.font-extrabold {
-      font-size: 1.35rem !important;
+      font-size: 1.15rem !important;
       line-height: 1.2 !important;
-      margin-top: 6px;
+      margin-top: 4px;
+    }
+
+    /* Compact 4-column Akses Cepat tile grid instead of giant 2-column buttons */
+    .fms-home-quick-section > div.grid.grid-cols-2 {
+      grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+      gap: 10px !important;
+      margin-top: 12px !important;
+    }
+
+    .fms-home-quick-section > div.grid.grid-cols-2 > button {
+      min-height: 54px !important;
+      padding: 10px 12px !important;
+      border-radius: 12px !important;
     }
   }
 }
