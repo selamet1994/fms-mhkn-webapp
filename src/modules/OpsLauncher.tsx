@@ -1,10 +1,22 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import type { BmkgWeather } from '../types/fms';
+import type { SmartHubTab } from './SmartCommandHub';
 
 const SystemOpsPanel = lazy(() => import('./SystemOpsPanel'));
+const SmartCommandHub = lazy(() =>
+  import('./SmartCommandHub').then((m) => ({ default: m.SmartCommandHub }))
+);
+const QrScannerModal = lazy(() =>
+  import('./QrScannerModal').then((m) => ({ default: m.QrScannerModal }))
+);
 
 interface OpsLauncherProps {
   onRefreshBmkg: (force?: boolean) => Promise<BmkgWeather | null>;
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
 function isAdminSessionActive(): boolean {
@@ -31,6 +43,17 @@ function isAdminSessionActive(): boolean {
   return false;
 }
 
+function readOfflineQueueCount(): number {
+  try {
+    const raw = localStorage.getItem('fms_offline_mutation_queue_v1');
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
   const [open, setOpen] = useState<boolean>(() => {
     try {
@@ -40,30 +63,135 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
     }
   });
   const [visible, setVisible] = useState<boolean>(() => isAdminSessionActive());
+  const [hubTab, setHubTab] = useState<SmartHubTab | null>(null);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+  const [queueCount, setQueueCount] = useState<number>(() => readOfflineQueueCount());
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installDismissed, setInstallDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('fms_pwa_install_dismissed_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
-    const syncVisibility = () => setVisible(isAdminSessionActive());
+    const syncVisibility = () => {
+      setVisible(isAdminSessionActive());
+      setQueueCount(readOfflineQueueCount());
+    };
     const interval = window.setInterval(syncVisibility, 4000);
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    const onQueueChange = () => setQueueCount(readOfflineQueueCount());
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'm') {
         e.preventDefault();
         setVisible(true);
         setOpen((prev) => !prev);
       }
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setHubTab((prev) => (prev ? null : 'executive'));
+      }
     };
+
     window.addEventListener('storage', syncVisibility);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('fms-offline-queue-change', onQueueChange);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.clearInterval(interval);
       window.removeEventListener('storage', syncVisibility);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('fms-offline-queue-change', onQueueChange);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, []);
 
-  if (!visible && !open) return null;
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setInstallPrompt(null);
+    }
+  };
+
+  const dismissInstall = () => {
+    setInstallDismissed(true);
+    try {
+      localStorage.setItem('fms_pwa_install_dismissed_v1', '1');
+    } catch {
+      // ignore
+    }
+  };
 
   return (
     <>
+      {(!isOnline || queueCount > 0) && (
+        <div className={`fms-sync-pill ${!isOnline ? 'offline' : 'pending'}`} role="status">
+          <span className="fms-sync-dot" />
+          <span>
+            {!isOnline
+              ? `Mode Offline (Basement)${queueCount > 0 ? ` · ${queueCount} data menunggu sinyal` : ''}`
+              : `${queueCount} data antrean siap disinkronkan`}
+          </span>
+        </div>
+      )}
+
+      {installPrompt && !installDismissed && (
+        <div className="fms-pwa-banner" role="region" aria-label="Install Aplikasi FMS">
+          <span>Install Aplikasi FMS MHKN di HP untuk akses cepat &amp; mode offline</span>
+          <div className="fms-pwa-actions">
+            <button type="button" className="fms-btn-primary" onClick={() => void handleInstallPwa()}>
+              Install
+            </button>
+            <button type="button" className="fms-btn-secondary" onClick={dismissInstall}>
+              Nanti
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="fms-smart-dock" aria-label="Akses Cepat FMS">
+        <button
+          type="button"
+          className="fms-dock-btn primary"
+          title="FMS Smart Command Hub: KPI, Anomali, Peta Lantai & Leaderboard (Ctrl+Shift+K)"
+          onClick={() => setHubTab('executive')}
+        >
+          Command Hub
+        </button>
+        <button
+          type="button"
+          className="fms-dock-btn"
+          title="Scan QR Stiker Aset / Checklist"
+          onClick={() => setQrOpen(true)}
+        >
+          Scan QR
+        </button>
+        <button
+          type="button"
+          className="fms-dock-btn"
+          title="Mode TV Command Center (Auto-Carousel)"
+          onClick={() => setHubTab('tv')}
+        >
+          TV Live
+        </button>
+      </div>
+
       {visible && (
         <button
           id="fms-ops-fab"
@@ -74,9 +202,47 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
           Ops
         </button>
       )}
+
       {open && (
-        <Suspense fallback={<div className="fms-ops-backdrop"><div className="fms-ops-loading">Memuat Panel Sistem...</div></div>}>
+        <Suspense
+          fallback={
+            <div className="fms-ops-backdrop">
+              <div className="fms-ops-loading">Memuat Panel Sistem...</div>
+            </div>
+          }
+        >
           <SystemOpsPanel onClose={() => setOpen(false)} onRefreshBmkg={onRefreshBmkg} />
+        </Suspense>
+      )}
+
+      {hubTab && (
+        <Suspense
+          fallback={
+            <div className="fms-ops-backdrop">
+              <div className="fms-ops-loading">Memuat FMS Command Hub...</div>
+            </div>
+          }
+        >
+          <SmartCommandHub
+            initialTab={hubTab}
+            onClose={() => setHubTab(null)}
+            onOpenQr={() => {
+              setHubTab(null);
+              setQrOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {qrOpen && (
+        <Suspense
+          fallback={
+            <div className="fms-ops-backdrop">
+              <div className="fms-ops-loading">Menyiapkan Scanner QR...</div>
+            </div>
+          }
+        >
+          <QrScannerModal onClose={() => setQrOpen(false)} />
         </Suspense>
       )}
     </>
