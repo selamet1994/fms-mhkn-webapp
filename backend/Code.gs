@@ -5559,6 +5559,9 @@ function getRpcAllowlist_() {
     saveAiAgentConfig: saveAiAgentConfig,
     testAiAgentConnection: testAiAgentConnection,
     askFmsAiAgent: askFmsAiAgent,
+    generateWeeklyQuizQuestionsWithAi: generateWeeklyQuizQuestionsWithAi,
+    setupWeeklyQuizAutoTrigger: setupWeeklyQuizAutoTrigger,
+    removeWeeklyQuizAutoTrigger: removeWeeklyQuizAutoTrigger,
     getBmkgWeather: getBmkgWeather,
     getSystemOpsStatus: getSystemOpsStatus,
     backupAllDatabasesToDrive: backupAllDatabasesToDrive,
@@ -10829,7 +10832,8 @@ function getSystemOpsStatus(actorRole) {
       gmailSync: triggers.indexOf('syncTiketDariGmail') !== -1,
       dailyReminder: triggers.indexOf('sendDailyFmsReminderEmail') !== -1,
       weeklyBackup: triggers.indexOf('backupAllDatabasesToDrive') !== -1,
-      yearlyPpm: triggers.indexOf('autoRenewPpmHvacYearly') !== -1
+      yearlyPpm: triggers.indexOf('autoRenewPpmHvacYearly') !== -1,
+      weeklyQuizAuto: triggers.indexOf('autoGenerateWeeklyQuizTrigger') !== -1
     }
   };
 }
@@ -11734,4 +11738,149 @@ function handleTelegramAiChat_(tgCfg, chatId, question, senderName, explicitComm
     sendTelegramHtmlMessage_(tgCfg.telegramBotToken, chatId, prefix + formatAiReplyForTelegramHtml_(mdChunks[ci]) + suffix);
   }
 }
+
+// ============================================================================
+// KUIS MINGGUAN OTOMATIS (GEMINI AI)
+// ============================================================================
+const QUIZ_TOPICS_BY_TEAM_ = {
+  FMS: {
+    1: 'HVAC, Chiller, AHU, FCU & Tata Udara Rumah Sakit',
+    2: 'Listrik, Panel Distribusi, PUTM, Trafo & Genset Rumah Sakit',
+    3: 'Plumbing, Pompa Air, RO, Fire Hydrant & Gas Medis Rumah Sakit',
+    4: 'K3RS, Sipil, Lift & Operasional Utilitas Gedung Rumah Sakit'
+  },
+  BIOMEDIS: {
+    1: 'Keselamatan Listrik Alat Medis, Infusion Pump & Patient Monitor',
+    2: 'Ventilator, Mesin Anestesi & Alat Terapi Kritis',
+    3: 'Kalibrasi, PPM & Regulasi Alat Kesehatan Rumah Sakit',
+    4: 'Troubleshooting, Uji Fungsi & Manajemen Aset Alat Medis'
+  }
+};
+
+function generateWeeklyQuizQuestionsWithAi(weekNumber, team, count, actorRole) {
+  if (actorRole !== '__AUTO_TRIGGER__') {
+    assertAdminActorRole_(actorRole);
+  }
+  var aiCfg = readAiAgentConfig_(true);
+  if (!aiCfg.apiKey) {
+    return { ok: false, error: 'GEMINI_API_KEY belum dipasang di Admin Ops.' };
+  }
+  var wk = Math.max(1, Math.min(4, Number(weekNumber) || 1));
+  var tm = String(team || 'FMS').toUpperCase() === 'BIOMEDIS' ? 'BIOMEDIS' : 'FMS';
+  var nCount = Math.max(3, Math.min(10, Number(count) || 5));
+  var topic = (QUIZ_TOPICS_BY_TEAM_[tm] && QUIZ_TOPICS_BY_TEAM_[tm][wk]) || 'Operasional FMS Rumah Sakit';
+
+  var prompt = [
+    'Buat tepat ' + nCount + ' soal pilihan ganda baru dalam Bahasa Indonesia untuk pelatihan teknisi rumah sakit.',
+    'Tim: ' + tm + ' | Minggu ke-' + wk + ' | Topik: ' + topic + '.',
+    'Format WAJIB berupa JSON Array murni tanpa markdown/backtick, masing-masing objek berisi:',
+    '{"question":"pertanyaan jelas","options":["pilihan A","pilihan B","pilihan C","pilihan D"],"correctIndex":0,"explanation":"penjelasan singkat 1 kalimat"}',
+    'Pastikan correctIndex adalah angka 0..3 yang sesuai dengan jawaban paling tepat, dan setiap soal berbeda serta praktis untuk teknisi lapangan.'
+  ].join('\n');
+
+  var res = callGeminiRaw_(
+    aiCfg.apiKey,
+    aiCfg.model,
+    'Anda adalah pembuat soal ujian teknis rumah sakit. Balas HANYA dengan JSON Array valid.',
+    [{ role: 'user', parts: [{ text: prompt }] }],
+    1600
+  );
+  if (!res.ok) {
+    return { ok: false, error: res.error || 'Gagal menghubungi Gemini.' };
+  }
+
+  var rawJson = String(res.text || '').trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '').trim();
+  var parsed = null;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (e) {
+    var m = rawJson.match(/\[[\s\S]*\]/);
+    if (m) {
+      try { parsed = JSON.parse(m[0]); } catch (e2) {}
+    }
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    return { ok: false, error: 'Format soal dari Gemini tidak valid. Silakan coba lagi.' };
+  }
+
+  var ss = getSpreadsheet_();
+  var sh = ensureWeeklyQuizQuestionsSheet_(ss);
+  var existing = readWeeklyQuizQuestionsFromSheet_(ss);
+  var existingTexts = {};
+  existing.forEach(function (q) {
+    existingTexts[String(q.question || '').trim().toLowerCase()] = true;
+  });
+
+  var added = 0;
+  var nowTs = Date.now();
+  for (var i = 0; i < parsed.length; i++) {
+    var item = parsed[i];
+    if (!item || !item.question || !Array.isArray(item.options) || item.options.length < 4) continue;
+    var qText = String(item.question).trim();
+    if (existingTexts[qText.toLowerCase()]) continue;
+    existingTexts[qText.toLowerCase()] = true;
+    var opts = item.options.slice(0, 4).map(function (o) { return String(o || '').trim(); });
+    var cIdx = Number(item.correctIndex);
+    if (!isFinite(cIdx) || cIdx < 0 || cIdx > 3) cIdx = 0;
+    var id = 'ai-q-' + nowTs + '-' + i + '-' + Math.random().toString(36).slice(2, 5);
+    sh.appendRow([
+      id,
+      wk,
+      tm,
+      topic,
+      qText,
+      JSON.stringify(opts),
+      cIdx,
+      String(item.explanation || 'Sesuai standar operasional FMS MHKN.').trim(),
+      'AI-Gemini',
+      nowTs
+    ]);
+    added++;
+  }
+
+  return {
+    ok: true,
+    added: added,
+    team: tm,
+    weekNumber: wk,
+    topic: topic,
+    message: 'Berhasil membuat ' + added + ' soal baru untuk ' + tm + ' (Minggu ' + wk + ').'
+  };
+}
+
+function autoGenerateWeeklyQuizTrigger() {
+  var now = new Date();
+  var dayOfMonth = Number(Utilities.formatDate(now, APP_TIMEZONE_, 'd')) || 1;
+  var weekNum = Math.min(4, Math.ceil(dayOfMonth / 7));
+  generateWeeklyQuizQuestionsWithAi(weekNum, 'FMS', 5, '__AUTO_TRIGGER__');
+  generateWeeklyQuizQuestionsWithAi(weekNum, 'BIOMEDIS', 5, '__AUTO_TRIGGER__');
+}
+
+function setupWeeklyQuizAutoTrigger(actorRole) {
+  assertAdminActorRole_(actorRole);
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'autoGenerateWeeklyQuizTrigger') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  ScriptApp.newTrigger('autoGenerateWeeklyQuizTrigger')
+    .timeBased()
+    .onWeekDay(ScriptApp.WeekDay.MONDAY)
+    .atHour(6)
+    .create();
+  return { ok: true, message: 'Auto-generate soal Kuis Mingguan aktif (setiap Senin 06:00 WIB).' };
+}
+
+function removeWeeklyQuizAutoTrigger(actorRole) {
+  assertAdminActorRole_(actorRole);
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'autoGenerateWeeklyQuizTrigger') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  return { ok: true, message: 'Auto-generate soal Kuis Mingguan dimatikan.' };
+}
+
 

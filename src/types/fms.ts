@@ -86,6 +86,7 @@ export interface SystemOpsStatus {
     dailyReminder: boolean;
     weeklyBackup: boolean;
     yearlyPpm: boolean;
+    weeklyQuizAuto?: boolean;
   };
 }
 

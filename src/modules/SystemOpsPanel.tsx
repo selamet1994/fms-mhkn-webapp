@@ -405,6 +405,44 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
     }
   };
 
+  const handleGenerateQuizNow = async (team: 'FMS' | 'BIOMEDIS', week: number) => {
+    setBusyAction('quiz-gen');
+    setNotice({ kind: 'info', text: `Membuat 5 soal baru ${team} (Minggu ${week}) dengan Gemini AI...` });
+    try {
+      const res = await callGas<{ ok: boolean; added?: number; message?: string; error?: string }>(
+        'generateWeeklyQuizQuestionsWithAi',
+        week,
+        team,
+        5
+      );
+      if (!res?.ok) {
+        setNotice({ kind: 'error', text: res?.error || 'Gagal membuat soal kuis AI.' });
+        return;
+      }
+      setNotice({ kind: 'ok', text: res.message || `Berhasil membuat ${res.added ?? 0} soal baru.` });
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Gagal membuat soal kuis AI.' });
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleToggleQuizAutoTrigger = async () => {
+    const enabled = Boolean(status?.triggers?.weeklyQuizAuto);
+    setBusyAction('quiz-trigger');
+    try {
+      const res = await callGas<{ ok: boolean; message?: string }>(
+        enabled ? 'removeWeeklyQuizAutoTrigger' : 'setupWeeklyQuizAutoTrigger'
+      );
+      setNotice({ kind: 'ok', text: res?.message || 'Jadwal Kuis Mingguan Otomatis diperbarui.' });
+      await loadStatus();
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Gagal mengatur jadwal Kuis AI.' });
+    } finally {
+      setBusyAction('');
+    }
+  };
+
   const handleSaveApiUrl = async () => {
     setBusyAction('api');
     const health = await testGasApiHealth(apiUrlInput);
@@ -608,6 +646,37 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
           <div className="fms-ops-email-meta" style={{ marginTop: 6 }}>
             Mode aman <strong>Read-Only</strong>: AI hanya membaca &amp; menganalisa data live, tidak bisa mengubah
             Google Sheets. Memerlukan deploy <strong>Code.gs Rev.31</strong>.
+          </div>
+
+          <div className="fms-ops-actions-row" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed rgba(148,163,184,0.35)' }}>
+            <button
+              type="button"
+              className="fms-btn-secondary"
+              disabled={Boolean(busyAction) || !aiCfg.hasApiKey}
+              onClick={() => void handleToggleQuizAutoTrigger()}
+            >
+              {busyAction === 'quiz-trigger'
+                ? 'Menyimpan...'
+                : status?.triggers?.weeklyQuizAuto
+                  ? 'Matikan Kuis AI Senin 06:00'
+                  : 'Aktifkan Kuis AI Tiap Senin 06:00'}
+            </button>
+            <button
+              type="button"
+              className="fms-btn-secondary"
+              disabled={Boolean(busyAction) || !aiCfg.hasApiKey}
+              onClick={() => void handleGenerateQuizNow('FMS', Math.min(4, Math.ceil(new Date().getDate() / 7)))}
+            >
+              {busyAction === 'quiz-gen' ? 'Membuat Soal...' : 'Generate 5 Soal FMS'}
+            </button>
+            <button
+              type="button"
+              className="fms-btn-secondary"
+              disabled={Boolean(busyAction) || !aiCfg.hasApiKey}
+              onClick={() => void handleGenerateQuizNow('BIOMEDIS', Math.min(4, Math.ceil(new Date().getDate() / 7)))}
+            >
+              {busyAction === 'quiz-gen' ? 'Membuat Soal...' : 'Generate 5 Soal Biomedis'}
+            </button>
           </div>
         </div>
 
