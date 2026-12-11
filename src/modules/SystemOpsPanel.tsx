@@ -552,7 +552,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
                 >
                   <option value="gemini-2.5-flash">gemini-2.5-flash (Rekomendasi)</option>
                   <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (Hemat Kuota)</option>
-                  <option value="gemini-2.0-flash">gemini-2.0-flash (Cadangan)</option>
+                  <option value="gemini-3-flash-preview">gemini-3-flash-preview (Cadangan)</option>
                 </select>
               </div>
               <div>

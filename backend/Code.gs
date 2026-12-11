@@ -10838,7 +10838,7 @@ function getSystemOpsStatus(actorRole) {
 // AI AGENT FMS MHKN (Rev.31) — Google Gemini API (Read-Only · Web & Telegram)
 // ============================================================================
 const AI_AGENT_CONFIG_PROP_KEY_ = 'FMS_AI_AGENT_CONFIG_V1';
-const AI_AGENT_ALLOWED_MODELS_ = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+const AI_AGENT_ALLOWED_MODELS_ = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3-flash-preview'];
 const AI_AGENT_DEFAULT_MODEL_ = 'gemini-2.5-flash';
 
 function maskSecretKey_(raw) {
@@ -10972,14 +10972,43 @@ function checkAiRateLimit_(bucketKey, maxPerHour) {
   }
 }
 
+function discoverGeminiFlashModel_(apiKey, excludeModels) {
+  try {
+    var listUrl = 'https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(apiKey);
+    var resp = UrlFetchApp.fetch(listUrl, { method: 'get', muteHttpExceptions: true });
+    if (resp.getResponseCode() !== 200) return '';
+    var parsed = JSON.parse(resp.getContentText() || '{}');
+    var models = Array.isArray(parsed.models) ? parsed.models : [];
+    var candidates = [];
+    for (var i = 0; i < models.length; i++) {
+      var m = models[i];
+      if (!m || !m.name) continue;
+      var methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+      if (methods.indexOf('generateContent') === -1) continue;
+      var shortName = String(m.name).replace(/^models\//, '');
+      if (excludeModels && excludeModels.indexOf(shortName) !== -1) continue;
+      if (shortName.indexOf('gemini') === -1) continue;
+      if (shortName.indexOf('embedding') !== -1 || shortName.indexOf('tts') !== -1 || shortName.indexOf('image') !== -1) continue;
+      candidates.push(shortName);
+    }
+    for (var f = 0; f < candidates.length; f++) {
+      if (candidates[f].indexOf('flash') !== -1) return candidates[f];
+    }
+    return candidates.length > 0 ? candidates[0] : '';
+  } catch (e) {
+    return '';
+  }
+}
+
 function callGeminiRaw_(apiKey, preferredModel, systemText, contents, maxOutputTokens) {
   var modelsToTry = [];
-  [preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'].forEach(function (m) {
+  [preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3-flash-preview'].forEach(function (m) {
     if (m && modelsToTry.indexOf(m) === -1) modelsToTry.push(m);
   });
 
   var lastErr = 'Gagal menghubungi layanan Google Gemini.';
   var lastCode = 'GEMINI_ERR';
+  var triedDiscovery = false;
   for (var i = 0; i < modelsToTry.length; i++) {
     var modelName = modelsToTry[i];
     var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelName)
@@ -11037,12 +11066,16 @@ function callGeminiRaw_(apiKey, preferredModel, systemText, contents, maxOutputT
       if (status === 429) {
         lastErr = 'Kuota sementara Google Gemini (free tier) sedang penuh. Tunggu ~1 menit lalu coba lagi.';
         lastCode = 'RATE_LIMIT';
-        // Coba model cadangan yang lebih ringan jika masih ada di antrean
         continue;
       }
       if (status === 404 || status === 503 || status === 500) {
         lastErr = 'Model ' + modelName + ' sedang tidak tersedia (HTTP ' + status + ').';
         lastCode = 'MODEL_UNAVAILABLE';
+        if (i === modelsToTry.length - 1 && !triedDiscovery) {
+          triedDiscovery = true;
+          var discovered = discoverGeminiFlashModel_(apiKey, modelsToTry);
+          if (discovered) modelsToTry.push(discovered);
+        }
         continue;
       }
       lastErr = 'Gemini API merespons HTTP ' + status + (apiMsg ? ': ' + apiMsg.slice(0, 140) : '');
