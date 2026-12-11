@@ -46,13 +46,13 @@ jobs:
           GAS_DEPLOYMENT_ID: ${{ secrets.GAS_DEPLOYMENT_ID }}
         run: |
           printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
-          mkdir -p /tmp/gas-deploy
-          npx clasp clone "$GAS_SCRIPT_ID" --rootDir /tmp/gas-deploy
-          cp backend/Code.gs /tmp/gas-deploy/Code.gs
-          cd /tmp/gas-deploy
-          npx clasp push --force
+          mkdir -p ./gas-deploy
+          clasp clone "$GAS_SCRIPT_ID" --rootDir ./gas-deploy
+          cp backend/Code.gs ./gas-deploy/Code.gs
+          cd ./gas-deploy
+          clasp push --force
           if [ -n "$GAS_DEPLOYMENT_ID" ]; then
-            npx clasp deploy --deploymentId "$GAS_DEPLOYMENT_ID" --description "Auto-deploy from GitHub (${GITHUB_SHA::7})"
+            clasp deploy --deploymentId "$GAS_DEPLOYMENT_ID" --description "Auto-deploy from GitHub (${GITHUB_SHA::7})"
           else
             echo "ℹ️ GAS_DEPLOYMENT_ID tidak diisi; Code.gs sudah ter-push, silakan deploy versi baru secara manual jika perlu."
           fi
