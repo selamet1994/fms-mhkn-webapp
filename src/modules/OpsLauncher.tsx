@@ -185,10 +185,10 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
         <button
           id="fms-ops-fab"
           type="button"
-          title="Panel Sistem, Backup 5 DB & Pemeliharaan (Ctrl+Shift+M)"
+          title="Panel Admin: Email Harian 07:00 WIB, Backup 5 DB & Sistem (Ctrl+Shift+M)"
           onClick={() => setOpen(true)}
         >
-          Ops
+          Admin Ops
         </button>
       )}
 

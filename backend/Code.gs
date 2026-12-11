@@ -4,7 +4,7 @@
  * Catatan: 100% kompatibel dengan 5 file Spreadsheet & folder Google Drive yang sudah ada (tanpa migrasi data).
  */
 const APP_TIMEZONE_ = 'Asia/Jakarta';
-const BACKEND_API_VERSION_ = 'Rev.24';
+const BACKEND_API_VERSION_ = 'Rev.25';
 // Set ke true jika dokumen sensitif (SPO, As-Built Drawing, Berita Acara Vendor) ingin dibatasi privat (tidak ANYONE_WITH_LINK).
 const SENSITIVE_DOC_PRIVATE_MODE = false;
 const BACKUP_DRIVE_ROOT_NAME = 'Backup_FMS_MHKN';
@@ -5504,6 +5504,8 @@ function getRpcAllowlist_() {
     updatePortalTicketAction: updatePortalTicketAction,
     deletePortalTicket: deletePortalTicket,
     appendAuditLog: appendAuditLog,
+    getDailyEmailConfig: getDailyEmailConfig,
+    saveDailyEmailConfig: saveDailyEmailConfig,
     sendDailyFmsReminderEmail: sendDailyFmsReminderEmail,
     setupDailyReminderTrigger: setupDailyReminderTrigger,
     removeDailyReminderTrigger: removeDailyReminderTrigger,
@@ -6967,27 +6969,349 @@ function appendAuditLog(entry, actorRole) {
 // DAILY KANIT REMINDER EMAIL & AUTOMATED 07:00 WIB TRIGGER
 // ============================================================================
 
-function buildDailyDigestSummary_() {
+const DAILY_EMAIL_CONFIG_PROP_KEY_ = 'FMS_DAILY_EMAIL_CONFIG_V1';
+const DAILY_EMAIL_WEB_URL_ = 'https://fms.is-cool.dev/';
+
+function sanitizeEmailList_(raw) {
+  var parts = String(raw || '').split(/[\n,;]+/);
+  var out = [];
+  var seen = {};
+  for (var i = 0; i < parts.length; i++) {
+    var em = String(parts[i] || '').trim().toLowerCase();
+    if (!em || em.indexOf('@') === -1 || em.indexOf('.') === -1 || /\s/.test(em)) continue;
+    if (!seen[em]) {
+      seen[em] = true;
+      out.push(em);
+    }
+  }
+  return out;
+}
+
+function escapeEmailHtml_(val) {
+  return String(val == null ? '' : val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatRpEmail_(num) {
+  var n = Math.round(Number(num) || 0);
+  var s = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return (n < 0 ? '-Rp ' : 'Rp ') + s;
+}
+
+function formatNumEmail_(num) {
+  var n = Number(num) || 0;
+  var fixed = Math.round(n * 100) / 100;
+  var parts = String(fixed).split('.');
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return parts.length > 1 ? parts[0] + ',' + parts[1] : parts[0];
+}
+
+function isDailyReminderTriggerActive_() {
+  try {
+    var list = ScriptApp.getProjectTriggers();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].getHandlerFunction() === 'sendDailyFmsReminderEmail') return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+function readDailyEmailConfig_() {
+  var props = PropertiesService.getScriptProperties();
+  var raw = props.getProperty(DAILY_EMAIL_CONFIG_PROP_KEY_);
+  var parsed = {};
+  if (raw) {
+    try {
+      parsed = JSON.parse(raw) || {};
+    } catch (e) {
+      parsed = {};
+    }
+  }
+  var hourWib = Number(parsed.hourWib);
+  if (isNaN(hourWib) || hourWib < 0 || hourWib > 23) hourWib = 7;
+  var defaultRecipients = sanitizeEmailList_(PORTAL_GMAIL_OWNER).join(', ');
+  var recipients = sanitizeEmailList_(parsed.recipients || defaultRecipients).join(', ');
+  var cc = sanitizeEmailList_(parsed.cc || '').join(', ');
+  var triggerActive = isDailyReminderTriggerActive_();
+  return {
+    enabled: parsed.enabled !== undefined ? Boolean(parsed.enabled) : triggerActive,
+    triggerActive: triggerActive,
+    hourWib: hourWib,
+    recipients: recipients,
+    cc: cc,
+    includeDailyReports: parsed.includeDailyReports !== false,
+    includeDailyChecklist: parsed.includeDailyChecklist !== false,
+    includePortalTickets: parsed.includePortalTickets !== false,
+    includeChillerEnergy: parsed.includeChillerEnergy !== false,
+    includeBiomedisCalibration: parsed.includeBiomedisCalibration !== false,
+    lastSentAt: String(parsed.lastSentAt || ''),
+    lastSentDate: String(parsed.lastSentDate || ''),
+    lastSentRecipient: String(parsed.lastSentRecipient || '')
+  };
+}
+
+function getDailyEmailConfig(actorRole) {
+  assertAdminActorRole_(actorRole);
+  return {
+    ok: true,
+    config: readDailyEmailConfig_()
+  };
+}
+
+function saveDailyEmailConfig(configInput, actorRole) {
+  var adminSession = assertAdminActorRole_(actorRole || (configInput && configInput.actorRole));
+  var input = configInput && typeof configInput === 'object' ? configInput : {};
+  var prev = readDailyEmailConfig_();
+
+  var recipientsList = sanitizeEmailList_(input.recipients !== undefined ? input.recipients : prev.recipients);
+  var ccList = sanitizeEmailList_(input.cc !== undefined ? input.cc : prev.cc);
+  var enabled = input.enabled !== undefined ? Boolean(input.enabled) : prev.enabled;
+  var hourWib = Number(input.hourWib !== undefined ? input.hourWib : prev.hourWib);
+  if (isNaN(hourWib) || hourWib < 0 || hourWib > 23) hourWib = 7;
+
+  if (enabled && recipientsList.length === 0) {
+    throw new Error('Minimal isi 1 alamat email penerima yang valid sebelum mengaktifkan jadwal email harian.');
+  }
+
+  var nextCfg = {
+    enabled: enabled,
+    hourWib: hourWib,
+    recipients: recipientsList.join(', '),
+    cc: ccList.join(', '),
+    includeDailyReports: input.includeDailyReports !== undefined ? Boolean(input.includeDailyReports) : prev.includeDailyReports,
+    includeDailyChecklist: input.includeDailyChecklist !== undefined ? Boolean(input.includeDailyChecklist) : prev.includeDailyChecklist,
+    includePortalTickets: input.includePortalTickets !== undefined ? Boolean(input.includePortalTickets) : prev.includePortalTickets,
+    includeChillerEnergy: input.includeChillerEnergy !== undefined ? Boolean(input.includeChillerEnergy) : prev.includeChillerEnergy,
+    includeBiomedisCalibration: input.includeBiomedisCalibration !== undefined ? Boolean(input.includeBiomedisCalibration) : prev.includeBiomedisCalibration,
+    lastSentAt: prev.lastSentAt,
+    lastSentDate: prev.lastSentDate,
+    lastSentRecipient: prev.lastSentRecipient
+  };
+
+  PropertiesService.getScriptProperties().setProperty(DAILY_EMAIL_CONFIG_PROP_KEY_, JSON.stringify(nextCfg));
+
+  // Sinkronkan trigger harian otomatis sesuai pilihan admin
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'sendDailyFmsReminderEmail') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  if (enabled) {
+    ScriptApp.newTrigger('sendDailyFmsReminderEmail')
+      .timeBased()
+      .everyDays(1)
+      .atHour(hourWib)
+      .inTimezone(APP_TIMEZONE_)
+      .create();
+  }
+
+  appendAuditLog_({
+    actorUsername: adminSession.username,
+    actorName: adminSession.username,
+    actorRole: 'admin',
+    module: 'SISTEM',
+    action: 'UPDATE_DAILY_EMAIL_CONFIG',
+    targetId: nextCfg.recipients || 'none',
+    summary: (enabled ? 'Aktifkan' : 'Nonaktifkan') + ' email rangkuman harian (' + String(hourWib).padStart(2, '0') + ':00 WIB) ke ' + (nextCfg.recipients || '-')
+  });
+
+  var saved = readDailyEmailConfig_();
+  return {
+    ok: true,
+    config: saved,
+    message: enabled
+      ? 'Jadwal email rangkuman harian aktif setiap hari pukul ' + String(hourWib).padStart(2, '0') + ':00 WIB ke ' + saved.recipients
+      : 'Pengaturan disimpan. Jadwal email rangkuman harian dinonaktifkan.'
+  };
+}
+
+function isPortalTicketClosed_(ticket) {
+  var stInt = String((ticket && ticket.statusInternalFms) || '').toLowerCase();
+  var stPor = String((ticket && ticket.statusPortal) || '').toLowerCase();
+  var combined = stInt + ' ' + stPor;
+  return (
+    combined.indexOf('selesai') !== -1 ||
+    combined.indexOf('closed') !== -1 ||
+    combined.indexOf('done') !== -1 ||
+    combined.indexOf('batal') !== -1 ||
+    combined.indexOf('cancel') !== -1 ||
+    combined.indexOf('reject') !== -1
+  );
+}
+
+function daysBetweenIso_(fromIso, toIso) {
+  var a = normalizeDateKey_(fromIso);
+  var b = normalizeDateKey_(toIso);
+  if (!a || !b) return null;
+  var d1 = new Date(a + 'T00:00:00Z');
+  var d2 = new Date(b + 'T00:00:00Z');
+  if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return null;
+  return Math.round((d2.getTime() - d1.getTime()) / 86400000);
+}
+
+function buildDailyDigestSummary_(targetDateOverride) {
   setupSheets_();
   var ss = getSpreadsheet_();
-  var todayIso = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM-dd');
+  var now = new Date();
+  var todayIso = Utilities.formatDate(now, APP_TIMEZONE_, 'yyyy-MM-dd');
+  var yestDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  var targetIso = normalizeDateKey_(targetDateOverride) || Utilities.formatDate(yestDate, APP_TIMEZONE_, 'yyyy-MM-dd');
 
-  var rRows = ss.getSheetByName(SHEET_REPORTS).getDataRange().getValues().slice(1);
+  // 1. Laporan Harian Tim (kemarin) + laporan prioritas tinggi / operan yang masih aktif
+  var yestReports = readReportsByDateRange_(ss, targetIso, targetIso);
+  var reportsDone = 0;
+  var reportsProses = 0;
+  var reportsOper = 0;
+  var teamCounts = {};
+  for (var i = 0; i < yestReports.length; i++) {
+    var rep = yestReports[i];
+    var st = String(rep.status || 'proses').toLowerCase();
+    if (st === 'selesai') reportsDone++;
+    else if (st === 'oper') reportsOper++;
+    else reportsProses++;
+    var tm = String(rep.tim || 'SHIFT').trim() || 'SHIFT';
+    teamCounts[tm] = (teamCounts[tm] || 0) + 1;
+  }
+
+  var allReportRows = ss.getSheetByName(SHEET_REPORTS).getDataRange().getValues().slice(1);
   var urgentActive = [];
   var handovers = [];
-  for (var i = 0; i < rRows.length; i++) {
-    if (!rRows[i][0]) continue;
-    var status = String(rRows[i][7] || 'proses');
-    var prio = String(rRows[i][8] || 'sedang');
-    if (status !== 'selesai' && prio === 'tinggi') {
-      urgentActive.push('[' + String(rRows[i][3] || 'FMS') + '] ' + String(rRows[i][5] || '').slice(0, 80) + ' (PIC: ' + stripLeadingQuote_(rRows[i][1]) + ')');
+  for (var rIdx = 0; rIdx < allReportRows.length; rIdx++) {
+    var rr = allReportRows[rIdx];
+    if (!rr[0]) continue;
+    var rStatus = String(rr[7] || 'proses').toLowerCase();
+    var rPrio = String(rr[8] || 'sedang').toLowerCase();
+    if (rStatus !== 'selesai' && rPrio === 'tinggi') {
+      urgentActive.push('[' + String(rr[3] || 'FMS') + '] ' + String(rr[5] || '').slice(0, 90) + ' (PIC: ' + stripLeadingQuote_(rr[1]) + ')');
     }
-    if (status === 'oper') {
-      handovers.push('[' + String(rRows[i][3] || 'FMS') + '] ' + String(rRows[i][5] || '').slice(0, 80));
+    if (rStatus === 'oper') {
+      handovers.push('[' + String(rr[3] || 'FMS') + '] ' + String(rr[5] || '').slice(0, 90));
     }
   }
 
-  // Inventory headers: [0]=id, [1]=kode, [2]=nama, [3]=kategori, [4]=satuan, [5]=stokAwal, [6]=stokSaatIni, [7]=stokMinimum
+  // 2. Ceklis Harian 20 Sistem (kemarin) + Pemakaian Listrik Chiller kemarin
+  var yestChecklistsRaw = readDailyChecklistByDateRange_(ss, targetIso, targetIso);
+  var yestChecklists = [];
+  var shiftCounts = { Pagi: 0, Siang: 0, Malam: 0, Lainnya: 0 };
+  var uniqueSystems = {};
+  var checklistAbnormal = [];
+  var chillerShifts = [];
+  var chillerTotalKwh = 0;
+  var chillerTotalRp = 0;
+
+  for (var cIdx = 0; cIdx < yestChecklistsRaw.length; cIdx++) {
+    var chk = yestChecklistsRaw[cIdx];
+    if (chk.isExample) continue;
+    yestChecklists.push(chk);
+    if (chk.kategori) uniqueSystems[chk.kategori] = true;
+    var shName = String(chk.shift || '').trim();
+    if (shName.toLowerCase().indexOf('pagi') !== -1) shiftCounts.Pagi++;
+    else if (shName.toLowerCase().indexOf('siang') !== -1) shiftCounts.Siang++;
+    else if (shName.toLowerCase().indexOf('malam') !== -1) shiftCounts.Malam++;
+    else shiftCounts.Lainnya++;
+
+    var cond = String(chk.statusKondisi || 'Normal').trim();
+    if (cond.toLowerCase() !== 'normal') {
+      checklistAbnormal.push({
+        kategori: chk.kategori,
+        shift: chk.shift,
+        pic: chk.pic,
+        statusKondisi: cond,
+        remarks: String(chk.remarks || '').slice(0, 140)
+      });
+    }
+
+    if (chk.kategori === 'CHILLER') {
+      var det = chk.detail || {};
+      var kwhVal = Number(det.selisih_kwh);
+      var rpVal = Number(det.tot_biaya);
+      if (isFinite(kwhVal) && kwhVal > 0) chillerTotalKwh += kwhVal;
+      if (isFinite(rpVal) && rpVal > 0) chillerTotalRp += rpVal;
+      chillerShifts.push({
+        shift: chk.shift || '-',
+        pic: chk.pic || '-',
+        stand: det.inc_kwh !== undefined && det.inc_kwh !== '' ? String(det.inc_kwh) : '-',
+        unit: String(det.inc_kwh_unit || 'kWh'),
+        selisihKwh: isFinite(kwhVal) ? kwhVal : 0,
+        totBiaya: isFinite(rpVal) ? rpVal : 0
+      });
+    }
+  }
+
+  // 3. Tiket Portal Masih Diproses (Open / Proses / Pending) & Selesai Kemarin
+  var allTickets = [];
+  try {
+    allTickets = readPortalTicketsFromSheet_(ss);
+  } catch (e) {
+    allTickets = [];
+  }
+  var openPortalTickets = [];
+  var portalNewYesterday = 0;
+  var portalClosedYesterday = 0;
+  for (var tIdx = 0; tIdx < allTickets.length; tIdx++) {
+    var tk = allTickets[tIdx];
+    var tkDate = normalizeDateKey_(tk.tanggalLaporan);
+    var tkUpd = normalizeDateKey_(tk.waktuUpdate);
+    if (tkDate === targetIso) portalNewYesterday++;
+    if (isPortalTicketClosed_(tk)) {
+      if (tkUpd === targetIso || tkDate === targetIso) portalClosedYesterday++;
+      continue;
+    }
+    var age = daysBetweenIso_(tkDate, todayIso);
+    openPortalTickets.push({
+      noTiket: tk.noTiket,
+      tanggalLaporan: tk.tanggalLaporan || '-',
+      lokasi: [tk.lokasi, tk.ruangan].filter(Boolean).join(' / ') || '-',
+      kategoriIsu: tk.kategoriIsu || tk.divisi || '-',
+      keluhan: String(tk.keluhan || tk.catatanPortal || '-').slice(0, 150),
+      status: tk.statusInternalFms || tk.statusPortal || 'Open',
+      teknisi: tk.teknisiAssign || 'Belum ditugaskan',
+      agingDays: age !== null && age >= 0 ? age : null
+    });
+  }
+
+  // 4. Peringatan Kalibrasi Biomedis (Expired & <= 30 Hari)
+  var biomedisExpired = [];
+  var biomedisDueSoon = [];
+  try {
+    var bio = readBiomedisDataFromSheet_(ss);
+    var cals = (bio && Array.isArray(bio.calibrations)) ? bio.calibrations : [];
+    var latestByAsset = {};
+    for (var bIdx = 0; bIdx < cals.length; bIdx++) {
+      var cal = cals[bIdx];
+      if (!cal || !cal.berlakuSampai) continue;
+      var expKey = normalizeDateKey_(cal.berlakuSampai);
+      if (!expKey) continue;
+      var assetKey = String(cal.kodeAset || cal.assetId || cal.id || bIdx);
+      if (!latestByAsset[assetKey] || expKey > latestByAsset[assetKey].expKey) {
+        latestByAsset[assetKey] = {
+          kodeAset: cal.kodeAset || '-',
+          namaAlat: cal.namaAlat || '-',
+          unitRuangan: cal.unitRuangan || '-',
+          berlakuSampai: expKey,
+          expKey: expKey
+        };
+      }
+    }
+    var keys = Object.keys(latestByAsset);
+    for (var kIdx = 0; kIdx < keys.length; kIdx++) {
+      var item = latestByAsset[keys[kIdx]];
+      var diff = daysBetweenIso_(todayIso, item.expKey);
+      if (diff === null) continue;
+      item.daysLeft = diff;
+      if (diff < 0) biomedisExpired.push(item);
+      else if (diff <= 30) biomedisDueSoon.push(item);
+    }
+    biomedisExpired.sort(function (a, b) { return a.daysLeft - b.daysLeft; });
+    biomedisDueSoon.sort(function (a, b) { return a.daysLeft - b.daysLeft; });
+  } catch (e) {}
+
+  // 5. Stok Material Kritis
   var invRows = ss.getSheetByName(SHEET_INVENTORY).getDataRange().getValues().slice(1);
   var lowStock = [];
   for (var j = 0; j < invRows.length; j++) {
@@ -6999,28 +7323,188 @@ function buildDailyDigestSummary_() {
     }
   }
 
-  // Daily checklist headers: [0]=id, [1]=bulan, [2]=tahun, [3]=tanggal
-  var chkSheet = ss.getSheetByName(SHEET_DAILY_CHECKLIST);
-  var chkToday = 0;
-  if (chkSheet && chkSheet.getLastRow() > 1) {
-    var chkRows = chkSheet.getDataRange().getValues().slice(1);
-    for (var k = 0; k < chkRows.length; k++) {
-      if (formatSheetDate_(chkRows[k][3]) === todayIso) chkToday++;
-    }
-  }
-
   return {
     todayIso: todayIso,
+    targetIso: targetIso,
+    reports: {
+      total: yestReports.length,
+      done: reportsDone,
+      proses: reportsProses,
+      oper: reportsOper,
+      teamCounts: teamCounts,
+      items: yestReports.slice(0, 25)
+    },
+    checklists: {
+      total: yestChecklists.length,
+      uniqueSystemsCount: Object.keys(uniqueSystems).length,
+      shiftCounts: shiftCounts,
+      abnormal: checklistAbnormal
+    },
+    chiller: {
+      totalKwh: Math.round(chillerTotalKwh * 100) / 100,
+      totalRp: Math.round(chillerTotalRp),
+      shifts: chillerShifts
+    },
+    portal: {
+      openCount: openPortalTickets.length,
+      newYesterday: portalNewYesterday,
+      closedYesterday: portalClosedYesterday,
+      openTickets: openPortalTickets
+    },
+    biomedis: {
+      expiredCount: biomedisExpired.length,
+      dueSoonCount: biomedisDueSoon.length,
+      alerts: biomedisExpired.concat(biomedisDueSoon).slice(0, 15)
+    },
     urgentActive: urgentActive,
     handovers: handovers,
     lowStock: lowStock,
-    chkToday: chkToday
+    chkToday: yestChecklists.length
   };
+}
+
+function buildDailyDigestHtml_(d, cfg) {
+  var html = [];
+  html.push('<!doctype html><html><body style="margin:0;padding:0;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">');
+  html.push('<div style="max-width:680px;margin:20px auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #cbd5e1;">');
+
+  // Header
+  html.push('<div style="background:#0f2942;color:#ffffff;padding:22px 24px;">');
+  html.push('<div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#93c5fd;font-weight:700;">FMS MAYAPADA HOSPITAL KUNINGAN</div>');
+  html.push('<h1 style="margin:6px 0 4px;font-size:20px;line-height:1.3;">Rangkuman Operasional Harian</h1>');
+  html.push('<div style="font-size:13px;color:#cbd5e1;">Data Pekerjaan Tanggal <strong>' + escapeEmailHtml_(d.targetIso) + '</strong> &middot; Dikirim ' + escapeEmailHtml_(d.todayIso) + ' (WIB)</div>');
+  html.push('</div>');
+
+  // KPI Strip
+  html.push('<div style="padding:18px 24px 8px;">');
+  html.push('<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:separate;border-spacing:8px;"><tr>');
+  html.push('<td style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;text-align:center;width:25%;">'
+    + '<div style="font-size:11px;color:#64748b;font-weight:700;">LAPORAN TIM</div>'
+    + '<div style="font-size:22px;font-weight:800;color:#0f2942;margin-top:4px;">' + d.reports.total + '</div>'
+    + '<div style="font-size:11px;color:#059669;">' + d.reports.done + ' Selesai</div></td>');
+  html.push('<td style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;text-align:center;width:25%;">'
+    + '<div style="font-size:11px;color:#64748b;font-weight:700;">CEKLIS 20 SISTEM</div>'
+    + '<div style="font-size:22px;font-weight:800;color:#0f2942;margin-top:4px;">' + d.checklists.total + '</div>'
+    + '<div style="font-size:11px;color:#0284c7;">' + d.checklists.uniqueSystemsCount + '/20 Sistem</div></td>');
+  html.push('<td style="background:' + (d.portal.openCount > 0 ? '#fef2f2' : '#ecfdf5') + ';border:1px solid ' + (d.portal.openCount > 0 ? '#fecaca' : '#a7f3d0') + ';border-radius:10px;padding:12px;text-align:center;width:25%;">'
+    + '<div style="font-size:11px;color:#64748b;font-weight:700;">PORTAL AKTIF</div>'
+    + '<div style="font-size:22px;font-weight:800;color:' + (d.portal.openCount > 0 ? '#dc2626' : '#059669') + ';margin-top:4px;">' + d.portal.openCount + '</div>'
+    + '<div style="font-size:11px;color:#475569;">' + d.portal.closedYesterday + ' Selesai Kmrin</div></td>');
+  html.push('<td style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;text-align:center;width:25%;">'
+    + '<div style="font-size:11px;color:#64748b;font-weight:700;">LISTRIK CHILLER</div>'
+    + '<div style="font-size:16px;font-weight:800;color:#0f766e;margin-top:6px;">' + formatNumEmail_(d.chiller.totalKwh) + ' kWh</div>'
+    + '<div style="font-size:11px;color:#475569;">' + formatRpEmail_(d.chiller.totalRp) + '</div></td>');
+  html.push('</tr></table></div>');
+
+  html.push('<div style="padding:8px 24px 24px;">');
+
+  // Section 1: Tiket Portal Masih Diproses
+  if (cfg.includePortalTickets) {
+    html.push('<h2 style="font-size:15px;color:#0f2942;border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin:18px 0 10px;">1. Tiket Portal Masih Diproses (' + d.portal.openCount + ' Tiket)</h2>');
+    if (d.portal.openTickets.length === 0) {
+      html.push('<p style="font-size:13px;color:#059669;background:#ecfdf5;padding:10px 12px;border-radius:8px;margin:0;">Semua tiket portal sudah selesai ditangani (0 tiket tertunda).</p>');
+    } else {
+      html.push('<table width="100%" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;">');
+      html.push('<tr style="background:#f8fafc;color:#334155;text-align:left;"><th style="border-bottom:1px solid #cbd5e1;">No. Tiket &amp; Tgl</th><th style="border-bottom:1px solid #cbd5e1;">Lokasi / Ruangan</th><th style="border-bottom:1px solid #cbd5e1;">Masalah / Keluhan</th><th style="border-bottom:1px solid #cbd5e1;">Status &amp; PIC</th></tr>');
+      d.portal.openTickets.slice(0, 20).forEach(function (tk) {
+        var ageTxt = tk.agingDays !== null ? ' (' + tk.agingDays + ' hari)' : '';
+        html.push('<tr>'
+          + '<td style="border-bottom:1px solid #e2e8f0;vertical-align:top;"><strong>' + escapeEmailHtml_(tk.noTiket) + '</strong><br/><span style="color:#64748b;font-size:11px;">' + escapeEmailHtml_(tk.tanggalLaporan) + escapeEmailHtml_(ageTxt) + '</span></td>'
+          + '<td style="border-bottom:1px solid #e2e8f0;vertical-align:top;">' + escapeEmailHtml_(tk.lokasi) + '</td>'
+          + '<td style="border-bottom:1px solid #e2e8f0;vertical-align:top;"><strong>' + escapeEmailHtml_(tk.kategoriIsu) + '</strong><br/>' + escapeEmailHtml_(tk.keluhan) + '</td>'
+          + '<td style="border-bottom:1px solid #e2e8f0;vertical-align:top;"><span style="display:inline-block;padding:2px 7px;border-radius:99px;background:#fef3c7;color:#92400e;font-weight:700;font-size:11px;">' + escapeEmailHtml_(tk.status) + '</span><br/><span style="color:#475569;font-size:11px;">' + escapeEmailHtml_(tk.teknisi) + '</span></td>'
+          + '</tr>');
+      });
+      html.push('</table>');
+      if (d.portal.openTickets.length > 20) {
+        html.push('<p style="font-size:11px;color:#64748b;margin:6px 0 0;">Menampilkan 20 dari ' + d.portal.openTickets.length + ' tiket portal aktif. Lihat selengkapnya di web FMS.</p>');
+      }
+    }
+  }
+
+  // Section 2: Laporan Harian Tim Kemarin
+  if (cfg.includeDailyReports) {
+    html.push('<h2 style="font-size:15px;color:#0f2942;border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin:20px 0 10px;">2. Laporan Harian Tim Kemarin (' + d.reports.total + ' Pekerjaan)</h2>');
+    html.push('<p style="font-size:12px;color:#475569;margin:0 0 8px;">Selesai: <strong style="color:#059669;">' + d.reports.done + '</strong> &middot; Dalam Proses: <strong style="color:#d97706;">' + d.reports.proses + '</strong> &middot; Operan Shift: <strong style="color:#2563eb;">' + d.reports.oper + '</strong></p>');
+    if (d.reports.items.length === 0) {
+      html.push('<p style="font-size:12px;color:#64748b;margin:0;">Belum ada input Laporan Harian Tim pada tanggal ' + escapeEmailHtml_(d.targetIso) + '.</p>');
+    } else {
+      html.push('<table width="100%" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;">');
+      html.push('<tr style="background:#f8fafc;color:#334155;text-align:left;"><th style="border-bottom:1px solid #cbd5e1;">Tim / PIC</th><th style="border-bottom:1px solid #cbd5e1;">Kegiatan &amp; Pekerjaan Belum Selesai</th><th style="border-bottom:1px solid #cbd5e1;">Status</th></tr>');
+      d.reports.items.slice(0, 15).forEach(function (rep) {
+        var stBg = rep.status === 'selesai' ? '#dcfce7' : rep.status === 'oper' ? '#dbeafe' : '#fef3c7';
+        var stCol = rep.status === 'selesai' ? '#166534' : rep.status === 'oper' ? '#1d4ed8' : '#92400e';
+        html.push('<tr>'
+          + '<td style="border-bottom:1px solid #e2e8f0;vertical-align:top;white-space:nowrap;"><strong>' + escapeEmailHtml_(rep.tim) + '</strong><br/><span style="color:#64748b;font-size:11px;">' + escapeEmailHtml_(rep.nama) + '</span></td>'
+          + '<td style="border-bottom:1px solid #e2e8f0;vertical-align:top;">' + escapeEmailHtml_(String(rep.kegiatan || '-').slice(0, 160))
+          + (rep.belum ? '<div style="color:#b45309;font-size:11px;margin-top:3px;"><strong>Belum selesai:</strong> ' + escapeEmailHtml_(String(rep.belum).slice(0, 120)) + '</div>' : '') + '</td>'
+          + '<td style="border-bottom:1px solid #e2e8f0;vertical-align:top;"><span style="display:inline-block;padding:2px 7px;border-radius:99px;background:' + stBg + ';color:' + stCol + ';font-weight:700;font-size:11px;text-transform:uppercase;">' + escapeEmailHtml_(rep.status) + '</span></td>'
+          + '</tr>');
+      });
+      html.push('</table>');
+    }
+  }
+
+  // Section 3: Ceklis Harian 20 Sistem Kemarin
+  if (cfg.includeDailyChecklist) {
+    html.push('<h2 style="font-size:15px;color:#0f2942;border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin:20px 0 10px;">3. Ceklis Harian 20 Sistem Kemarin (' + d.checklists.total + ' Sesi)</h2>');
+    html.push('<p style="font-size:12px;color:#475569;margin:0 0 8px;">Shift Pagi: <strong>' + d.checklists.shiftCounts.Pagi + '</strong> &middot; Siang: <strong>' + d.checklists.shiftCounts.Siang + '</strong> &middot; Malam: <strong>' + d.checklists.shiftCounts.Malam + '</strong> &middot; Sistem Tercek: <strong>' + d.checklists.uniqueSystemsCount + '/20</strong></p>');
+    if (d.checklists.abnormal.length === 0) {
+      html.push('<p style="font-size:12px;color:#059669;background:#ecfdf5;padding:8px 12px;border-radius:8px;margin:0;">Tidak ada temuan abnormal pada ceklis harian kemarin.</p>');
+    } else {
+      html.push('<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;font-size:12px;">');
+      html.push('<strong style="color:#92400e;">Temuan Abnormal / Perlu Perhatian (' + d.checklists.abnormal.length + '):</strong><ul style="margin:6px 0 0;padding-left:18px;">');
+      d.checklists.abnormal.slice(0, 10).forEach(function (ab) {
+        html.push('<li style="margin-bottom:4px;"><strong>' + escapeEmailHtml_(ab.kategori) + '</strong> (' + escapeEmailHtml_(ab.shift) + ' &middot; ' + escapeEmailHtml_(ab.pic) + ') — <span style="color:#b45309;font-weight:700;">' + escapeEmailHtml_(ab.statusKondisi) + '</span>' + (ab.remarks ? ': ' + escapeEmailHtml_(ab.remarks) : '') + '</li>');
+      });
+      html.push('</ul></div>');
+    }
+  }
+
+  // Section 4: Pemakaian Listrik Chiller Kemarin
+  if (cfg.includeChillerEnergy) {
+    html.push('<h2 style="font-size:15px;color:#0f2942;border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin:20px 0 10px;">4. Pemakaian Listrik Chiller Kemarin</h2>');
+    if (d.chiller.shifts.length === 0) {
+      html.push('<p style="font-size:12px;color:#64748b;margin:0;">Belum ada catatan ceklis Chiller untuk tanggal ' + escapeEmailHtml_(d.targetIso) + '.</p>');
+    } else {
+      html.push('<p style="font-size:13px;margin:0 0 8px;">Total Pemakaian: <strong style="color:#0f766e;">' + formatNumEmail_(d.chiller.totalKwh) + ' kWh</strong> &middot; Estimasi Biaya: <strong style="color:#0f2942;">' + formatRpEmail_(d.chiller.totalRp) + '</strong></p>');
+      html.push('<table width="100%" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;">');
+      html.push('<tr style="background:#f8fafc;text-align:left;"><th style="border-bottom:1px solid #cbd5e1;">Shift</th><th style="border-bottom:1px solid #cbd5e1;">Stand Meter</th><th style="border-bottom:1px solid #cbd5e1;">Pemakaian (kWh)</th><th style="border-bottom:1px solid #cbd5e1;">Estimasi Biaya</th></tr>');
+      d.chiller.shifts.forEach(function (cs) {
+        html.push('<tr><td style="border-bottom:1px solid #e2e8f0;">' + escapeEmailHtml_(cs.shift) + ' (' + escapeEmailHtml_(cs.pic) + ')</td><td style="border-bottom:1px solid #e2e8f0;">' + escapeEmailHtml_(cs.stand) + ' ' + escapeEmailHtml_(cs.unit) + '</td><td style="border-bottom:1px solid #e2e8f0;">' + formatNumEmail_(cs.selisihKwh) + ' kWh</td><td style="border-bottom:1px solid #e2e8f0;font-weight:700;">' + formatRpEmail_(cs.totBiaya) + '</td></tr>');
+      });
+      html.push('</table>');
+    }
+  }
+
+  // Section 5: Peringatan Kalibrasi Biomedis
+  if (cfg.includeBiomedisCalibration) {
+    html.push('<h2 style="font-size:15px;color:#0f2942;border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin:20px 0 10px;">5. Radar Kalibrasi Biomedis (Expired: ' + d.biomedis.expiredCount + ' &middot; &le;30 Hari: ' + d.biomedis.dueSoonCount + ')</h2>');
+    if (d.biomedis.alerts.length === 0) {
+      html.push('<p style="font-size:12px;color:#059669;background:#ecfdf5;padding:8px 12px;border-radius:8px;margin:0;">Tidak ada alat biomedis yang kedaluwarsa atau jatuh tempo dalam 30 hari ke depan.</p>');
+    } else {
+      html.push('<table width="100%" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;">');
+      html.push('<tr style="background:#f8fafc;text-align:left;"><th style="border-bottom:1px solid #cbd5e1;">Kode &amp; Alat Medis</th><th style="border-bottom:1px solid #cbd5e1;">Ruangan</th><th style="border-bottom:1px solid #cbd5e1;">Berlaku Sampai</th></tr>');
+      d.biomedis.alerts.slice(0, 10).forEach(function (al) {
+        var badge = al.daysLeft < 0 ? 'Expired ' + Math.abs(al.daysLeft) + ' hari' : 'H-' + al.daysLeft + ' hari';
+        var col = al.daysLeft < 0 ? '#dc2626' : '#d97706';
+        html.push('<tr><td style="border-bottom:1px solid #e2e8f0;"><strong>' + escapeEmailHtml_(al.kodeAset) + '</strong> &middot; ' + escapeEmailHtml_(al.namaAlat) + '</td><td style="border-bottom:1px solid #e2e8f0;">' + escapeEmailHtml_(al.unitRuangan) + '</td><td style="border-bottom:1px solid #e2e8f0;color:' + col + ';font-weight:700;">' + escapeEmailHtml_(al.berlakuSampai) + ' (' + badge + ')</td></tr>');
+      });
+      html.push('</table>');
+    }
+  }
+
+  // CTA Button
+  html.push('<div style="text-align:center;margin-top:24px;">');
+  html.push('<a href="' + DAILY_EMAIL_WEB_URL_ + '" style="display:inline-block;background:#0f2942;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:12px 24px;border-radius:10px;">Buka Dashboard FMS MHKN &rarr;</a>');
+  html.push('</div>');
+  html.push('<p style="text-align:center;font-size:11px;color:#94a3b8;margin-top:16px;">Email otomatis dari sistem FMS Mayapada Hospital Kuningan &middot; Diatur melalui Panel Sistem (Admin).</p>');
+  html.push('</div></div></body></html>');
+  return html.join('');
 }
 
 function sendDailyFmsReminderEmail(recipientOverride, actorRole) {
   try {
-    // Jika dipanggil dari Web App / RPC (bukan time-driven trigger otomatis), wajib sesi ADMIN
     var isAutomatedTrigger =
       (recipientOverride === undefined || (recipientOverride && typeof recipientOverride === 'object')) &&
       !__currentRpcSession_ &&
@@ -7028,108 +7512,101 @@ function sendDailyFmsReminderEmail(recipientOverride, actorRole) {
     if (!isAutomatedTrigger) {
       assertAdminActorRole_(actorRole);
     }
-    var recipient = isAutomatedTrigger
-      ? String(PORTAL_GMAIL_OWNER).trim()
-      : String((typeof recipientOverride === 'string' ? recipientOverride : '') || PORTAL_GMAIL_OWNER).trim();
-    if (!recipient || recipient.indexOf('@') === -1) {
-      throw new Error('Alamat email penerima pengingat tidak valid.');
-    }
-    var d = buildDailyDigestSummary_();
-    var subject = '[FMS MHKN] Ringkasan Pengingat Harian ' + d.todayIso + ' (' + d.urgentActive.length + ' Urgent, ' + d.lowStock.length + ' Stok Kritis)';
-    var bodyLines = [
-      'RINGKASAN OPERASIONAL HARIAN FMS MAYAPADA HOSPITAL KUNINGAN',
-      'Tanggal: ' + d.todayIso + ' (WIB)',
-      '============================================================',
-      '',
-      '1. Laporan Prioritas Tinggi Aktif: ' + d.urgentActive.length + ' kasus'
-    ];
-    d.urgentActive.slice(0, 6).forEach(function (item, idx) {
-      bodyLines.push('   ' + (idx + 1) + '. ' + item);
-    });
-    bodyLines.push('');
-    bodyLines.push('2. Operan Shift Aktif: ' + d.handovers.length + ' pekerjaan');
-    d.handovers.slice(0, 6).forEach(function (item, idx) {
-      bodyLines.push('   ' + (idx + 1) + '. ' + item);
-    });
-    bodyLines.push('');
-    bodyLines.push('3. Stok Material Kritis (<= Minimum): ' + d.lowStock.length + ' item');
-    d.lowStock.slice(0, 10).forEach(function (item, idx) {
-      bodyLines.push('   ' + (idx + 1) + '. ' + item);
-    });
-    bodyLines.push('');
-    bodyLines.push('4. Input Ceklis Harian Hari Ini: ' + d.chkToday + ' sesi');
-    bodyLines.push('');
-    bodyLines.push('Email otomatis dari sistem FMS MHKN.');
 
-    MailApp.sendEmail(recipient, subject, bodyLines.join('\n'));
+    var cfg = readDailyEmailConfig_();
+    var overrideList = (typeof recipientOverride === 'string' && recipientOverride.trim())
+      ? sanitizeEmailList_(recipientOverride)
+      : [];
+    var toList = overrideList.length > 0 ? overrideList : sanitizeEmailList_(cfg.recipients || PORTAL_GMAIL_OWNER);
+    if (toList.length === 0) {
+      throw new Error('Alamat email penerima belum diatur atau tidak valid. Atur di Panel Sistem (Admin).');
+    }
+    var toStr = toList.join(', ');
+    var ccStr = overrideList.length > 0 ? '' : sanitizeEmailList_(cfg.cc).join(', ');
+
+    var d = buildDailyDigestSummary_();
+    var subject = '[FMS MHKN] Rangkuman Harian ' + d.targetIso
+      + ' · ' + d.reports.total + ' Laporan, ' + d.checklists.total + ' Ceklis, '
+      + d.portal.openCount + ' Portal Aktif';
+
+    var bodyLines = [
+      'RANGKUMAN OPERASIONAL HARIAN FMS MAYAPADA HOSPITAL KUNINGAN',
+      'Data Pekerjaan Tanggal: ' + d.targetIso + ' (Dikirim ' + d.todayIso + ' WIB)',
+      '============================================================',
+      '1. Tiket Portal Masih Diproses: ' + d.portal.openCount + ' tiket (Selesai kemarin: ' + d.portal.closedYesterday + ')'
+    ];
+    d.portal.openTickets.slice(0, 15).forEach(function (tk, idx) {
+      bodyLines.push('   ' + (idx + 1) + '. [' + tk.noTiket + '] ' + tk.lokasi + ' — ' + tk.keluhan + ' (' + tk.status + ', PIC: ' + tk.teknisi + ')');
+    });
+    bodyLines.push('');
+    bodyLines.push('2. Laporan Harian Tim Kemarin: ' + d.reports.total + ' pekerjaan (' + d.reports.done + ' Selesai, ' + d.reports.proses + ' Proses, ' + d.reports.oper + ' Oper)');
+    bodyLines.push('3. Ceklis Harian 20 Sistem Kemarin: ' + d.checklists.total + ' sesi (' + d.checklists.uniqueSystemsCount + '/20 sistem, ' + d.checklists.abnormal.length + ' abnormal)');
+    bodyLines.push('4. Pemakaian Listrik Chiller Kemarin: ' + formatNumEmail_(d.chiller.totalKwh) + ' kWh (' + formatRpEmail_(d.chiller.totalRp) + ')');
+    bodyLines.push('5. Kalibrasi Biomedis: ' + d.biomedis.expiredCount + ' Expired, ' + d.biomedis.dueSoonCount + ' jatuh tempo <=30 hari');
+    bodyLines.push('');
+    bodyLines.push('Buka Dashboard: ' + DAILY_EMAIL_WEB_URL_);
+
+    var mailOpts = {
+      to: toStr,
+      subject: subject,
+      body: bodyLines.join('\n'),
+      htmlBody: buildDailyDigestHtml_(d, cfg),
+      name: 'FMS Mayapada Hospital Kuningan'
+    };
+    if (ccStr) mailOpts.cc = ccStr;
+    MailApp.sendEmail(mailOpts);
+
+    // Catat waktu kirim terakhir di ScriptProperties
+    var updatedCfg = readDailyEmailConfig_();
+    updatedCfg.lastSentAt = nowWibIso_();
+    updatedCfg.lastSentDate = d.targetIso;
+    updatedCfg.lastSentRecipient = toStr;
+    PropertiesService.getScriptProperties().setProperty(DAILY_EMAIL_CONFIG_PROP_KEY_, JSON.stringify(updatedCfg));
+
     appendAuditLog_({
-      actorUsername: 'system',
-      actorName: 'Pengingat Harian FMS',
-      actorRole: 'system',
+      actorUsername: isAutomatedTrigger ? 'system' : (__currentRpcSession_ ? __currentRpcSession_.username : 'admin'),
+      actorName: isAutomatedTrigger ? 'Email Rangkuman Harian FMS' : 'Admin (Tes Email Harian)',
+      actorRole: isAutomatedTrigger ? 'system' : 'admin',
       module: 'SISTEM',
       action: 'SEND_DAILY_REMINDER',
-      targetId: recipient,
-      summary: 'Mengirim email pengingat harian ke ' + recipient
+      targetId: toStr,
+      summary: 'Mengirim email rangkuman harian (' + d.targetIso + ') ke ' + toStr + ' — ' + d.portal.openCount + ' portal aktif, ' + d.reports.total + ' laporan'
     });
     return {
       ok: true,
-      recipient: recipient,
+      recipient: toStr,
+      targetIso: d.targetIso,
       todayIso: d.todayIso,
-      urgentCount: d.urgentActive.length,
-      lowStockCount: d.lowStock.length,
-      message: 'Ringkasan pengingat harian berhasil dikirim ke ' + recipient
+      reportsCount: d.reports.total,
+      checklistsCount: d.checklists.total,
+      openPortalCount: d.portal.openCount,
+      chillerKwh: d.chiller.totalKwh,
+      chillerRp: d.chiller.totalRp,
+      message: 'Email rangkuman pekerjaan (' + d.targetIso + ') berhasil dikirim ke ' + toStr
     };
   } catch (err) {
-    throw new Error('Gagal mengirim email pengingat harian: ' + (err && err.message ? err.message : err));
+    throw new Error('Gagal mengirim email rangkuman harian: ' + (err && err.message ? err.message : err));
   }
 }
 
 function setupDailyReminderTrigger(hourWib, actorRole) {
-  assertAdminActorRole_(actorRole);
-  try {
-    var targetHour = Number(hourWib);
-    if (isNaN(targetHour) || targetHour < 0 || targetHour > 23) targetHour = 7;
-    var triggers = ScriptApp.getProjectTriggers();
-    for (var i = 0; i < triggers.length; i++) {
-      if (triggers[i].getHandlerFunction() === 'sendDailyFmsReminderEmail') {
-        ScriptApp.deleteTrigger(triggers[i]);
-      }
-    }
-    ScriptApp.newTrigger('sendDailyFmsReminderEmail')
-      .timeBased()
-      .everyDays(1)
-      .atHour(targetHour)
-      .inTimezone(APP_TIMEZONE_)
-      .create();
-    return {
-      ok: true,
-      hourWib: targetHour,
-      message: 'Trigger pengingat harian otomatis aktif setiap pukul ' + String(targetHour).padStart(2, '0') + ':00 WIB ke ' + PORTAL_GMAIL_OWNER
-    };
-  } catch (err) {
-    throw new Error('Gagal mengatur trigger pengingat harian: ' + (err && err.message ? err.message : err));
-  }
+  var cfg = readDailyEmailConfig_();
+  var targetHour = Number(hourWib);
+  if (isNaN(targetHour) || targetHour < 0 || targetHour > 23) targetHour = cfg.hourWib || 7;
+  return saveDailyEmailConfig({
+    enabled: true,
+    hourWib: targetHour,
+    recipients: cfg.recipients || PORTAL_GMAIL_OWNER
+  }, actorRole);
 }
 
 function removeDailyReminderTrigger(actorRole) {
-  assertAdminActorRole_(actorRole);
-  try {
-    var triggers = ScriptApp.getProjectTriggers();
-    var removed = 0;
-    for (var i = 0; i < triggers.length; i++) {
-      if (triggers[i].getHandlerFunction() === 'sendDailyFmsReminderEmail') {
-        ScriptApp.deleteTrigger(triggers[i]);
-        removed++;
-      }
-    }
-    return {
-      ok: true,
-      removed: removed,
-      message: removed > 0 ? 'Trigger pengingat harian berhasil dinonaktifkan.' : 'Tidak ada trigger pengingat aktif.'
-    };
-  } catch (err) {
-    throw new Error('Gagal menonaktifkan trigger pengingat harian: ' + (err && err.message ? err.message : err));
-  }
+  var cfg = readDailyEmailConfig_();
+  return saveDailyEmailConfig({
+    enabled: false,
+    hourWib: cfg.hourWib,
+    recipients: cfg.recipients
+  }, actorRole);
 }
 
 /* ============================================================================
@@ -9520,6 +9997,7 @@ function getSystemOpsStatus(actorRole) {
     geminiOcrConfigured: Boolean(props.getProperty('GEMINI_API_KEY')),
     lastBackupAt: props.getProperty('FMS_LAST_BACKUP_AT') || '',
     lastBackupUrl: props.getProperty('FMS_LAST_BACKUP_URL') || '',
+    dailyEmail: readDailyEmailConfig_(),
     triggers: {
       gmailSync: triggers.indexOf('syncTiketDariGmail') !== -1,
       dailyReminder: triggers.indexOf('sendDailyFmsReminderEmail') !== -1,

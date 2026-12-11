@@ -337,6 +337,150 @@
   flex: 1;
 }
 
+.fms-ops-email-card {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+}
+
+.fms-ops-email-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.fms-ops-email-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f2942;
+}
+
+.fms-ops-email-head p {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.fms-ops-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.fms-ops-pill.on {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.fms-ops-pill.off {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.fms-ops-email-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.fms-ops-check-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.fms-ops-hour-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.fms-ops-hour-wrap select {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.fms-ops-email-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.fms-ops-email-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+}
+
+.fms-ops-email-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #334155;
+  cursor: pointer;
+}
+
+.fms-ops-email-meta {
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: #475569;
+}
+
+html.dark .fms-ops-email-card {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: #334155;
+}
+
+html.dark .fms-ops-email-head h3,
+html.dark .fms-ops-check-main {
+  color: #f1f5f9;
+}
+
+html.dark .fms-ops-email-head p,
+html.dark .fms-ops-hour-wrap,
+html.dark .fms-ops-email-meta {
+  color: #94a3b8;
+}
+
+html.dark .fms-ops-hour-wrap select,
+html.dark .fms-ops-email-checks {
+  background: #0f172a;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+html.dark .fms-ops-email-checks label {
+  color: #cbd5e1;
+}
+
 /* Offline Sync Pill & PWA Install Banner */
 .fms-sync-pill {
   position: fixed;

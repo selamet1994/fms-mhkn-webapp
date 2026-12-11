@@ -31,6 +31,35 @@ export interface BmkgWeather {
   error?: string;
 }
 
+export interface DailyEmailConfig {
+  enabled: boolean;
+  triggerActive: boolean;
+  hourWib: number;
+  recipients: string;
+  cc: string;
+  includeDailyReports: boolean;
+  includeDailyChecklist: boolean;
+  includePortalTickets: boolean;
+  includeChillerEnergy: boolean;
+  includeBiomedisCalibration: boolean;
+  lastSentAt: string;
+  lastSentDate: string;
+  lastSentRecipient: string;
+}
+
+export interface DailyEmailSendResult {
+  ok: boolean;
+  recipient: string;
+  targetIso: string;
+  todayIso: string;
+  reportsCount: number;
+  checklistsCount: number;
+  openPortalCount: number;
+  chillerKwh: number;
+  chillerRp: number;
+  message: string;
+}
+
 export interface SystemOpsStatus {
   ok: boolean;
   version: string;
@@ -40,6 +69,7 @@ export interface SystemOpsStatus {
   geminiOcrConfigured: boolean;
   lastBackupAt: string;
   lastBackupUrl: string;
+  dailyEmail?: DailyEmailConfig;
   triggers: {
     gmailSync: boolean;
     dailyReminder: boolean;
