@@ -4,7 +4,7 @@
  * Catatan: 100% kompatibel dengan 5 file Spreadsheet & folder Google Drive yang sudah ada (tanpa migrasi data).
  */
 const APP_TIMEZONE_ = 'Asia/Jakarta';
-const BACKEND_API_VERSION_ = 'Rev.27';
+const BACKEND_API_VERSION_ = 'Rev.28';
 // Set ke true jika dokumen sensitif (SPO, As-Built Drawing, Berita Acara Vendor) ingin dibatasi privat (tidak ANYONE_WITH_LINK).
 const SENSITIVE_DOC_PRIVATE_MODE = false;
 const BACKUP_DRIVE_ROOT_NAME = 'Backup_FMS_MHKN';
@@ -7643,7 +7643,7 @@ function buildDailyDigestTelegramText_(d, cfg) {
   if (cfg.includeBiomedisCalibration) {
     lines.push('');
     lines.push('🩺 <b>5. RADAR KALIBRASI BIOMEDIS</b>');
-    lines.push('   • Expired: <b>' + d.biomedis.expiredCount + '</b> · Jatuh tempo &le;30 hari: <b>' + d.biomedis.dueSoonCount + '</b>');
+    lines.push('   • Expired: <b>' + d.biomedis.expiredCount + '</b> · Jatuh tempo ≤30 hari: <b>' + d.biomedis.dueSoonCount + '</b>');
     if (d.biomedis.alerts.length > 0) {
       d.biomedis.alerts.slice(0, 5).forEach(function (al) {
         var badge = al.daysLeft < 0 ? 'Expired ' + Math.abs(al.daysLeft) + ' hr' : 'H-' + al.daysLeft + ' hr';
@@ -7885,7 +7885,6 @@ function sendShiftChecklistReminderTelegram(actorRole) {
 }
 
 function buildTelegramPortalReply_() {
-  setupSheets_();
   var ss = getSpreadsheet_();
   var todayIso = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM-dd');
   var allTickets = readPortalTicketsFromSheet_(ss);
@@ -7914,7 +7913,6 @@ function buildTelegramPortalReply_() {
 }
 
 function buildTelegramChillerReply_() {
-  setupSheets_();
   var ss = getSpreadsheet_();
   var now = new Date();
   var todayIso = Utilities.formatDate(now, APP_TIMEZONE_, 'yyyy-MM-dd');
@@ -7951,7 +7949,6 @@ function buildTelegramChillerReply_() {
 }
 
 function buildTelegramCeklisReply_() {
-  setupSheets_();
   var ss = getSpreadsheet_();
   var todayIso = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM-dd');
   var rows = readDailyChecklistByDateRange_(ss, todayIso, todayIso).filter(function (r) { return !r.isExample; });
@@ -7987,7 +7984,6 @@ function buildTelegramCeklisReply_() {
 }
 
 function buildTelegramStokReply_(query) {
-  setupSheets_();
   var ss = getSpreadsheet_();
   var q = String(query || '').trim().toLowerCase();
   var rows = ss.getSheetByName(SHEET_INVENTORY).getDataRange().getValues().slice(1);
@@ -8030,7 +8026,7 @@ function buildTelegramKalibrasiReply_() {
     '🩺 <b>RADAR KALIBRASI BIOMEDIS</b>',
     '━━━━━━━━━━━━━━━━━━━━',
     '• Expired: <b>' + d.biomedis.expiredCount + ' alat</b>',
-    '• Jatuh tempo &le;30 hari: <b>' + d.biomedis.dueSoonCount + ' alat</b>'
+    '• Jatuh tempo ≤30 hari: <b>' + d.biomedis.dueSoonCount + ' alat</b>'
   ];
   if (d.biomedis.alerts.length === 0) {
     lines.push('✅ Tidak ada alat medis yang expired atau jatuh tempo 30 hari ke depan.');
@@ -8047,6 +8043,15 @@ function buildTelegramKalibrasiReply_() {
 function handleTelegramWebhook_(update) {
   var msg = update.message || update.edited_message;
   if (!msg || !msg.chat || msg.chat.id === undefined || !msg.text) return;
+  // Deduplikasi update_id (mencegah balasan ganda saat Telegram mengulang webhook ke GAS)
+  if (update.update_id !== undefined) {
+    try {
+      var cache = CacheService.getScriptCache();
+      var updKey = 'tg_upd_' + String(update.update_id);
+      if (cache.get(updKey)) return;
+      cache.put(updKey, '1', 3600);
+    } catch (e) {}
+  }
   var cfg = readDailyEmailConfig_();
   if (!cfg.telegramBotToken || !cfg.telegramChatId) return;
 
@@ -8072,7 +8077,7 @@ function handleTelegramWebhook_(update) {
       '• /chiller — Status Chiller &amp; pemakaian kWh/Rupiah',
       '• /ceklis — Progres Ceklis Harian 20 Sistem hari ini',
       '• /stok — Daftar stok menipis (atau <code>/stok mcb</code> untuk cari)',
-      '• /kalibrasi — Radar kalibrasi Biomedis (&le;30 hari)',
+      '• /kalibrasi — Radar kalibrasi Biomedis (≤30 hari)',
       '• /ringkasan — Rangkuman lengkap pekerjaan kemarin',
       '',
       '🔗 <a href="' + DAILY_EMAIL_WEB_URL_ + '">Buka Web App FMS MHKN</a>'
@@ -8117,7 +8122,7 @@ function setupTelegramWebhook(webAppUrl, actorRole) {
   var whResp = UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(token) + '/setWebhook', {
     method: 'post',
     contentType: 'application/json',
-    payload: JSON.stringify({ url: targetUrl, allowed_updates: ['message'] }),
+    payload: JSON.stringify({ url: targetUrl, allowed_updates: ['message'], drop_pending_updates: true }),
     muteHttpExceptions: true
   });
   var whJson = null;
