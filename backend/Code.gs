@@ -4,7 +4,7 @@
  * Catatan: 100% kompatibel dengan 5 file Spreadsheet & folder Google Drive yang sudah ada (tanpa migrasi data).
  */
 const APP_TIMEZONE_ = 'Asia/Jakarta';
-const BACKEND_API_VERSION_ = 'Rev.28';
+const BACKEND_API_VERSION_ = 'Rev.29';
 // Set ke true jika dokumen sensitif (SPO, As-Built Drawing, Berita Acara Vendor) ingin dibatasi privat (tidak ANYONE_WITH_LINK).
 const SENSITIVE_DOC_PRIVATE_MODE = false;
 const BACKUP_DRIVE_ROOT_NAME = 'Backup_FMS_MHKN';
@@ -5520,6 +5520,7 @@ function getRpcAllowlist_() {
     detectTelegramChatId: detectTelegramChatId,
     setupTelegramWebhook: setupTelegramWebhook,
     removeTelegramWebhook: removeTelegramWebhook,
+    pollTelegramCommands: pollTelegramCommands,
     sendShiftChecklistReminderTelegram: sendShiftChecklistReminderTelegram,
     setupDailyReminderTrigger: setupDailyReminderTrigger,
     removeDailyReminderTrigger: removeDailyReminderTrigger,
@@ -8104,33 +8105,62 @@ function handleTelegramWebhook_(update) {
   }
 }
 
+const TG_LAST_UPDATE_ID_PROP_KEY_ = 'FMS_TG_LAST_UPDATE_ID_V1';
+
+function pollTelegramCommands() {
+  var cfg = readDailyEmailConfig_();
+  if (!cfg.tgWebhookActive || !cfg.telegramBotToken || !cfg.telegramChatId) return { ok: true, processed: 0 };
+  var props = PropertiesService.getScriptProperties();
+  var lastId = Number(props.getProperty(TG_LAST_UPDATE_ID_PROP_KEY_) || '0');
+  var offset = lastId > 0 ? lastId + 1 : 0;
+  var url = 'https://api.telegram.org/bot' + encodeURIComponent(cfg.telegramBotToken)
+    + '/getUpdates?limit=20&timeout=0' + (offset > 0 ? '&offset=' + offset : '');
+  var resp = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+  var parsed = null;
+  try { parsed = JSON.parse(resp.getContentText()); } catch (e) {}
+  if (!parsed || parsed.ok !== true || !Array.isArray(parsed.result) || parsed.result.length === 0) {
+    return { ok: true, processed: 0 };
+  }
+  var maxId = lastId;
+  var processed = 0;
+  for (var i = 0; i < parsed.result.length; i++) {
+    var upd = parsed.result[i];
+    if (upd && typeof upd.update_id === 'number' && upd.update_id > maxId) {
+      maxId = upd.update_id;
+    }
+  }
+  // Simpan offset lebih dulu agar tidak pernah diproses ulang
+  if (maxId > lastId) {
+    props.setProperty(TG_LAST_UPDATE_ID_PROP_KEY_, String(maxId));
+  }
+  for (var j = 0; j < parsed.result.length; j++) {
+    try {
+      handleTelegramWebhook_(parsed.result[j]);
+      processed++;
+    } catch (e) {}
+  }
+  return { ok: true, processed: processed, lastUpdateId: maxId };
+}
+
 function setupTelegramWebhook(webAppUrl, actorRole) {
   var adminSession = assertAdminActorRole_(actorRole);
   var cfg = readDailyEmailConfig_();
   var token = cfg.telegramBotToken;
   if (!token || token.indexOf(':') === -1) {
-    throw new Error('Simpan Bot Token Telegram terlebih dahulu sebelum mengaktifkan Perintah 2-Arah.');
-  }
-  var targetUrl = String(webAppUrl || '').trim();
-  if (!targetUrl) {
-    try { targetUrl = ScriptApp.getService().getUrl() || ''; } catch (e) {}
-  }
-  if (!targetUrl || targetUrl.indexOf('https://script.google.com/macros/') !== 0) {
-    throw new Error('URL Web App Apps Script (/exec) tidak valid.');
+    throw new Error('Simpan Bot Token Telegram terlebih dahulu sebelum mengaktifkan Bot 2-Arah.');
   }
 
-  var whResp = UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(token) + '/setWebhook', {
-    method: 'post',
-    contentType: 'application/json',
-    payload: JSON.stringify({ url: targetUrl, allowed_updates: ['message'], drop_pending_updates: true }),
-    muteHttpExceptions: true
-  });
-  var whJson = null;
-  try { whJson = JSON.parse(whResp.getContentText()); } catch (e) {}
-  if (!whJson || whJson.ok !== true) {
-    throw new Error('Gagal mendaftarkan Webhook Telegram: ' + ((whJson && whJson.description) || ('HTTP ' + whResp.getResponseCode())));
-  }
+  // Hapus webhook lama (menghindari bug HTTP 302 retry dari Google Apps Script) + bersihkan antrean lama
+  try {
+    UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(token) + '/deleteWebhook', {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({ drop_pending_updates: true }),
+      muteHttpExceptions: true
+    });
+  } catch (e) {}
 
+  // Daftarkan menu perintah (/) otomatis di Telegram
   try {
     UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(token) + '/setMyCommands', {
       method: 'post',
@@ -8150,9 +8180,22 @@ function setupTelegramWebhook(webAppUrl, actorRole) {
     });
   } catch (e) {}
 
+  // Pasang trigger polling tiap 1 menit (100% stabil di Google Apps Script tanpa bug 302)
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'pollTelegramCommands') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  ScriptApp.newTrigger('pollTelegramCommands')
+    .timeBased()
+    .everyMinutes(1)
+    .create();
+
   var next = readDailyEmailConfig_();
   next.tgWebhookActive = true;
   PropertiesService.getScriptProperties().setProperty(DAILY_EMAIL_CONFIG_PROP_KEY_, JSON.stringify(next));
+  PropertiesService.getScriptProperties().deleteProperty(TG_LAST_UPDATE_ID_PROP_KEY_);
 
   appendAuditLog_({
     actorUsername: adminSession.username,
@@ -8161,13 +8204,13 @@ function setupTelegramWebhook(webAppUrl, actorRole) {
     module: 'SISTEM',
     action: 'ENABLE_TELEGRAM_WEBHOOK',
     targetId: 'telegram_bot',
-    summary: 'Mengaktifkan Bot Telegram 2-Arah (/portal, /chiller, /ceklis, /stok, /kalibrasi, /ringkasan)'
+    summary: 'Mengaktifkan Bot Telegram 2-Arah (Polling 1 Menit: /portal, /chiller, /ceklis, /stok, /kalibrasi, /ringkasan)'
   });
 
   return {
     ok: true,
     config: readDailyEmailConfig_(),
-    message: 'Bot Telegram 2-Arah aktif! Silakan ketik /portal, /chiller, /ceklis, /stok, /kalibrasi, atau /ringkasan di chat bot Anda.'
+    message: 'Bot Telegram 2-Arah aktif (mode Polling 1 Menit — bebas spam & 100% stabil)! Silakan coba ketik /portal atau /chiller di Telegram.'
   };
 }
 
@@ -8178,13 +8221,21 @@ function removeTelegramWebhook(actorRole) {
     try {
       UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(cfg.telegramBotToken) + '/deleteWebhook', {
         method: 'post',
+        contentType: 'application/json',
+        payload: JSON.stringify({ drop_pending_updates: true }),
         muteHttpExceptions: true
       });
     } catch (e) {}
   }
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'pollTelegramCommands') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
   cfg.tgWebhookActive = false;
   PropertiesService.getScriptProperties().setProperty(DAILY_EMAIL_CONFIG_PROP_KEY_, JSON.stringify(cfg));
-  return { ok: true, config: readDailyEmailConfig_(), message: 'Webhook Bot 2-Arah dinonaktifkan.' };
+  return { ok: true, config: readDailyEmailConfig_(), message: 'Bot Telegram 2-Arah dinonaktifkan.' };
 }
 
 function sendDailyTelegramDigest(overrideToken, overrideChatId, actorRole) {
