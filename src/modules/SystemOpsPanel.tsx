@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { getGasApiUrl, setGasApiUrl, testGasApiHealth } from '../config/api';
 import { callGas } from '../services/gasBridge';
 import type {
+  AiAgentConfig,
+  AiAgentTestResult,
   ArchiveOperationalResult,
   BackupDatabaseResult,
   BmkgWeather,
@@ -14,6 +16,16 @@ interface SystemOpsPanelProps {
   onClose: () => void;
   onRefreshBmkg: (force?: boolean) => Promise<BmkgWeather | null>;
 }
+
+const DEFAULT_AI_CFG: AiAgentConfig = {
+  enabledWeb: true,
+  enabledTelegram: true,
+  model: 'gemini-2.5-flash',
+  maxRepliesPerHourPerUser: 30,
+  hasApiKey: false,
+  maskedApiKey: '',
+  updatedAt: '',
+};
 
 const DEFAULT_EMAIL_CFG: DailyEmailConfig = {
   enabled: false,
@@ -43,6 +55,8 @@ const DEFAULT_EMAIL_CFG: DailyEmailConfig = {
 const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg }) => {
   const [status, setStatus] = useState<SystemOpsStatus | null>(null);
   const [emailCfg, setEmailCfg] = useState<DailyEmailConfig>(DEFAULT_EMAIL_CFG);
+  const [aiCfg, setAiCfg] = useState<AiAgentConfig>(DEFAULT_AI_CFG);
+  const [geminiKeyInput, setGeminiKeyInput] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [busyAction, setBusyAction] = useState<string>('');
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
@@ -58,6 +72,14 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
           ...DEFAULT_EMAIL_CFG,
           ...res.dailyEmail,
         });
+      }
+      if (res?.aiAgent) {
+        setAiCfg({
+          ...DEFAULT_AI_CFG,
+          ...res.aiAgent,
+        });
+      } else if (typeof res?.geminiOcrConfigured === 'boolean') {
+        setAiCfg((prev) => ({ ...prev, hasApiKey: res.geminiOcrConfigured }));
       }
     } catch (err) {
       setNotice({
@@ -300,6 +322,89 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
     }
   };
 
+  const handleSaveAiConfig = async () => {
+    setBusyAction('ai-save');
+    setNotice({ kind: 'info', text: 'Menyimpan pengaturan Asisten AI Gemini ke Script Properties Google Apps Script...' });
+    try {
+      const res = await callGas<{ ok: boolean; config?: AiAgentConfig; message?: string; error?: string }>(
+        'saveAiAgentConfig',
+        {
+          enabledWeb: aiCfg.enabledWeb,
+          enabledTelegram: aiCfg.enabledTelegram,
+          model: aiCfg.model,
+          maxRepliesPerHourPerUser: aiCfg.maxRepliesPerHourPerUser,
+          apiKey: geminiKeyInput.trim() || undefined,
+        }
+      );
+      if (!res?.ok) {
+        setNotice({ kind: 'error', text: res?.error || 'Gagal menyimpan pengaturan AI.' });
+        return;
+      }
+      if (res.config) {
+        setAiCfg({ ...DEFAULT_AI_CFG, ...res.config });
+      }
+      setGeminiKeyInput('');
+      setNotice({ kind: 'ok', text: res.message || 'Pengaturan Asisten AI tersimpan.' });
+      await loadStatus();
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan pengaturan AI. Pastikan Code.gs Rev.31 sudah di-deploy ulang.',
+      });
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleTestAiConnection = async () => {
+    setBusyAction('ai-test');
+    setNotice({ kind: 'info', text: `Menguji koneksi ke Google Gemini (${aiCfg.model})...` });
+    try {
+      const res = await callGas<AiAgentTestResult>(
+        'testAiAgentConnection',
+        geminiKeyInput.trim() || '',
+        aiCfg.model
+      );
+      if (!res?.ok) {
+        setNotice({ kind: 'error', text: res?.error || 'Tes koneksi Gemini gagal.' });
+        return;
+      }
+      setNotice({ kind: 'ok', text: res.message || `Koneksi Gemini aktif (${res.model || aiCfg.model}).` });
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menguji koneksi Gemini. Pastikan Code.gs Rev.31 sudah di-deploy.',
+      });
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleClearAiKey = async () => {
+    if (!window.confirm('Hapus GEMINI_API_KEY dari Google Apps Script? Asisten AI & OCR Meter akan nonaktif sampai key baru diisi.')) {
+      return;
+    }
+    setBusyAction('ai-clear');
+    try {
+      const res = await callGas<{ ok: boolean; config?: AiAgentConfig; error?: string }>('saveAiAgentConfig', {
+        clearApiKey: true,
+      });
+      if (res?.config) {
+        setAiCfg({ ...DEFAULT_AI_CFG, ...res.config });
+      }
+      setGeminiKeyInput('');
+      setNotice({ kind: 'ok', text: 'GEMINI_API_KEY berhasil dihapus dari server.' });
+      await loadStatus();
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Gagal menghapus API key.' });
+    } finally {
+      setBusyAction('');
+    }
+  };
+
   const handleSaveApiUrl = async () => {
     setBusyAction('api');
     const health = await testGasApiHealth(apiUrlInput);
@@ -374,6 +479,135 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
               </span>
               <span className={status?.triggers.yearlyPpm ? 'on' : 'off'}>PPM Tahunan</span>
             </div>
+          </div>
+        </div>
+
+        <div className="fms-ops-email-card fms-ops-ai-card">
+          <div className="fms-ops-email-head">
+            <div>
+              <h3>Asisten AI FMS — Google Gemini (Web &amp; Telegram · Read-Only)</h3>
+              <p>
+                Tanya-jawab data operasional live untuk akun yang login di Web FMS dan lewat chat bebas /{' '}
+                <code>/tanya</code> di Telegram Bot. API Key disimpan aman di Script Properties Apps Script (berbagi
+                dengan OCR Meter).
+              </p>
+            </div>
+            <span className={`fms-ops-pill ${aiCfg.hasApiKey ? 'on' : 'off'}`}>
+              {aiCfg.hasApiKey ? `Siap · ${aiCfg.model}` : 'Belum Ada API Key'}
+            </span>
+          </div>
+
+          <div className="fms-ops-email-checks" style={{ marginBottom: 10 }}>
+            <label>
+              <input
+                type="checkbox"
+                checked={aiCfg.enabledWeb}
+                onChange={(e) => setAiCfg((prev) => ({ ...prev, enabledWeb: e.target.checked }))}
+              />
+              <span>Aktifkan Widget Chat AI di Web FMS (Admin &amp; Teknisi login)</span>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={aiCfg.enabledTelegram}
+                onChange={(e) => setAiCfg((prev) => ({ ...prev, enabledTelegram: e.target.checked }))}
+              />
+              <span>Aktifkan Obrolan AI di Telegram Bot (Chat bebas &amp; /tanya)</span>
+            </label>
+          </div>
+
+          <div className="fms-ops-email-inputs">
+            <div>
+              <label className="fms-setup-label" htmlFor="ops-gemini-key">
+                Gemini API Key (
+                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+                  buat gratis di AI Studio ↗
+                </a>
+                )
+              </label>
+              <input
+                id="ops-gemini-key"
+                type="password"
+                autoComplete="new-password"
+                className="fms-setup-input"
+                value={geminiKeyInput}
+                onChange={(e) => setGeminiKeyInput(e.target.value)}
+                placeholder={
+                  aiCfg.hasApiKey
+                    ? `Tersimpan (${aiCfg.maskedApiKey || '****'}) · kosongkan jika tidak diganti`
+                    : 'Tempel API key mulai dari AIza...'
+                }
+              />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: 8 }}>
+              <div>
+                <label className="fms-setup-label" htmlFor="ops-gemini-model">
+                  Model Gemini
+                </label>
+                <select
+                  id="ops-gemini-model"
+                  className="fms-setup-input"
+                  value={aiCfg.model}
+                  onChange={(e) => setAiCfg((prev) => ({ ...prev, model: e.target.value }))}
+                >
+                  <option value="gemini-2.5-flash">gemini-2.5-flash (Rekomendasi)</option>
+                  <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (Hemat Kuota)</option>
+                  <option value="gemini-2.0-flash">gemini-2.0-flash (Cadangan)</option>
+                </select>
+              </div>
+              <div>
+                <label className="fms-setup-label" htmlFor="ops-gemini-limit">
+                  Maks/User/Jam
+                </label>
+                <input
+                  id="ops-gemini-limit"
+                  type="number"
+                  min={5}
+                  max={200}
+                  className="fms-setup-input"
+                  value={aiCfg.maxRepliesPerHourPerUser}
+                  onChange={(e) =>
+                    setAiCfg((prev) => ({
+                      ...prev,
+                      maxRepliesPerHourPerUser: Math.max(5, Math.min(200, Number(e.target.value) || 30)),
+                    }))
+                  }
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="fms-ops-actions-row" style={{ marginTop: 10 }}>
+            <button
+              type="button"
+              className="fms-btn-primary"
+              disabled={Boolean(busyAction)}
+              onClick={handleSaveAiConfig}
+            >
+              {busyAction === 'ai-save' ? 'Menyimpan...' : 'Simpan Pengaturan AI'}
+            </button>
+            <button
+              type="button"
+              className="fms-btn-secondary"
+              disabled={Boolean(busyAction)}
+              onClick={handleTestAiConnection}
+            >
+              {busyAction === 'ai-test' ? 'Menguji Gemini...' : 'Tes Koneksi Gemini'}
+            </button>
+            {aiCfg.hasApiKey && (
+              <button
+                type="button"
+                className="fms-btn-secondary"
+                disabled={Boolean(busyAction)}
+                onClick={handleClearAiKey}
+              >
+                {busyAction === 'ai-clear' ? 'Menghapus...' : 'Hapus Key'}
+              </button>
+            )}
+          </div>
+          <div className="fms-ops-email-meta" style={{ marginTop: 6 }}>
+            Mode aman <strong>Read-Only</strong>: AI hanya membaca &amp; menganalisa data live, tidak bisa mengubah
+            Google Sheets. Memerlukan deploy <strong>Code.gs Rev.31</strong>.
           </div>
         </div>
 

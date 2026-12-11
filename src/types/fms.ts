@@ -76,6 +76,7 @@ export interface SystemOpsStatus {
   requireLoginForRead: boolean;
   sensitiveDocPrivateMode: boolean;
   geminiOcrConfigured: boolean;
+  aiAgent?: AiAgentConfig;
   lastBackupAt: string;
   lastBackupUrl: string;
   dailyEmail?: DailyEmailConfig;
@@ -86,6 +87,48 @@ export interface SystemOpsStatus {
     weeklyBackup: boolean;
     yearlyPpm: boolean;
   };
+}
+
+export interface AiAgentConfig {
+  enabledWeb: boolean;
+  enabledTelegram: boolean;
+  model: 'gemini-2.5-flash' | 'gemini-2.5-flash-lite' | 'gemini-2.0-flash' | string;
+  maxRepliesPerHourPerUser: number;
+  hasApiKey: boolean;
+  maskedApiKey: string;
+  updatedAt?: string;
+}
+
+export interface AiAgentChatMessage {
+  id: string;
+  role: 'user' | 'model';
+  text: string;
+  time: string;
+  sources?: string[];
+  model?: string;
+  isError?: boolean;
+  code?: string;
+}
+
+export interface AiAgentAskResult {
+  ok: boolean;
+  answer?: string;
+  model?: string;
+  sourcesUsed?: string[];
+  activeMonth?: string;
+  generatedAt?: string;
+  remainingQuotaHour?: number;
+  code?: string;
+  error?: string;
+}
+
+export interface AiAgentTestResult {
+  ok: boolean;
+  model?: string;
+  reply?: string;
+  message?: string;
+  code?: string;
+  error?: string;
 }
 
 export interface BackupDatabaseResult {

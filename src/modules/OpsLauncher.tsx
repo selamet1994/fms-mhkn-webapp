@@ -1,7 +1,9 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { getStoredSessionToken } from '../services/gasBridge';
 import type { BmkgWeather } from '../types/fms';
 
 const SystemOpsPanel = lazy(() => import('./SystemOpsPanel'));
+const AiAgentWidget = lazy(() => import('./AiAgentWidget'));
 
 interface OpsLauncherProps {
   onRefreshBmkg: (force?: boolean) => Promise<BmkgWeather | null>;
@@ -12,28 +14,63 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-function isAdminSessionActive(): boolean {
+interface ActiveSessionInfo {
+  loggedIn: boolean;
+  isAdmin: boolean;
+  displayName: string;
+}
+
+function readActiveSessionInfo(): ActiveSessionInfo {
+  const empty: ActiveSessionInfo = { loggedIn: false, isAdmin: false, displayName: '' };
   try {
+    const token = getStoredSessionToken();
     const params = new URLSearchParams(window.location.search);
-    if (params.get('ops') === '1' || params.get('setup') === '1') return true;
+    const opsParam = params.get('ops') === '1' || params.get('setup') === '1';
+
+    let foundRole = '';
+    let foundName = '';
+    const directRaw = localStorage.getItem('fms_mhkn_session_v1');
+    const candidates: string[] = directRaw ? [directRaw] : [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (!k) continue;
+      if (!k || k === 'fms_mhkn_session_v1') continue;
       const val = localStorage.getItem(k);
-      if (!val || !val.includes('"role"')) continue;
+      if (val && val.includes('"role"') && val.includes('"username"')) {
+        candidates.push(val);
+      }
+    }
+
+    for (const raw of candidates) {
       try {
-        const parsed = JSON.parse(val) as { role?: string; username?: string };
-        if (parsed && parsed.username && String(parsed.role || '').toLowerCase() === 'admin') {
-          return true;
+        const parsed = JSON.parse(raw) as { role?: string; username?: string; nama_lengkap?: string; name?: string };
+        const role = String(parsed?.role || '').trim().toLowerCase();
+        if (parsed?.username && (role === 'admin' || role === 'user')) {
+          foundRole = role;
+          foundName = String(parsed.nama_lengkap || parsed.name || parsed.username).trim();
+          break;
         }
       } catch {
         // ignore non-JSON entries
       }
     }
+
+    const hasValidAccount = Boolean(foundRole && token);
+    return {
+      loggedIn: hasValidAccount,
+      isAdmin: foundRole === 'admin' || opsParam,
+      displayName: foundName,
+    };
   } catch {
-    // ignore storage errors
+    return empty;
   }
-  return false;
+}
+
+function isTvModeView(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get('view') === 'tv-mode';
+  } catch {
+    return false;
+  }
 }
 
 function readOfflineQueueCount(): number {
@@ -55,7 +92,8 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
       return false;
     }
   });
-  const [visible, setVisible] = useState<boolean>(() => isAdminSessionActive());
+  const [sessionInfo, setSessionInfo] = useState<ActiveSessionInfo>(() => readActiveSessionInfo());
+  const [tvMode, setTvMode] = useState<boolean>(() => isTvModeView());
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine !== false : true
   );
@@ -68,13 +106,29 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
       return false;
     }
   });
+  const visible = sessionInfo.isAdmin;
 
   useEffect(() => {
     const syncVisibility = () => {
-      setVisible(isAdminSessionActive());
+      const next = readActiveSessionInfo();
+      setSessionInfo((prev) => {
+        if (prev.loggedIn && !next.loggedIn) {
+          try {
+            sessionStorage.removeItem('fms_ai_chat_history_v1');
+          } catch {
+            // ignore
+          }
+        }
+        return prev.loggedIn === next.loggedIn &&
+          prev.isAdmin === next.isAdmin &&
+          prev.displayName === next.displayName
+          ? prev
+          : next;
+      });
+      setTvMode(isTvModeView());
       setQueueCount(readOfflineQueueCount());
     };
-    const interval = window.setInterval(syncVisibility, 4000);
+    const interval = window.setInterval(syncVisibility, 2500);
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
     const onQueueChange = () => setQueueCount(readOfflineQueueCount());
@@ -85,12 +139,13 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'm') {
         e.preventDefault();
-        setVisible(true);
+        setSessionInfo((prev) => ({ ...prev, isAdmin: true }));
         setOpen((prev) => !prev);
       }
     };
 
     window.addEventListener('storage', syncVisibility);
+    window.addEventListener('popstate', syncVisibility);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     window.addEventListener('fms-offline-queue-change', onQueueChange);
@@ -99,6 +154,7 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
     return () => {
       window.clearInterval(interval);
       window.removeEventListener('storage', syncVisibility);
+      window.removeEventListener('popstate', syncVisibility);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('fms-offline-queue-change', onQueueChange);
@@ -185,11 +241,21 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
         </div>
       )}
 
+      {sessionInfo.loggedIn && !tvMode && (
+        <Suspense fallback={null}>
+          <AiAgentWidget
+            isAdmin={visible}
+            userName={sessionInfo.displayName}
+            onOpenAdminOps={() => setOpen(true)}
+          />
+        </Suspense>
+      )}
+
       {visible && (
         <button
           id="fms-ops-fab"
           type="button"
-          title="Panel Admin: Email Harian 07:00 WIB, Backup 5 DB & Sistem (Ctrl+Shift+M)"
+          title="Panel Admin: Asisten AI Gemini, Telegram Bot, Backup 5 DB & Sistem (Ctrl+Shift+M)"
           onClick={() => setOpen(true)}
         >
           Admin Ops
