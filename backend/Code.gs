@@ -4,7 +4,7 @@
  * Catatan: 100% kompatibel dengan 5 file Spreadsheet & folder Google Drive yang sudah ada (tanpa migrasi data).
  */
 const APP_TIMEZONE_ = 'Asia/Jakarta';
-const BACKEND_API_VERSION_ = 'Rev.29';
+const BACKEND_API_VERSION_ = 'Rev.30';
 // Set ke true jika dokumen sensitif (SPO, As-Built Drawing, Berita Acara Vendor) ingin dibatasi privat (tidak ANYONE_WITH_LINK).
 const SENSITIVE_DOC_PRIVATE_MODE = false;
 const BACKUP_DRIVE_ROOT_NAME = 'Backup_FMS_MHKN';
@@ -982,7 +982,7 @@ function normalizeUserRole_(raw) {
 }
 
 var SESSION_SECRET_PROP_KEY_ = 'FMS_MHKN_SESSION_HMAC_SECRET_V1';
-var SESSION_TTL_MS_ = 12 * 60 * 60 * 1000; // 12 jam
+var SESSION_TTL_MS_ = 30 * 24 * 60 * 60 * 1000; // 30 hari
 
 function getSessionSigningSecret_() {
   var props = PropertiesService.getScriptProperties();
