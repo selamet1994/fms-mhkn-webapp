@@ -1120,7 +1120,7 @@ html.dark .fms-btn-secondary:hover {
  * ========================================================================== */
 @keyframes fmsChartDraw {
   from {
-    stroke-dashoffset: 1800;
+    stroke-dashoffset: 4000;
   }
   to {
     stroke-dashoffset: 0;
@@ -1155,7 +1155,7 @@ html.dark .fms-btn-secondary:hover {
 }
 
 .fms-chart-line {
-  stroke-dasharray: 1800;
+  stroke-dasharray: 4000;
   stroke-dashoffset: 0;
   animation: fmsChartDraw 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
