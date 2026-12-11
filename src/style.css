@@ -481,6 +481,32 @@ html.dark .fms-ops-email-checks label {
   color: #cbd5e1;
 }
 
+.fms-ops-tg-box {
+  padding: 12px;
+  border-radius: 12px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  margin-bottom: 12px;
+}
+
+.fms-ops-email-subbox {
+  padding: 12px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  margin-bottom: 12px;
+}
+
+html.dark .fms-ops-tg-box {
+  background: rgba(14, 116, 144, 0.16);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+html.dark .fms-ops-email-subbox {
+  background: rgba(15, 23, 42, 0.55);
+  border-color: #334155;
+}
+
 /* Offline Sync Pill & PWA Install Banner */
 .fms-sync-pill {
   position: fixed;

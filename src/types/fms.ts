@@ -34,6 +34,10 @@ export interface BmkgWeather {
 export interface DailyEmailConfig {
   enabled: boolean;
   triggerActive: boolean;
+  telegramEnabled: boolean;
+  telegramBotToken: string;
+  telegramChatId: string;
+  lastTelegramSentAt: string;
   hourWib: number;
   recipients: string;
   cc: string;
@@ -70,6 +74,7 @@ export interface SystemOpsStatus {
   lastBackupAt: string;
   lastBackupUrl: string;
   dailyEmail?: DailyEmailConfig;
+  remainingEmailQuota?: number;
   triggers: {
     gmailSync: boolean;
     dailyReminder: boolean;

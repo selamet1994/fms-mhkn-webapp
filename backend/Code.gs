@@ -4,7 +4,7 @@
  * Catatan: 100% kompatibel dengan 5 file Spreadsheet & folder Google Drive yang sudah ada (tanpa migrasi data).
  */
 const APP_TIMEZONE_ = 'Asia/Jakarta';
-const BACKEND_API_VERSION_ = 'Rev.25';
+const BACKEND_API_VERSION_ = 'Rev.26';
 // Set ke true jika dokumen sensitif (SPO, As-Built Drawing, Berita Acara Vendor) ingin dibatasi privat (tidak ANYONE_WITH_LINK).
 const SENSITIVE_DOC_PRIVATE_MODE = false;
 const BACKUP_DRIVE_ROOT_NAME = 'Backup_FMS_MHKN';
@@ -5507,6 +5507,8 @@ function getRpcAllowlist_() {
     getDailyEmailConfig: getDailyEmailConfig,
     saveDailyEmailConfig: saveDailyEmailConfig,
     sendDailyFmsReminderEmail: sendDailyFmsReminderEmail,
+    sendDailyTelegramDigest: sendDailyTelegramDigest,
+    detectTelegramChatId: detectTelegramChatId,
     setupDailyReminderTrigger: setupDailyReminderTrigger,
     removeDailyReminderTrigger: removeDailyReminderTrigger,
     uploadSpoFileToDrive: uploadSpoFileToDrive,
@@ -7048,6 +7050,10 @@ function readDailyEmailConfig_() {
     includePortalTickets: parsed.includePortalTickets !== false,
     includeChillerEnergy: parsed.includeChillerEnergy !== false,
     includeBiomedisCalibration: parsed.includeBiomedisCalibration !== false,
+    telegramEnabled: Boolean(parsed.telegramEnabled),
+    telegramBotToken: String(parsed.telegramBotToken || '').trim(),
+    telegramChatId: String(parsed.telegramChatId || '').trim(),
+    lastTelegramSentAt: String(parsed.lastTelegramSentAt || ''),
     lastSentAt: String(parsed.lastSentAt || ''),
     lastSentDate: String(parsed.lastSentDate || ''),
     lastSentRecipient: String(parsed.lastSentRecipient || '')
@@ -7070,15 +7076,25 @@ function saveDailyEmailConfig(configInput, actorRole) {
   var recipientsList = sanitizeEmailList_(input.recipients !== undefined ? input.recipients : prev.recipients);
   var ccList = sanitizeEmailList_(input.cc !== undefined ? input.cc : prev.cc);
   var enabled = input.enabled !== undefined ? Boolean(input.enabled) : prev.enabled;
+  var telegramEnabled = input.telegramEnabled !== undefined ? Boolean(input.telegramEnabled) : prev.telegramEnabled;
+  var telegramBotToken = String(input.telegramBotToken !== undefined ? input.telegramBotToken : prev.telegramBotToken).trim();
+  var telegramChatId = String(input.telegramChatId !== undefined ? input.telegramChatId : prev.telegramChatId).trim();
   var hourWib = Number(input.hourWib !== undefined ? input.hourWib : prev.hourWib);
   if (isNaN(hourWib) || hourWib < 0 || hourWib > 23) hourWib = 7;
 
   if (enabled && recipientsList.length === 0) {
     throw new Error('Minimal isi 1 alamat email penerima yang valid sebelum mengaktifkan jadwal email harian.');
   }
+  if (telegramEnabled && (!telegramBotToken || !telegramChatId)) {
+    throw new Error('Isi Bot Token dan Chat ID Telegram terlebih dahulu sebelum mengaktifkan jadwal Telegram.');
+  }
 
   var nextCfg = {
     enabled: enabled,
+    telegramEnabled: telegramEnabled,
+    telegramBotToken: telegramBotToken,
+    telegramChatId: telegramChatId,
+    lastTelegramSentAt: prev.lastTelegramSentAt,
     hourWib: hourWib,
     recipients: recipientsList.join(', '),
     cc: ccList.join(', '),
@@ -7094,14 +7110,14 @@ function saveDailyEmailConfig(configInput, actorRole) {
 
   PropertiesService.getScriptProperties().setProperty(DAILY_EMAIL_CONFIG_PROP_KEY_, JSON.stringify(nextCfg));
 
-  // Sinkronkan trigger harian otomatis sesuai pilihan admin
+  var anyActive = enabled || telegramEnabled;
   var triggers = ScriptApp.getProjectTriggers();
   for (var i = 0; i < triggers.length; i++) {
     if (triggers[i].getHandlerFunction() === 'sendDailyFmsReminderEmail') {
       ScriptApp.deleteTrigger(triggers[i]);
     }
   }
-  if (enabled) {
+  if (anyActive) {
     ScriptApp.newTrigger('sendDailyFmsReminderEmail')
       .timeBased()
       .everyDays(1)
@@ -7110,23 +7126,26 @@ function saveDailyEmailConfig(configInput, actorRole) {
       .create();
   }
 
+  var channels = [];
+  if (telegramEnabled) channels.push('Telegram');
+  if (enabled) channels.push('Email');
   appendAuditLog_({
     actorUsername: adminSession.username,
     actorName: adminSession.username,
     actorRole: 'admin',
     module: 'SISTEM',
     action: 'UPDATE_DAILY_EMAIL_CONFIG',
-    targetId: nextCfg.recipients || 'none',
-    summary: (enabled ? 'Aktifkan' : 'Nonaktifkan') + ' email rangkuman harian (' + String(hourWib).padStart(2, '0') + ':00 WIB) ke ' + (nextCfg.recipients || '-')
+    targetId: channels.join('+') || 'off',
+    summary: (anyActive ? 'Aktifkan ' + channels.join(' & ') : 'Nonaktifkan') + ' rangkuman harian (' + String(hourWib).padStart(2, '0') + ':00 WIB)'
   });
 
   var saved = readDailyEmailConfig_();
   return {
     ok: true,
     config: saved,
-    message: enabled
-      ? 'Jadwal email rangkuman harian aktif setiap hari pukul ' + String(hourWib).padStart(2, '0') + ':00 WIB ke ' + saved.recipients
-      : 'Pengaturan disimpan. Jadwal email rangkuman harian dinonaktifkan.'
+    message: anyActive
+      ? 'Jadwal rangkuman harian (' + channels.join(' & ') + ') aktif setiap hari pukul ' + String(hourWib).padStart(2, '0') + ':00 WIB.'
+      : 'Pengaturan disimpan. Jadwal rangkuman harian dinonaktifkan.'
   };
 }
 
@@ -7503,6 +7522,225 @@ function buildDailyDigestHtml_(d, cfg) {
   return html.join('');
 }
 
+
+function buildDailyDigestTelegramText_(d, cfg) {
+  var lines = [];
+  lines.push('🏥 <b>FMS MAYAPADA HOSPITAL KUNINGAN</b>');
+  lines.push('📋 <b>Rangkuman Operasional Harian</b>');
+  lines.push('📅 Data Pekerjaan: <b>' + escapeEmailHtml_(d.targetIso) + '</b>');
+  lines.push('━━━━━━━━━━━━━━━━━━━━');
+
+  if (cfg.includePortalTickets) {
+    lines.push('');
+    lines.push('🎫 <b>1. TIKET PORTAL MASIH DIPROSES (' + d.portal.openCount + ' Tiket)</b>');
+    lines.push('   • Selesai kemarin: <b>' + d.portal.closedYesterday + '</b> · Masuk kemarin: <b>' + d.portal.newYesterday + '</b>');
+    if (d.portal.openTickets.length === 0) {
+      lines.push('   ✅ Semua tiket portal sudah selesai (0 tertunda).');
+    } else {
+      d.portal.openTickets.slice(0, 10).forEach(function (tk, idx) {
+        var ageTxt = tk.agingDays !== null ? ' · ' + tk.agingDays + ' hr' : '';
+        lines.push('   ' + (idx + 1) + '. <b>' + escapeEmailHtml_(tk.noTiket) + '</b> (' + escapeEmailHtml_(tk.lokasi) + ')');
+        lines.push('      Masalah: ' + escapeEmailHtml_(String(tk.keluhan || '-').slice(0, 110)));
+        lines.push('      Status: <i>' + escapeEmailHtml_(tk.status) + '</i> · PIC: ' + escapeEmailHtml_(tk.teknisi) + escapeEmailHtml_(ageTxt));
+      });
+      if (d.portal.openTickets.length > 10) {
+        lines.push('   <i>...dan ' + (d.portal.openTickets.length - 10) + ' tiket lainnya di web FMS.</i>');
+      }
+    }
+  }
+
+  if (cfg.includeDailyReports) {
+    lines.push('');
+    lines.push('📝 <b>2. LAPORAN HARIAN TIM KEMARIN (' + d.reports.total + ' Pekerjaan)</b>');
+    lines.push('   • Selesai: <b>' + d.reports.done + '</b> · Proses: <b>' + d.reports.proses + '</b> · Oper Shift: <b>' + d.reports.oper + '</b>');
+    if (d.reports.items.length > 0) {
+      d.reports.items.slice(0, 8).forEach(function (rep, idx) {
+        var icon = rep.status === 'selesai' ? '✅' : rep.status === 'oper' ? '🔄' : '⏳';
+        lines.push('   ' + (idx + 1) + '. ' + icon + ' <b>[' + escapeEmailHtml_(rep.tim) + ']</b> ' + escapeEmailHtml_(String(rep.kegiatan || '-').slice(0, 95)) + ' <i>(' + escapeEmailHtml_(rep.nama) + ')</i>');
+        if (rep.belum) {
+          lines.push('      ⚠️ Belum selesai: ' + escapeEmailHtml_(String(rep.belum).slice(0, 80)));
+        }
+      });
+    }
+  }
+
+  if (cfg.includeDailyChecklist) {
+    lines.push('');
+    lines.push('✅ <b>3. CEKLIS HARIAN 20 SISTEM (' + d.checklists.total + ' Sesi)</b>');
+    lines.push('   • Pagi: <b>' + d.checklists.shiftCounts.Pagi + '</b> · Siang: <b>' + d.checklists.shiftCounts.Siang + '</b> · Malam: <b>' + d.checklists.shiftCounts.Malam + '</b> · Tercek: <b>' + d.checklists.uniqueSystemsCount + '/20</b>');
+    if (d.checklists.abnormal.length === 0) {
+      lines.push('   ✅ Tidak ada temuan abnormal.');
+    } else {
+      lines.push('   ⚠️ <b>Temuan Abnormal (' + d.checklists.abnormal.length + '):</b>');
+      d.checklists.abnormal.slice(0, 6).forEach(function (ab) {
+        lines.push('   • <b>' + escapeEmailHtml_(ab.kategori) + '</b> (' + escapeEmailHtml_(ab.shift) + '): ' + escapeEmailHtml_(ab.statusKondisi) + (ab.remarks ? ' — ' + escapeEmailHtml_(ab.remarks.slice(0, 80)) : ''));
+      });
+    }
+  }
+
+  if (cfg.includeChillerEnergy) {
+    lines.push('');
+    lines.push('❄️ <b>4. PEMAKAIAN LISTRIK CHILLER KEMARIN</b>');
+    if (d.chiller.shifts.length === 0) {
+      lines.push('   • Belum ada catatan ceklis Chiller tanggal ' + escapeEmailHtml_(d.targetIso) + '.');
+    } else {
+      lines.push('   • Total: <b>' + formatNumEmail_(d.chiller.totalKwh) + ' kWh</b> · Est. Biaya: <b>' + formatRpEmail_(d.chiller.totalRp) + '</b>');
+      d.chiller.shifts.forEach(function (cs) {
+        lines.push('   • ' + escapeEmailHtml_(cs.shift) + ': ' + escapeEmailHtml_(cs.stand) + ' ' + escapeEmailHtml_(cs.unit) + ' (' + formatNumEmail_(cs.selisihKwh) + ' kWh · ' + formatRpEmail_(cs.totBiaya) + ')');
+      });
+    }
+  }
+
+  if (cfg.includeBiomedisCalibration) {
+    lines.push('');
+    lines.push('🩺 <b>5. RADAR KALIBRASI BIOMEDIS</b>');
+    lines.push('   • Expired: <b>' + d.biomedis.expiredCount + '</b> · Jatuh tempo &le;30 hari: <b>' + d.biomedis.dueSoonCount + '</b>');
+    if (d.biomedis.alerts.length > 0) {
+      d.biomedis.alerts.slice(0, 5).forEach(function (al) {
+        var badge = al.daysLeft < 0 ? 'Expired ' + Math.abs(al.daysLeft) + ' hr' : 'H-' + al.daysLeft + ' hr';
+        lines.push('   • ' + escapeEmailHtml_(al.kodeAset) + ' · ' + escapeEmailHtml_(al.namaAlat) + ' (' + escapeEmailHtml_(al.unitRuangan) + ') — <b>' + badge + '</b>');
+      });
+    }
+  }
+
+  lines.push('');
+  lines.push('🔗 <a href="' + DAILY_EMAIL_WEB_URL_ + '">Buka Dashboard FMS MHKN</a>');
+  return lines.join('\n');
+}
+
+function sendTelegramHtmlMessage_(botToken, chatId, htmlText) {
+  var token = String(botToken || '').trim();
+  var target = String(chatId || '').trim();
+  if (!token || token.indexOf(':') === -1) {
+    throw new Error('Bot Token Telegram tidak valid. Dapatkan token dari @BotFather.');
+  }
+  if (!target) {
+    throw new Error('Chat ID Telegram belum diisi.');
+  }
+  var url = 'https://api.telegram.org/bot' + encodeURIComponent(token) + '/sendMessage';
+  // Pecah pesan jika melebihi 3900 karakter (batas Telegram 4096 karakter)
+  var chunks = [];
+  var remaining = String(htmlText || '');
+  while (remaining.length > 3900) {
+    var cut = remaining.lastIndexOf('\n', 3900);
+    if (cut < 1000) cut = 3900;
+    chunks.push(remaining.slice(0, cut));
+    remaining = remaining.slice(cut).replace(/^\n+/, '');
+  }
+  if (remaining) chunks.push(remaining);
+
+  for (var i = 0; i < chunks.length; i++) {
+    var resp = UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({
+        chat_id: target,
+        text: chunks[i],
+        parse_mode: 'HTML',
+        disable_web_page_preview: true
+      }),
+      muteHttpExceptions: true
+    });
+    var code = resp.getResponseCode();
+    var body = resp.getContentText();
+    var parsed = null;
+    try { parsed = JSON.parse(body); } catch (e) {}
+    if (code < 200 || code >= 300 || !parsed || parsed.ok !== true) {
+      var desc = (parsed && parsed.description) ? parsed.description : ('HTTP ' + code);
+      if (desc.toLowerCase().indexOf('chat not found') !== -1 || desc.toLowerCase().indexOf('initiate conversation') !== -1) {
+        throw new Error('Bot belum bisa mengirim ke Chat ID ' + target + '. Buka bot Anda di Telegram lalu klik START (/start) terlebih dahulu.');
+      }
+      throw new Error('Telegram API error (' + target + '): ' + desc);
+    }
+  }
+  return true;
+}
+
+function detectTelegramChatId(botTokenInput, actorRole) {
+  assertAdminActorRole_(actorRole);
+  var cfg = readDailyEmailConfig_();
+  var token = String(botTokenInput || cfg.telegramBotToken || '').trim();
+  if (!token || token.indexOf(':') === -1) {
+    throw new Error('Masukkan Bot Token dari @BotFather terlebih dahulu.');
+  }
+  var url = 'https://api.telegram.org/bot' + encodeURIComponent(token) + '/getUpdates?limit=20';
+  var resp = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+  var parsed = null;
+  try { parsed = JSON.parse(resp.getContentText()); } catch (e) {}
+  if (!parsed || parsed.ok !== true) {
+    throw new Error('Gagal membaca update bot: ' + ((parsed && parsed.description) || ('HTTP ' + resp.getResponseCode())));
+  }
+  var chats = [];
+  var seen = {};
+  var results = Array.isArray(parsed.result) ? parsed.result : [];
+  for (var i = results.length - 1; i >= 0; i--) {
+    var upd = results[i];
+    var msg = upd.message || upd.channel_post || (upd.my_chat_member && upd.my_chat_member.chat ? { chat: upd.my_chat_member.chat } : null);
+    var ch = msg && msg.chat;
+    if (!ch || ch.id === undefined) continue;
+    var cid = String(ch.id);
+    if (seen[cid]) continue;
+    seen[cid] = true;
+    var label = ch.title || [ch.first_name, ch.last_name].filter(Boolean).join(' ') || ch.username || cid;
+    chats.push({ id: cid, type: ch.type || 'private', label: label });
+  }
+  if (chats.length === 0) {
+    throw new Error('Belum ada pesan masuk ke bot Anda. Buka bot di Telegram, klik START lalu kirim "halo", kemudian klik Deteksi Chat ID lagi.');
+  }
+  return {
+    ok: true,
+    chatId: chats[0].id,
+    chats: chats,
+    message: 'Chat ID terdeteksi: ' + chats[0].id + ' (' + chats[0].label + ')'
+  };
+}
+
+function sendDailyTelegramDigest(overrideToken, overrideChatId, actorRole) {
+  var isAutomatedTrigger =
+    overrideToken === undefined &&
+    overrideChatId === undefined &&
+    !__currentRpcSession_ &&
+    actorRole === undefined;
+  if (!isAutomatedTrigger) {
+    assertAdminActorRole_(actorRole);
+  }
+  var cfg = readDailyEmailConfig_();
+  var token = String(overrideToken || cfg.telegramBotToken || '').trim();
+  var rawChats = String(overrideChatId || cfg.telegramChatId || '').trim();
+  var chatIds = rawChats.split(/[\n,;]+/).map(function (c) { return String(c || '').trim(); }).filter(Boolean);
+  if (!token || chatIds.length === 0) {
+    throw new Error('Bot Token dan Chat ID Telegram wajib diisi terlebih dahulu.');
+  }
+  var d = buildDailyDigestSummary_();
+  var text = buildDailyDigestTelegramText_(d, cfg);
+  for (var i = 0; i < chatIds.length; i++) {
+    sendTelegramHtmlMessage_(token, chatIds[i], text);
+  }
+  var updatedCfg = readDailyEmailConfig_();
+  updatedCfg.lastTelegramSentAt = nowWibIso_();
+  updatedCfg.lastSentDate = d.targetIso;
+  PropertiesService.getScriptProperties().setProperty(DAILY_EMAIL_CONFIG_PROP_KEY_, JSON.stringify(updatedCfg));
+
+  appendAuditLog_({
+    actorUsername: isAutomatedTrigger ? 'system' : (__currentRpcSession_ ? __currentRpcSession_.username : 'admin'),
+    actorName: isAutomatedTrigger ? 'Telegram Rangkuman Harian FMS' : 'Admin (Tes Telegram Harian)',
+    actorRole: isAutomatedTrigger ? 'system' : 'admin',
+    module: 'SISTEM',
+    action: 'SEND_DAILY_TELEGRAM',
+    targetId: chatIds.join(','),
+    summary: 'Mengirim rangkuman harian (' + d.targetIso + ') ke Telegram (' + chatIds.join(', ') + ')'
+  });
+  return {
+    ok: true,
+    chatIds: chatIds,
+    targetIso: d.targetIso,
+    reportsCount: d.reports.total,
+    checklistsCount: d.checklists.total,
+    openPortalCount: d.portal.openCount,
+    message: 'Rangkuman pekerjaan (' + d.targetIso + ') berhasil dikirim ke Telegram (' + chatIds.join(', ') + ')!'
+  };
+}
+
 function sendDailyFmsReminderEmail(recipientOverride, actorRole) {
   try {
     var isAutomatedTrigger =
@@ -7514,6 +7752,16 @@ function sendDailyFmsReminderEmail(recipientOverride, actorRole) {
     }
 
     var cfg = readDailyEmailConfig_();
+    if (isAutomatedTrigger) {
+      var tgSent = false;
+      if (cfg.telegramEnabled && cfg.telegramBotToken && cfg.telegramChatId) {
+        sendDailyTelegramDigest();
+        tgSent = true;
+      }
+      if (!cfg.enabled) {
+        return { ok: true, telegramSent: tgSent, message: tgSent ? 'Rangkuman harian terkirim ke Telegram.' : 'Tidak ada kanal aktif.' };
+      }
+    }
     var overrideList = (typeof recipientOverride === 'string' && recipientOverride.trim())
       ? sanitizeEmailList_(recipientOverride)
       : [];
@@ -9998,6 +10246,7 @@ function getSystemOpsStatus(actorRole) {
     lastBackupAt: props.getProperty('FMS_LAST_BACKUP_AT') || '',
     lastBackupUrl: props.getProperty('FMS_LAST_BACKUP_URL') || '',
     dailyEmail: readDailyEmailConfig_(),
+    remainingEmailQuota: (function () { try { return MailApp.getRemainingDailyQuota(); } catch (e) { return -1; } })(),
     triggers: {
       gmailSync: triggers.indexOf('syncTiketDariGmail') !== -1,
       dailyReminder: triggers.indexOf('sendDailyFmsReminderEmail') !== -1,

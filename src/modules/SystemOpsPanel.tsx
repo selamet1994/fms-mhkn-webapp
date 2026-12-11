@@ -18,6 +18,10 @@ interface SystemOpsPanelProps {
 const DEFAULT_EMAIL_CFG: DailyEmailConfig = {
   enabled: false,
   triggerActive: false,
+  telegramEnabled: false,
+  telegramBotToken: '',
+  telegramChatId: '',
+  lastTelegramSentAt: '',
   hourWib: 7,
   recipients: '',
   cc: '',
@@ -56,7 +60,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
         text:
           err instanceof Error
             ? err.message
-            : 'Gagal memuat status sistem. Pastikan Anda login sebagai Admin dan Code.gs Rev.25 sudah di-deploy.',
+            : 'Gagal memuat status sistem. Pastikan Anda login sebagai Admin dan Code.gs Rev.26 sudah di-deploy.',
       });
     } finally {
       setLoading(false);
@@ -146,8 +150,12 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
       setNotice({ kind: 'error', text: 'Isi minimal 1 alamat email penerima terlebih dahulu.' });
       return;
     }
+    if (emailCfg.telegramEnabled && (!emailCfg.telegramBotToken.trim() || !emailCfg.telegramChatId.trim())) {
+      setNotice({ kind: 'error', text: 'Isi Bot Token dan Chat ID Telegram terlebih dahulu sebelum mengaktifkan jadwal Telegram.' });
+      return;
+    }
     setBusyAction('email-save');
-    setNotice({ kind: 'info', text: 'Menyimpan pengaturan email & menyinkronkan jadwal otomatis di Google Apps Script...' });
+    setNotice({ kind: 'info', text: 'Menyimpan pengaturan notifikasi & menyinkronkan jadwal otomatis di Google Apps Script...' });
     try {
       const res = await callGas<{ ok: boolean; config: DailyEmailConfig; message: string }>(
         'saveDailyEmailConfig',
@@ -156,7 +164,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
       if (res?.config) {
         setEmailCfg({ ...DEFAULT_EMAIL_CFG, ...res.config });
       }
-      setNotice({ kind: 'ok', text: res?.message || 'Pengaturan email rangkuman harian tersimpan.' });
+      setNotice({ kind: 'ok', text: res?.message || 'Pengaturan rangkuman harian tersimpan.' });
       await loadStatus();
     } catch (err) {
       setNotice({
@@ -164,7 +172,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
         text:
           err instanceof Error
             ? err.message
-            : 'Gagal menyimpan pengaturan email. Pastikan Code.gs Rev.25 sudah di-deploy ulang.',
+            : 'Gagal menyimpan pengaturan. Pastikan Code.gs Rev.26 sudah di-deploy ulang.',
       });
     } finally {
       setBusyAction('');
@@ -197,6 +205,57 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
     }
   };
 
+  const handleDetectTelegramChatId = async () => {
+    if (!emailCfg.telegramBotToken.trim()) {
+      setNotice({ kind: 'error', text: 'Masukkan Bot Token dari @BotFather terlebih dahulu.' });
+      return;
+    }
+    setBusyAction('tg-detect');
+    setNotice({ kind: 'info', text: 'Mendeteksi Chat ID dari pesan terakhir ke bot Telegram Anda...' });
+    try {
+      const res = await callGas<{ ok: boolean; chatId: string; message: string }>(
+        'detectTelegramChatId',
+        emailCfg.telegramBotToken.trim()
+      );
+      if (res?.chatId) {
+        setEmailCfg((prev) => ({ ...prev, telegramChatId: res.chatId }));
+      }
+      setNotice({ kind: 'ok', text: res?.message || `Chat ID ditemukan: ${res?.chatId}` });
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mendeteksi Chat ID Telegram.',
+      });
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleSendTestTelegram = async () => {
+    if (!emailCfg.telegramBotToken.trim() || !emailCfg.telegramChatId.trim()) {
+      setNotice({ kind: 'error', text: 'Isi Bot Token dan Chat ID Telegram terlebih dahulu.' });
+      return;
+    }
+    setBusyAction('tg-test');
+    setNotice({ kind: 'info', text: 'Mengirim rangkuman pekerjaan kemarin ke Telegram...' });
+    try {
+      const res = await callGas<{ ok: boolean; message: string }>(
+        'sendDailyTelegramDigest',
+        emailCfg.telegramBotToken.trim(),
+        emailCfg.telegramChatId.trim()
+      );
+      setNotice({ kind: 'ok', text: res?.message || 'Rangkuman berhasil dikirim ke Telegram!' });
+      await loadStatus();
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengirim tes Telegram.',
+      });
+    } finally {
+      setBusyAction('');
+    }
+  };
+
   const handleSaveApiUrl = async () => {
     setBusyAction('api');
     const health = await testGasApiHealth(apiUrlInput);
@@ -218,13 +277,15 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
     }
   };
 
+  const anyDigestEnabled = emailCfg.enabled || emailCfg.telegramEnabled;
+
   return (
     <div className="fms-ops-backdrop" role="dialog" aria-modal="true" aria-label="Panel Sistem & Pemeliharaan FMS">
       <div className="fms-ops-modal">
         <div className="fms-ops-header">
           <div>
-            <h2>Sistem, Email Harian &amp; Pemeliharaan FMS</h2>
-            <p>Khusus Admin · Backend Google Apps Script &amp; Google Drive</p>
+            <h2>Sistem, Rangkuman Pagi &amp; Pemeliharaan FMS</h2>
+            <p>Khusus Admin · Telegram Bot (Gratis), Email &amp; Google Drive</p>
           </div>
           <button type="button" className="fms-ops-close" onClick={onClose} aria-label="Tutup panel">
             ✕
@@ -236,13 +297,17 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
         <div className="fms-ops-grid">
           <div className="fms-ops-box">
             <span className="fms-ops-kicker">Versi Backend API</span>
-            <strong>{loading ? 'Memuat...' : status?.version || 'Belum Rev.25'}</strong>
+            <strong>{loading ? 'Memuat...' : status?.version || 'Belum Rev.26'}</strong>
             <small>Split 5 DB: {status?.splitDb ? 'Aktif' : '—'}</small>
           </div>
           <div className="fms-ops-box">
-            <span className="fms-ops-kicker">AI OCR Meter kWh</span>
-            <strong>{status?.geminiOcrConfigured ? 'Aktif (Gemini)' : 'Belum Dikonfigurasi'}</strong>
-            <small>Script Property: GEMINI_API_KEY</small>
+            <span className="fms-ops-kicker">Kuota Email Google</span>
+            <strong>
+              {typeof status?.remainingEmailQuota === 'number' && status.remainingEmailQuota >= 0
+                ? `${status.remainingEmailQuota} / hari`
+                : '—'}
+            </strong>
+            <small>Telegram Bot: 100% Gratis &amp; Tanpa Limit</small>
           </div>
           <div className="fms-ops-box">
             <span className="fms-ops-kicker">Backup Terakhir</span>
@@ -261,7 +326,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
               <span className={status?.triggers.weeklyBackup ? 'on' : 'off'}>Backup Mingguan</span>
               <span className={status?.triggers.gmailSync ? 'on' : 'off'}>Gmail Portal</span>
               <span className={status?.triggers.dailyReminder ? 'on' : 'off'}>
-                Email {String(emailCfg.hourWib ?? 7).padStart(2, '0')}:00
+                Rangkuman {String(emailCfg.hourWib ?? 7).padStart(2, '0')}:00
               </span>
               <span className={status?.triggers.yearlyPpm ? 'on' : 'off'}>PPM Tahunan</span>
             </div>
@@ -271,7 +336,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
         <div className="fms-ops-email-card">
           <div className="fms-ops-email-head">
             <div>
-              <h3>Email Rangkuman Pagi Otomatis (Khusus Admin)</h3>
+              <h3>Rangkuman Pagi Otomatis — Telegram Bot &amp; Email (Khusus Admin)</h3>
               <p>Merangkum pekerjaan hari kemarin &amp; daftar tiket portal yang masih diproses setiap pagi.</p>
             </div>
             <span className={`fms-ops-pill ${status?.triggers.dailyReminder ? 'on' : 'off'}`}>
@@ -281,58 +346,124 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
             </span>
           </div>
 
-          <div className="fms-ops-email-row">
-            <label className="fms-ops-check-main">
+          <div className="fms-ops-tg-box">
+            <div className="fms-ops-email-row">
+              <label className="fms-ops-check-main">
+                <input
+                  type="checkbox"
+                  checked={emailCfg.telegramEnabled}
+                  onChange={(e) => setEmailCfg((prev) => ({ ...prev, telegramEnabled: e.target.checked }))}
+                />
+                <span>Aktifkan Telegram Bot Otomatis (100% Gratis · Tanpa Limit)</span>
+              </label>
+              <label className="fms-ops-hour-wrap">
+                <span>Jam Kirim (WIB):</span>
+                <select
+                  value={emailCfg.hourWib}
+                  onChange={(e) => setEmailCfg((prev) => ({ ...prev, hourWib: Number(e.target.value) }))}
+                  aria-label="Jam kirim rangkuman harian WIB"
+                >
+                  {[5, 6, 7, 8, 9, 10, 12, 16, 18, 20].map((hr) => (
+                    <option key={hr} value={hr}>
+                      {String(hr).padStart(2, '0')}:00 WIB
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="fms-ops-email-inputs">
+              <div>
+                <label className="fms-setup-label" htmlFor="ops-tg-token">
+                  Bot Token Telegram (dari @BotFather)
+                </label>
+                <input
+                  id="ops-tg-token"
+                  type="password"
+                  className="fms-setup-input"
+                  value={emailCfg.telegramBotToken}
+                  onChange={(e) => setEmailCfg((prev) => ({ ...prev, telegramBotToken: e.target.value }))}
+                  placeholder="contoh: 7123456789:AAHxxx..."
+                />
+              </div>
+              <div>
+                <label className="fms-setup-label" htmlFor="ops-tg-chat">
+                  Chat ID Tujuan (Pribadi / Grup, pisahkan koma)
+                </label>
+                <div className="fms-ops-url-row">
+                  <input
+                    id="ops-tg-chat"
+                    type="text"
+                    className="fms-setup-input"
+                    value={emailCfg.telegramChatId}
+                    onChange={(e) => setEmailCfg((prev) => ({ ...prev, telegramChatId: e.target.value }))}
+                    placeholder="contoh: 123456789"
+                  />
+                  <button
+                    type="button"
+                    className="fms-btn-secondary"
+                    disabled={Boolean(busyAction)}
+                    onClick={handleDetectTelegramChatId}
+                    title="Kirim pesan 'halo' ke bot Anda lalu klik tombol ini"
+                  >
+                    {busyAction === 'tg-detect' ? 'Mencari...' : 'Deteksi ID'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {emailCfg.lastTelegramSentAt && (
+              <div className="fms-ops-email-meta">
+                Telegram terakhir terkirim: <strong>{emailCfg.lastTelegramSentAt.slice(0, 16).replace('T', ' ')} WIB</strong>
+              </div>
+            )}
+          </div>
+
+          <div className="fms-ops-email-subbox">
+            <label className="fms-ops-check-main" style={{ marginBottom: 10 }}>
               <input
                 type="checkbox"
                 checked={emailCfg.enabled}
                 onChange={(e) => setEmailCfg((prev) => ({ ...prev, enabled: e.target.checked }))}
               />
-              <span>Aktifkan pengiriman otomatis setiap hari (Senin–Minggu)</span>
+              <span>Aktifkan juga pengiriman ke Email (Opsional · ikuti kuota Gmail)</span>
             </label>
-            <label className="fms-ops-hour-wrap">
-              <span>Jam Kirim (WIB):</span>
-              <select
-                value={emailCfg.hourWib}
-                onChange={(e) => setEmailCfg((prev) => ({ ...prev, hourWib: Number(e.target.value) }))}
-                aria-label="Jam kirim email harian WIB"
-              >
-                {[5, 6, 7, 8, 9, 10, 12, 16, 18, 20].map((hr) => (
-                  <option key={hr} value={hr}>
-                    {String(hr).padStart(2, '0')}:00 WIB
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
 
-          <div className="fms-ops-email-inputs">
-            <div>
-              <label className="fms-setup-label" htmlFor="ops-email-to">
-                Email Penerima Utama (pisahkan koma jika lebih dari 1)
-              </label>
-              <input
-                id="ops-email-to"
-                type="text"
-                className="fms-setup-input"
-                value={emailCfg.recipients}
-                onChange={(e) => setEmailCfg((prev) => ({ ...prev, recipients: e.target.value }))}
-                placeholder="contoh: manager.fms@mayapadahospital.com, spv@..."
-              />
+            <div className="fms-ops-email-inputs">
+              <div>
+                <label className="fms-setup-label" htmlFor="ops-email-to">
+                  Email Penerima Utama (pisahkan koma)
+                </label>
+                <input
+                  id="ops-email-to"
+                  type="text"
+                  className="fms-setup-input"
+                  value={emailCfg.recipients}
+                  onChange={(e) => setEmailCfg((prev) => ({ ...prev, recipients: e.target.value }))}
+                  placeholder="contoh: selamet2424@gmail.com"
+                />
+              </div>
+              <div>
+                <label className="fms-setup-label" htmlFor="ops-email-cc">
+                  Email CC (Opsional)
+                </label>
+                <input
+                  id="ops-email-cc"
+                  type="text"
+                  className="fms-setup-input"
+                  value={emailCfg.cc}
+                  onChange={(e) => setEmailCfg((prev) => ({ ...prev, cc: e.target.value }))}
+                  placeholder="opsional: tim.fms@..."
+                />
+              </div>
             </div>
-            <div>
-              <label className="fms-setup-label" htmlFor="ops-email-cc">
-                Email CC (Opsional)
-              </label>
-              <input
-                id="ops-email-cc"
-                type="text"
-                className="fms-setup-input"
-                value={emailCfg.cc}
-                onChange={(e) => setEmailCfg((prev) => ({ ...prev, cc: e.target.value }))}
-                placeholder="opsional: tim.fms@..."
-              />
-            </div>
+
+            {emailCfg.lastSentAt && (
+              <div className="fms-ops-email-meta">
+                Email terakhir terkirim: <strong>{emailCfg.lastSentAt.slice(0, 16).replace('T', ' ')} WIB</strong> (data{' '}
+                {emailCfg.lastSentDate || '-'}) ke {emailCfg.lastSentRecipient || '-'}
+              </div>
+            )}
           </div>
 
           <div className="fms-ops-email-checks">
@@ -378,13 +509,6 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
             </label>
           </div>
 
-          {emailCfg.lastSentAt && (
-            <div className="fms-ops-email-meta">
-              Terakhir terkirim: <strong>{emailCfg.lastSentAt.slice(0, 16).replace('T', ' ')} WIB</strong> (data{' '}
-              {emailCfg.lastSentDate || '-'}) ke {emailCfg.lastSentRecipient || '-'}
-            </div>
-          )}
-
           <div className="fms-ops-actions-row">
             <button
               type="button"
@@ -394,9 +518,17 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
             >
               {busyAction === 'email-save'
                 ? 'Menyimpan...'
-                : emailCfg.enabled
+                : anyDigestEnabled
                   ? `Simpan & Aktifkan (${String(emailCfg.hourWib ?? 7).padStart(2, '0')}:00 WIB)`
-                  : 'Simpan Pengaturan Email'}
+                  : 'Simpan Pengaturan'}
+            </button>
+            <button
+              type="button"
+              className="fms-btn-secondary"
+              disabled={Boolean(busyAction)}
+              onClick={handleSendTestTelegram}
+            >
+              {busyAction === 'tg-test' ? 'Mengirim Telegram...' : 'Kirim Tes Telegram Sekarang'}
             </button>
             <button
               type="button"
@@ -404,7 +536,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
               disabled={Boolean(busyAction)}
               onClick={handleSendTestEmail}
             >
-              {busyAction === 'email-test' ? 'Mengirim Tes...' : 'Kirim Tes Email Sekarang'}
+              {busyAction === 'email-test' ? 'Mengirim Email...' : 'Kirim Tes Email'}
             </button>
           </div>
         </div>
