@@ -1227,6 +1227,141 @@ html.dark .fms-btn-secondary:hover {
   grid-column: 1 / -1 !important;
 }
 
+/* Guaranteed light/dark SVG tokens (independent of precompiled legacy/app.css) */
+.fms-chart-grid {
+  stroke: rgba(203, 213, 225, 0.85);
+}
+
+html.dark .fms-chart-grid {
+  stroke: rgba(51, 65, 85, 0.78);
+}
+
+.fms-chart-hover-col {
+  fill: rgba(226, 232, 240, 0.56);
+}
+
+html.dark .fms-chart-hover-col {
+  fill: rgba(51, 65, 85, 0.42);
+}
+
+.fms-bar-track {
+  fill: rgba(203, 213, 225, 0.78);
+}
+
+html.dark .fms-bar-track {
+  fill: rgba(51, 65, 85, 0.68);
+}
+
+.fms-tank-cap {
+  fill: #e2e8f0;
+}
+
+html.dark .fms-tank-cap {
+  fill: #334155;
+}
+
+.fms-tank-shell {
+  fill: #f1f5f9;
+}
+
+html.dark .fms-tank-shell {
+  fill: #1e293b;
+}
+
+.fms-avg-pill {
+  fill: rgba(255, 255, 255, 0.9);
+  stroke: rgba(148, 163, 184, 0.35);
+  stroke-width: 0.75;
+}
+
+html.dark .fms-avg-pill {
+  fill: rgba(15, 23, 42, 0.92);
+  stroke: rgba(71, 85, 105, 0.55);
+  stroke-width: 0.75;
+}
+
+.fms-cyan-badge {
+  background-color: #ecfeff;
+  color: #155e75;
+  border-color: #a5f3fc;
+}
+
+html.dark .fms-cyan-badge {
+  background-color: rgba(8, 51, 68, 0.65);
+  color: #a5f3fc;
+  border-color: #155e75;
+}
+
+.fms-cyan-link {
+  color: #0e7490;
+}
+
+html.dark .fms-cyan-link {
+  color: #22d3ee;
+}
+
+.fms-hm-warn {
+  background-color: #fef3c7;
+  color: #78350f;
+  border-color: #fcd34d;
+}
+
+html.dark .fms-hm-warn {
+  background-color: rgba(120, 53, 15, 0.55);
+  color: #fef3c7;
+  border-color: #b45309;
+}
+
+.fms-sw-good {
+  background-color: #6ee7b7;
+}
+
+html.dark .fms-sw-good {
+  background-color: #065f46;
+}
+
+.fms-sw-mid {
+  background-color: #fcd34d;
+}
+
+html.dark .fms-sw-mid {
+  background-color: #92400e;
+}
+
+.fms-sw-low {
+  background-color: #fda4af;
+}
+
+html.dark .fms-sw-low {
+  background-color: #9f1239;
+}
+
+/* Keep Mode TV Slide 1 (5 table rows, Shift Malam & footer) inside 1280x800 viewport */
+@media (min-width: 1280px) {
+  .fms-tv-slide1 > section {
+    gap: 10px !important;
+  }
+
+  .fms-tv-slide1 .rounded-2xl {
+    padding: 11px 14px !important;
+  }
+
+  .fms-tv-slide1 svg.fms-tv-trend-svg {
+    height: 102px !important;
+  }
+
+  .fms-tv-slide1 table th,
+  .fms-tv-slide1 table td {
+    padding-top: 3px !important;
+    padding-bottom: 3px !important;
+  }
+
+  .fms-tv-slide1 .fms-tv-duty-compact > div {
+    padding-top: 3px !important;
+    padding-bottom: 3px !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fms-chart-line,
   .fms-chart-bar,
