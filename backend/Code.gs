@@ -4,7 +4,7 @@
  * Catatan: 100% kompatibel dengan 5 file Spreadsheet & folder Google Drive yang sudah ada (tanpa migrasi data).
  */
 const APP_TIMEZONE_ = 'Asia/Jakarta';
-const BACKEND_API_VERSION_ = 'Rev.26';
+const BACKEND_API_VERSION_ = 'Rev.27';
 // Set ke true jika dokumen sensitif (SPO, As-Built Drawing, Berita Acara Vendor) ingin dibatasi privat (tidak ANYONE_WITH_LINK).
 const SENSITIVE_DOC_PRIVATE_MODE = false;
 const BACKUP_DRIVE_ROOT_NAME = 'Backup_FMS_MHKN';
@@ -2731,6 +2731,9 @@ function saveReport(obj, actorRole) {
       targetId: targetId,
       summary: 'Menambah laporan [' + String(obj.tim || '') + ']: ' + String(obj.kegiatan || '').slice(0, 90)
     });
+    if (String(obj.prioritas || '').toLowerCase() === 'tinggi' && String(obj.status || '').toLowerCase() !== 'selesai') {
+      try { notifyTelegramUrgentReport_(obj); } catch (tgRepErr) {}
+    }
     return { ok: true, saved: true, id: targetId };
   } finally {
     lock.releaseLock();
@@ -3349,6 +3352,9 @@ function recordStockUsage(logObj, updatedItemObj, actorRole) {
       targetId: targetItemId,
       summary: (moveType === 'masuk' ? 'Restok +' : 'Pemakaian -') + qty + ' ' + String(updatedInvRow[2] || targetItemId) + ' (sisa: ' + computedNextStock + ')'
     });
+    if (moveType !== 'masuk' && computedNextStock <= Number(updatedInvRow[7] || 0)) {
+      try { notifyTelegramLowStockItem_(updatedInvRow, computedNextStock); } catch (tgStockErr) {}
+    }
     return { ok: true, inventory: readInventoryFromSheet_(ss), stockLogs: readStockLogsFromSheet_(ss) };
   } finally {
     lock.releaseLock();
@@ -5303,6 +5309,9 @@ function saveDailyChecklistRecord(obj, actorRole) {
     }
 
     SpreadsheetApp.flush();
+    if (!obj.isExample && String(obj.statusKondisi || 'Normal').trim().toLowerCase() !== 'normal') {
+      try { notifyTelegramAbnormalChecklist_(obj); } catch (tgChkErr) {}
+    }
     return { ok: true, saved: true };
   } finally {
     lock.releaseLock();
@@ -5509,6 +5518,9 @@ function getRpcAllowlist_() {
     sendDailyFmsReminderEmail: sendDailyFmsReminderEmail,
     sendDailyTelegramDigest: sendDailyTelegramDigest,
     detectTelegramChatId: detectTelegramChatId,
+    setupTelegramWebhook: setupTelegramWebhook,
+    removeTelegramWebhook: removeTelegramWebhook,
+    sendShiftChecklistReminderTelegram: sendShiftChecklistReminderTelegram,
     setupDailyReminderTrigger: setupDailyReminderTrigger,
     removeDailyReminderTrigger: removeDailyReminderTrigger,
     uploadSpoFileToDrive: uploadSpoFileToDrive,
@@ -5662,6 +5674,14 @@ function doPost(e) {
   // Tiap fungsi write mengelola ScriptLock sendiri agar read/auth tidak terblokir!
   if (rawPayload && rawPayload.rpc === true) {
     return handleRpcPost_(rawPayload);
+  }
+
+  // Jalur Webhook 2-Arah Telegram Bot (perintah /portal, /chiller, /ceklis, /stok, /kalibrasi, /ringkasan)
+  if (rawPayload && rawPayload.update_id !== undefined && (rawPayload.message || rawPayload.edited_message)) {
+    try {
+      handleTelegramWebhook_(rawPayload);
+    } catch (tgErr) {}
+    return jsonResponse_({ ok: true });
   }
 
   const lock = LockService.getScriptLock();
@@ -6349,6 +6369,9 @@ function syncTiketDariGmail(forceRecent, actorRole) {
     var upsertRes = parsedTickets.length > 0
       ? upsertPortalTicketsToSheet_(sheet, parsedTickets, 'gmail')
       : { inserted: 0, updated: 0 };
+    if (upsertRes.inserted > 0) {
+      try { notifyTelegramNewPortalTickets_(parsedTickets, upsertRes.inserted); } catch (tgPortalErr) {}
+    }
     for (var r = 0; r < messagesToMarkRead.length; r++) {
       try {
         messagesToMarkRead[r].markRead();
@@ -7053,6 +7076,11 @@ function readDailyEmailConfig_() {
     telegramEnabled: Boolean(parsed.telegramEnabled),
     telegramBotToken: String(parsed.telegramBotToken || '').trim(),
     telegramChatId: String(parsed.telegramChatId || '').trim(),
+    tgNotifyNewPortal: parsed.tgNotifyNewPortal !== false,
+    tgNotifyAbnormal: parsed.tgNotifyAbnormal !== false,
+    tgNotifyLowStock: parsed.tgNotifyLowStock !== false,
+    tgNotifyShiftReminder: Boolean(parsed.tgNotifyShiftReminder),
+    tgWebhookActive: Boolean(parsed.tgWebhookActive),
     lastTelegramSentAt: String(parsed.lastTelegramSentAt || ''),
     lastSentAt: String(parsed.lastSentAt || ''),
     lastSentDate: String(parsed.lastSentDate || ''),
@@ -7094,6 +7122,11 @@ function saveDailyEmailConfig(configInput, actorRole) {
     telegramEnabled: telegramEnabled,
     telegramBotToken: telegramBotToken,
     telegramChatId: telegramChatId,
+    tgNotifyNewPortal: input.tgNotifyNewPortal !== undefined ? Boolean(input.tgNotifyNewPortal) : prev.tgNotifyNewPortal,
+    tgNotifyAbnormal: input.tgNotifyAbnormal !== undefined ? Boolean(input.tgNotifyAbnormal) : prev.tgNotifyAbnormal,
+    tgNotifyLowStock: input.tgNotifyLowStock !== undefined ? Boolean(input.tgNotifyLowStock) : prev.tgNotifyLowStock,
+    tgNotifyShiftReminder: input.tgNotifyShiftReminder !== undefined ? Boolean(input.tgNotifyShiftReminder) : prev.tgNotifyShiftReminder,
+    tgWebhookActive: prev.tgWebhookActive,
     lastTelegramSentAt: prev.lastTelegramSentAt,
     hourWib: hourWib,
     recipients: recipientsList.join(', '),
@@ -7124,6 +7157,22 @@ function saveDailyEmailConfig(configInput, actorRole) {
       .atHour(hourWib)
       .inTimezone(APP_TIMEZONE_)
       .create();
+  }
+  // Sinkronkan trigger pengingat ceklis shift (06:00, 13:00, 20:00 WIB)
+  for (var si = 0; si < triggers.length; si++) {
+    if (triggers[si].getHandlerFunction() === 'sendShiftChecklistReminderTelegram') {
+      ScriptApp.deleteTrigger(triggers[si]);
+    }
+  }
+  if (telegramEnabled && nextCfg.tgNotifyShiftReminder && telegramBotToken && telegramChatId) {
+    [6, 13, 20].forEach(function (shHr) {
+      ScriptApp.newTrigger('sendShiftChecklistReminderTelegram')
+        .timeBased()
+        .everyDays(1)
+        .atHour(shHr)
+        .inTimezone(APP_TIMEZONE_)
+        .create();
+    });
   }
 
   var channels = [];
@@ -7693,6 +7742,444 @@ function detectTelegramChatId(botTokenInput, actorRole) {
     chats: chats,
     message: 'Chat ID terdeteksi: ' + chats[0].id + ' (' + chats[0].label + ')'
   };
+}
+
+
+const FMS_20_SYSTEMS_LIST_ = [
+  'GENSET', 'PUTM', 'PUTR', 'PLN_METER', 'POMPA_SUMPIT',
+  'FIRE_PUMP', 'CHILLER', 'AHU_OT', 'GWT_PUMP', 'SISTEM_RO',
+  'HEAT_PUMP', 'GAS_MEDIS', 'UPS_OT', 'UPS_LT6', 'UPS_CATHLAB',
+  'ROOFTANK', 'IPAL', 'DEBIT_LIMBAH', 'GAS_LPG', 'AEROCOM'
+];
+
+function broadcastTelegramAlert_(htmlText) {
+  var cfg = readDailyEmailConfig_();
+  if (!cfg.telegramEnabled || !cfg.telegramBotToken || !cfg.telegramChatId) return false;
+  var chatIds = cfg.telegramChatId.split(/[\n,;]+/).map(function (c) { return String(c || '').trim(); }).filter(Boolean);
+  if (chatIds.length === 0) return false;
+  for (var i = 0; i < chatIds.length; i++) {
+    try {
+      sendTelegramHtmlMessage_(cfg.telegramBotToken, chatIds[i], htmlText);
+    } catch (e) {}
+  }
+  return true;
+}
+
+function notifyTelegramNewPortalTickets_(parsedTickets, insertedCount) {
+  var cfg = readDailyEmailConfig_();
+  if (!cfg.telegramEnabled || !cfg.tgNotifyNewPortal || !cfg.telegramBotToken || !cfg.telegramChatId) return;
+  var list = Array.isArray(parsedTickets) ? parsedTickets.slice(0, Math.max(insertedCount, 5)) : [];
+  if (list.length === 0) return;
+  var lines = [
+    '🎫 <b>TIKET PORTAL BARU MASUK (' + insertedCount + ' Tiket)</b>',
+    '━━━━━━━━━━━━━━━━━━━━'
+  ];
+  list.slice(0, 6).forEach(function (tk, idx) {
+    var loc = [tk.lokasi, tk.ruangan].filter(Boolean).join(' / ') || '-';
+    lines.push((idx + 1) + '. <b>' + escapeEmailHtml_(tk.noTiket || '-') + '</b> · ' + escapeEmailHtml_(loc));
+    lines.push('   Keluhan: ' + escapeEmailHtml_(String(tk.keluhan || tk.kategoriIsu || '-').slice(0, 140)));
+    if (tk.namaPelapor) lines.push('   Pelapor: ' + escapeEmailHtml_(tk.namaPelapor));
+  });
+  lines.push('');
+  lines.push('🔗 <a href="' + DAILY_EMAIL_WEB_URL_ + '">Buka Tiket Portal FMS</a>');
+  broadcastTelegramAlert_(lines.join('\n'));
+}
+
+function notifyTelegramUrgentReport_(obj) {
+  var cfg = readDailyEmailConfig_();
+  if (!cfg.telegramEnabled || !cfg.tgNotifyAbnormal || !cfg.telegramBotToken || !cfg.telegramChatId) return;
+  var lines = [
+    '🚨 <b>ALERT LAPORAN PRIORITAS TINGGI (URGENT)</b>',
+    '━━━━━━━━━━━━━━━━━━━━',
+    '• <b>Tim:</b> ' + escapeEmailHtml_(obj.tim || 'SHIFT'),
+    '• <b>PIC:</b> ' + escapeEmailHtml_(obj.nama || '-'),
+    '• <b>Tanggal:</b> ' + escapeEmailHtml_(obj.tanggal || '-'),
+    '• <b>Kegiatan / Masalah:</b> ' + escapeEmailHtml_(String(obj.kegiatan || '-').slice(0, 220))
+  ];
+  if (obj.belum) lines.push('• <b>Belum Selesai:</b> ' + escapeEmailHtml_(String(obj.belum).slice(0, 160)));
+  lines.push('');
+  lines.push('🔗 <a href="' + DAILY_EMAIL_WEB_URL_ + '">Tindak Lanjuti di FMS MHKN</a>');
+  broadcastTelegramAlert_(lines.join('\n'));
+}
+
+function notifyTelegramAbnormalChecklist_(obj) {
+  var cfg = readDailyEmailConfig_();
+  if (!cfg.telegramEnabled || !cfg.tgNotifyAbnormal || !cfg.telegramBotToken || !cfg.telegramChatId) return;
+  var lines = [
+    '⚠️ <b>ALERT CEKLIS HARIAN ABNORMAL / PERLU PERHATIAN</b>',
+    '━━━━━━━━━━━━━━━━━━━━',
+    '• <b>Sistem:</b> ' + escapeEmailHtml_(obj.kategori || '-'),
+    '• <b>Status Kondisi:</b> <b>' + escapeEmailHtml_(obj.statusKondisi || 'Abnormal') + '</b>',
+    '• <b>Shift / Tgl:</b> ' + escapeEmailHtml_(obj.shift || '-') + ' (' + escapeEmailHtml_(obj.tanggal || '-') + ')',
+    '• <b>Teknisi PIC:</b> ' + escapeEmailHtml_(obj.pic || '-')
+  ];
+  if (obj.remarks) lines.push('• <b>Catatan:</b> ' + escapeEmailHtml_(String(obj.remarks).slice(0, 220)));
+  lines.push('');
+  lines.push('🔗 <a href="' + DAILY_EMAIL_WEB_URL_ + '">Cek Detail di FMS MHKN</a>');
+  broadcastTelegramAlert_(lines.join('\n'));
+}
+
+function notifyTelegramLowStockItem_(invRow, nextStock) {
+  var cfg = readDailyEmailConfig_();
+  if (!cfg.telegramEnabled || !cfg.tgNotifyLowStock || !cfg.telegramBotToken || !cfg.telegramChatId) return;
+  var nama = String(invRow[2] || invRow[1] || '-');
+  var kode = String(invRow[1] || '-');
+  var satuan = String(invRow[4] || 'Pcs');
+  var minStok = Number(invRow[7] || 0);
+  var lokasi = String(invRow[8] || 'Gudang Maintenance');
+  var lines = [
+    '📦 <b>ALERT STOK SPAREPART MENIPIS</b>',
+    '━━━━━━━━━━━━━━━━━━━━',
+    '• <b>Barang:</b> ' + escapeEmailHtml_(nama) + ' (<code>' + escapeEmailHtml_(kode) + '</code>)',
+    '• <b>Sisa Stok:</b> <b>' + nextStock + ' ' + escapeEmailHtml_(satuan) + '</b> (Minimum: ' + minStok + ' ' + escapeEmailHtml_(satuan) + ')',
+    '• <b>Lokasi:</b> ' + escapeEmailHtml_(lokasi),
+    '',
+    'Segera lakukan pengadaan / restock.'
+  ];
+  broadcastTelegramAlert_(lines.join('\n'));
+}
+
+function sendShiftChecklistReminderTelegram(actorRole) {
+  var isAutomated = !__currentRpcSession_ && actorRole === undefined;
+  if (!isAutomated) assertAdminActorRole_(actorRole);
+  var cfg = readDailyEmailConfig_();
+  if (!cfg.telegramBotToken || !cfg.telegramChatId) {
+    return { ok: false, message: 'Telegram belum dikonfigurasi.' };
+  }
+  setupSheets_();
+  var ss = getSpreadsheet_();
+  var now = new Date();
+  var hourWib = Number(Utilities.formatDate(now, APP_TIMEZONE_, 'H'));
+  var todayIso = Utilities.formatDate(now, APP_TIMEZONE_, 'yyyy-MM-dd');
+  var yestIso = Utilities.formatDate(new Date(now.getTime() - 86400000), APP_TIMEZONE_, 'yyyy-MM-dd');
+  var targetShift = hourWib >= 11 && hourWib < 16 ? 'Pagi' : hourWib >= 17 && hourWib <= 22 ? 'Siang' : 'Malam';
+  var targetDate = (targetShift === 'Malam' && hourWib < 8) ? yestIso : todayIso;
+
+  var rows = readDailyChecklistByDateRange_(ss, targetDate, targetDate);
+  var checkedSet = {};
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].isExample) continue;
+    var sh = String(rows[i].shift || '').toLowerCase();
+    if (sh.indexOf(targetShift.toLowerCase()) !== -1 || sh.indexOf('harian') !== -1) {
+      checkedSet[rows[i].kategori] = true;
+    }
+  }
+  var missing = FMS_20_SYSTEMS_LIST_.filter(function (k) { return !checkedSet[k]; });
+  var doneCount = FMS_20_SYSTEMS_LIST_.length - missing.length;
+  var lines = [
+    '⏰ <b>PENGINGAT CEKLIS HARIAN SHIFT ' + targetShift.toUpperCase() + '</b>',
+    '📅 Tanggal: <b>' + targetDate + '</b> · Progres: <b>' + doneCount + '/20 Sistem</b>',
+    '━━━━━━━━━━━━━━━━━━━━'
+  ];
+  if (missing.length === 0) {
+    lines.push('✅ Mantap! Seluruh 20 sistem sudah diceklis untuk Shift ' + targetShift + '.');
+  } else {
+    lines.push('⚠️ <b>Belum Diisi (' + missing.length + ' Sistem):</b>');
+    lines.push(missing.join(', '));
+    lines.push('');
+    lines.push('Mohon segera dilengkapi sebelum serah terima shift.');
+  }
+  lines.push('🔗 <a href="' + DAILY_EMAIL_WEB_URL_ + '?view=daily-checklist">Buka Ceklis Harian</a>');
+  broadcastTelegramAlert_(lines.join('\n'));
+  return { ok: true, shift: targetShift, doneCount: doneCount, missingCount: missing.length };
+}
+
+function buildTelegramPortalReply_() {
+  setupSheets_();
+  var ss = getSpreadsheet_();
+  var todayIso = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM-dd');
+  var allTickets = readPortalTicketsFromSheet_(ss);
+  var open = [];
+  for (var i = 0; i < allTickets.length; i++) {
+    if (!isPortalTicketClosed_(allTickets[i])) open.push(allTickets[i]);
+  }
+  var lines = [
+    '🎫 <b>STATUS TIKET PORTAL AKTIF (' + open.length + ' Tiket)</b>',
+    '━━━━━━━━━━━━━━━━━━━━'
+  ];
+  if (open.length === 0) {
+    lines.push('✅ Semua tiket portal sudah selesai (0 tertunda).');
+  } else {
+    open.slice(0, 15).forEach(function (tk, idx) {
+      var loc = [tk.lokasi, tk.ruangan].filter(Boolean).join(' / ') || '-';
+      var age = daysBetweenIso_(tk.tanggalLaporan, todayIso);
+      var ageTxt = age !== null && age >= 0 ? ' · ' + age + ' hr' : '';
+      lines.push((idx + 1) + '. <b>' + escapeEmailHtml_(tk.noTiket) + '</b> (' + escapeEmailHtml_(loc) + ')');
+      lines.push('   Masalah: ' + escapeEmailHtml_(String(tk.keluhan || tk.kategoriIsu || '-').slice(0, 120)));
+      lines.push('   Status: <i>' + escapeEmailHtml_(tk.statusInternalFms || tk.statusPortal || 'Open') + '</i> · PIC: ' + escapeEmailHtml_(tk.teknisiAssign || 'Belum') + escapeEmailHtml_(ageTxt));
+    });
+    if (open.length > 15) lines.push('<i>...dan ' + (open.length - 15) + ' tiket lainnya di web FMS.</i>');
+  }
+  return lines.join('\n');
+}
+
+function buildTelegramChillerReply_() {
+  setupSheets_();
+  var ss = getSpreadsheet_();
+  var now = new Date();
+  var todayIso = Utilities.formatDate(now, APP_TIMEZONE_, 'yyyy-MM-dd');
+  var yestIso = Utilities.formatDate(new Date(now.getTime() - 86400000), APP_TIMEZONE_, 'yyyy-MM-dd');
+  var rows = readDailyChecklistByDateRange_(ss, yestIso, todayIso).filter(function (r) {
+    return !r.isExample && r.kategori === 'CHILLER';
+  });
+  var lines = [
+    '❄️ <b>MONITORING CHILLER &amp; LISTRIK</b>',
+    '━━━━━━━━━━━━━━━━━━━━'
+  ];
+  if (rows.length === 0) {
+    lines.push('Belum ada data ceklis Chiller hari ini atau kemarin.');
+    return lines.join('\n');
+  }
+  var latest = rows[0];
+  var det = latest.detail || {};
+  lines.push('📌 <b>Kondisi Terakhir (' + escapeEmailHtml_(latest.tanggal) + ' · Shift ' + escapeEmailHtml_(latest.shift) + '):</b>');
+  lines.push('• Chiller 1–4: ' + [det.stat_1 || '-', det.stat_2 || '-', det.stat_3 || '-', det.stat_4 || '-'].join(' / '));
+  lines.push('• CHWS / CHWR #1: <b>' + escapeEmailHtml_(det.t_on1_chsw || '-') + '°C</b> / <b>' + escapeEmailHtml_(det.t_on1_chwr || '-') + '°C</b>');
+  lines.push('• Stand Meter: <b>' + escapeEmailHtml_(det.inc_kwh || '-') + ' ' + escapeEmailHtml_(det.inc_kwh_unit || 'kWh') + '</b>');
+  var todayKwh = 0, todayRp = 0, yestKwh = 0, yestRp = 0;
+  rows.forEach(function (r) {
+    var k = Number((r.detail && r.detail.selisih_kwh) || 0);
+    var rp = Number((r.detail && r.detail.tot_biaya) || 0);
+    if (r.tanggal === todayIso) { if (k > 0) todayKwh += k; if (rp > 0) todayRp += rp; }
+    else { if (k > 0) yestKwh += k; if (rp > 0) yestRp += rp; }
+  });
+  lines.push('');
+  lines.push('⚡ <b>Pemakaian Listrik Chiller:</b>');
+  lines.push('• Hari ini (' + todayIso + '): <b>' + formatNumEmail_(todayKwh) + ' kWh</b> (' + formatRpEmail_(todayRp) + ')');
+  lines.push('• Kemarin (' + yestIso + '): <b>' + formatNumEmail_(yestKwh) + ' kWh</b> (' + formatRpEmail_(yestRp) + ')');
+  return lines.join('\n');
+}
+
+function buildTelegramCeklisReply_() {
+  setupSheets_();
+  var ss = getSpreadsheet_();
+  var todayIso = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM-dd');
+  var rows = readDailyChecklistByDateRange_(ss, todayIso, todayIso).filter(function (r) { return !r.isExample; });
+  var pagi = 0, siang = 0, malam = 0, checked = {}, abnormal = [];
+  rows.forEach(function (r) {
+    checked[r.kategori] = true;
+    var sh = String(r.shift || '').toLowerCase();
+    if (sh.indexOf('pagi') !== -1) pagi++;
+    else if (sh.indexOf('siang') !== -1) siang++;
+    else if (sh.indexOf('malam') !== -1) malam++;
+    if (String(r.statusKondisi || 'Normal').toLowerCase() !== 'normal') abnormal.push(r);
+  });
+  var missing = FMS_20_SYSTEMS_LIST_.filter(function (k) { return !checked[k]; });
+  var lines = [
+    '✅ <b>PROGRES CEKLIS HARIAN HARI INI (' + todayIso + ')</b>',
+    '━━━━━━━━━━━━━━━━━━━━',
+    '• Total Sesi: <b>' + rows.length + '</b> (Pagi: ' + pagi + ' · Siang: ' + siang + ' · Malam: ' + malam + ')',
+    '• Sistem Tercek: <b>' + (20 - missing.length) + '/20 Sistem</b>'
+  ];
+  if (missing.length > 0) {
+    lines.push('• Belum Diceklis Hari Ini: ' + missing.join(', '));
+  } else {
+    lines.push('🎉 Semua 20 sistem sudah diceklis hari ini!');
+  }
+  if (abnormal.length > 0) {
+    lines.push('');
+    lines.push('⚠️ <b>Temuan Abnormal (' + abnormal.length + '):</b>');
+    abnormal.slice(0, 6).forEach(function (a) {
+      lines.push('• <b>' + escapeEmailHtml_(a.kategori) + '</b> (' + escapeEmailHtml_(a.shift) + '): ' + escapeEmailHtml_(a.statusKondisi) + (a.remarks ? ' — ' + escapeEmailHtml_(a.remarks.slice(0, 80)) : ''));
+    });
+  }
+  return lines.join('\n');
+}
+
+function buildTelegramStokReply_(query) {
+  setupSheets_();
+  var ss = getSpreadsheet_();
+  var q = String(query || '').trim().toLowerCase();
+  var rows = ss.getSheetByName(SHEET_INVENTORY).getDataRange().getValues().slice(1);
+  var matches = [];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (!r[0]) continue;
+    var kode = String(r[1] || '');
+    var nama = String(r[2] || '');
+    var kat = String(r[3] || '');
+    var sat = String(r[4] || 'Pcs');
+    var cur = Number(r[6] || 0);
+    var min = Number(r[7] || 0);
+    var lok = String(r[8] || 'Gudang');
+    if (q) {
+      if ((kode + ' ' + nama + ' ' + kat + ' ' + lok).toLowerCase().indexOf(q) !== -1) {
+        matches.push({ kode: kode, nama: nama, sat: sat, cur: cur, min: min, lok: lok });
+      }
+    } else if (cur <= min) {
+      matches.push({ kode: kode, nama: nama, sat: sat, cur: cur, min: min, lok: lok });
+    }
+  }
+  var title = q ? '📦 <b>HASIL CARI STOK: "' + escapeEmailHtml_(q) + '" (' + matches.length + ')</b>' : '📦 <b>STOK KRITIS / MENIPIS (' + matches.length + ' Item)</b>';
+  var lines = [title, '━━━━━━━━━━━━━━━━━━━━'];
+  if (matches.length === 0) {
+    lines.push(q ? 'Tidak ditemukan barang dengan kata kunci tersebut.' : '✅ Semua stok barang masih di atas batas minimum.');
+  } else {
+    matches.slice(0, 15).forEach(function (m, idx) {
+      var warn = m.cur <= m.min ? ' ⚠️' : '';
+      lines.push((idx + 1) + '. <b>' + escapeEmailHtml_(m.nama) + '</b> (<code>' + escapeEmailHtml_(m.kode) + '</code>)' + warn);
+      lines.push('   Sisa: <b>' + m.cur + ' ' + escapeEmailHtml_(m.sat) + '</b> (Min: ' + m.min + ') · Lokasi: ' + escapeEmailHtml_(m.lok));
+    });
+  }
+  return lines.join('\n');
+}
+
+function buildTelegramKalibrasiReply_() {
+  var d = buildDailyDigestSummary_();
+  var lines = [
+    '🩺 <b>RADAR KALIBRASI BIOMEDIS</b>',
+    '━━━━━━━━━━━━━━━━━━━━',
+    '• Expired: <b>' + d.biomedis.expiredCount + ' alat</b>',
+    '• Jatuh tempo &le;30 hari: <b>' + d.biomedis.dueSoonCount + ' alat</b>'
+  ];
+  if (d.biomedis.alerts.length === 0) {
+    lines.push('✅ Tidak ada alat medis yang expired atau jatuh tempo 30 hari ke depan.');
+  } else {
+    lines.push('');
+    d.biomedis.alerts.slice(0, 12).forEach(function (al, idx) {
+      var badge = al.daysLeft < 0 ? '🔴 Expired ' + Math.abs(al.daysLeft) + ' hr' : '🟡 H-' + al.daysLeft + ' hr';
+      lines.push((idx + 1) + '. <b>' + escapeEmailHtml_(al.kodeAset) + '</b> · ' + escapeEmailHtml_(al.namaAlat) + ' (' + escapeEmailHtml_(al.unitRuangan) + ') — ' + badge);
+    });
+  }
+  return lines.join('\n');
+}
+
+function handleTelegramWebhook_(update) {
+  var msg = update.message || update.edited_message;
+  if (!msg || !msg.chat || msg.chat.id === undefined || !msg.text) return;
+  var cfg = readDailyEmailConfig_();
+  if (!cfg.telegramBotToken || !cfg.telegramChatId) return;
+
+  var incomingChatId = String(msg.chat.id).trim();
+  var allowedIds = cfg.telegramChatId.split(/[\n,;]+/).map(function (c) { return String(c || '').trim(); }).filter(Boolean);
+  if (allowedIds.indexOf(incomingChatId) === -1) {
+    return;
+  }
+
+  var rawText = String(msg.text || '').trim();
+  if (rawText.charAt(0) !== '/') return;
+  var parts = rawText.split(/\s+/);
+  var cmd = parts[0].toLowerCase().split('@')[0];
+  var argText = parts.slice(1).join(' ').trim();
+  var replyHtml = '';
+
+  if (cmd === '/start' || cmd === '/help') {
+    replyHtml = [
+      '🏥 <b>Bot Asisten FMS Mayapada Hospital Kuningan</b>',
+      '━━━━━━━━━━━━━━━━━━━━',
+      'Ketik perintah berikut untuk cek data live:',
+      '• /portal — Tiket portal masih aktif &amp; masalahnya',
+      '• /chiller — Status Chiller &amp; pemakaian kWh/Rupiah',
+      '• /ceklis — Progres Ceklis Harian 20 Sistem hari ini',
+      '• /stok — Daftar stok menipis (atau <code>/stok mcb</code> untuk cari)',
+      '• /kalibrasi — Radar kalibrasi Biomedis (&le;30 hari)',
+      '• /ringkasan — Rangkuman lengkap pekerjaan kemarin',
+      '',
+      '🔗 <a href="' + DAILY_EMAIL_WEB_URL_ + '">Buka Web App FMS MHKN</a>'
+    ].join('\n');
+  } else if (cmd === '/portal') {
+    replyHtml = buildTelegramPortalReply_();
+  } else if (cmd === '/chiller') {
+    replyHtml = buildTelegramChillerReply_();
+  } else if (cmd === '/ceklis') {
+    replyHtml = buildTelegramCeklisReply_();
+  } else if (cmd === '/stok') {
+    replyHtml = buildTelegramStokReply_(argText);
+  } else if (cmd === '/kalibrasi') {
+    replyHtml = buildTelegramKalibrasiReply_();
+  } else if (cmd === '/ringkasan') {
+    var digest = buildDailyDigestSummary_();
+    replyHtml = buildDailyDigestTelegramText_(digest, cfg);
+  } else {
+    return;
+  }
+
+  if (replyHtml) {
+    sendTelegramHtmlMessage_(cfg.telegramBotToken, incomingChatId, replyHtml);
+  }
+}
+
+function setupTelegramWebhook(webAppUrl, actorRole) {
+  var adminSession = assertAdminActorRole_(actorRole);
+  var cfg = readDailyEmailConfig_();
+  var token = cfg.telegramBotToken;
+  if (!token || token.indexOf(':') === -1) {
+    throw new Error('Simpan Bot Token Telegram terlebih dahulu sebelum mengaktifkan Perintah 2-Arah.');
+  }
+  var targetUrl = String(webAppUrl || '').trim();
+  if (!targetUrl) {
+    try { targetUrl = ScriptApp.getService().getUrl() || ''; } catch (e) {}
+  }
+  if (!targetUrl || targetUrl.indexOf('https://script.google.com/macros/') !== 0) {
+    throw new Error('URL Web App Apps Script (/exec) tidak valid.');
+  }
+
+  var whResp = UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(token) + '/setWebhook', {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify({ url: targetUrl, allowed_updates: ['message'] }),
+    muteHttpExceptions: true
+  });
+  var whJson = null;
+  try { whJson = JSON.parse(whResp.getContentText()); } catch (e) {}
+  if (!whJson || whJson.ok !== true) {
+    throw new Error('Gagal mendaftarkan Webhook Telegram: ' + ((whJson && whJson.description) || ('HTTP ' + whResp.getResponseCode())));
+  }
+
+  try {
+    UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(token) + '/setMyCommands', {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({
+        commands: [
+          { command: 'portal', description: 'Cek tiket portal aktif & masalahnya' },
+          { command: 'chiller', description: 'Status Chiller & pemakaian kWh/Rupiah' },
+          { command: 'ceklis', description: 'Progres Ceklis Harian 20 Sistem hari ini' },
+          { command: 'stok', description: 'Cek stok menipis atau cari barang (/stok mcb)' },
+          { command: 'kalibrasi', description: 'Radar kalibrasi Biomedis (<=30 hari)' },
+          { command: 'ringkasan', description: 'Rangkuman operasional pekerjaan kemarin' },
+          { command: 'help', description: 'Daftar semua perintah bot FMS' }
+        ]
+      }),
+      muteHttpExceptions: true
+    });
+  } catch (e) {}
+
+  var next = readDailyEmailConfig_();
+  next.tgWebhookActive = true;
+  PropertiesService.getScriptProperties().setProperty(DAILY_EMAIL_CONFIG_PROP_KEY_, JSON.stringify(next));
+
+  appendAuditLog_({
+    actorUsername: adminSession.username,
+    actorName: adminSession.username,
+    actorRole: 'admin',
+    module: 'SISTEM',
+    action: 'ENABLE_TELEGRAM_WEBHOOK',
+    targetId: 'telegram_bot',
+    summary: 'Mengaktifkan Bot Telegram 2-Arah (/portal, /chiller, /ceklis, /stok, /kalibrasi, /ringkasan)'
+  });
+
+  return {
+    ok: true,
+    config: readDailyEmailConfig_(),
+    message: 'Bot Telegram 2-Arah aktif! Silakan ketik /portal, /chiller, /ceklis, /stok, /kalibrasi, atau /ringkasan di chat bot Anda.'
+  };
+}
+
+function removeTelegramWebhook(actorRole) {
+  assertAdminActorRole_(actorRole);
+  var cfg = readDailyEmailConfig_();
+  if (cfg.telegramBotToken) {
+    try {
+      UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(cfg.telegramBotToken) + '/deleteWebhook', {
+        method: 'post',
+        muteHttpExceptions: true
+      });
+    } catch (e) {}
+  }
+  cfg.tgWebhookActive = false;
+  PropertiesService.getScriptProperties().setProperty(DAILY_EMAIL_CONFIG_PROP_KEY_, JSON.stringify(cfg));
+  return { ok: true, config: readDailyEmailConfig_(), message: 'Webhook Bot 2-Arah dinonaktifkan.' };
 }
 
 function sendDailyTelegramDigest(overrideToken, overrideChatId, actorRole) {

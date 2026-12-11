@@ -21,6 +21,11 @@ const DEFAULT_EMAIL_CFG: DailyEmailConfig = {
   telegramEnabled: false,
   telegramBotToken: '',
   telegramChatId: '',
+  tgNotifyNewPortal: true,
+  tgNotifyAbnormal: true,
+  tgNotifyLowStock: true,
+  tgNotifyShiftReminder: true,
+  tgWebhookActive: false,
   lastTelegramSentAt: '',
   hourWib: 7,
   recipients: '',
@@ -256,6 +261,45 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
     }
   };
 
+  const handleToggleTelegramWebhook = async () => {
+    const isActive = Boolean(emailCfg.tgWebhookActive);
+    if (!isActive && (!emailCfg.telegramBotToken.trim() || !emailCfg.telegramChatId.trim())) {
+      setNotice({ kind: 'error', text: 'Isi & simpan Bot Token + Chat ID Telegram terlebih dahulu.' });
+      return;
+    }
+    setBusyAction('tg-webhook');
+    setNotice({
+      kind: 'info',
+      text: isActive
+        ? 'Menonaktifkan Webhook Bot Interaktif 2-Arah...'
+        : 'Mendaftarkan Webhook Bot 2-Arah & menu perintah (/portal, /chiller, /ceklis, /stok, /kalibrasi, /ringkasan)...',
+    });
+    try {
+      if (!isActive) {
+        // Pastikan token & chatId terbaru tersimpan dulu sebelum setWebhook
+        await callGas('saveDailyEmailConfig', emailCfg);
+        const res = await callGas<{ ok: boolean; config?: DailyEmailConfig; message: string }>(
+          'setupTelegramWebhook',
+          getGasApiUrl()
+        );
+        if (res?.config) setEmailCfg({ ...DEFAULT_EMAIL_CFG, ...res.config });
+        setNotice({ kind: 'ok', text: res?.message || 'Bot Telegram 2-Arah aktif!' });
+      } else {
+        const res = await callGas<{ ok: boolean; config?: DailyEmailConfig; message: string }>('removeTelegramWebhook');
+        if (res?.config) setEmailCfg({ ...DEFAULT_EMAIL_CFG, ...res.config });
+        setNotice({ kind: 'ok', text: res?.message || 'Bot Telegram 2-Arah dinonaktifkan.' });
+      }
+      await loadStatus();
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengatur Webhook Bot Telegram. Pastikan Code.gs Rev.27 sudah di-deploy.',
+      });
+    } finally {
+      setBusyAction('');
+    }
+  };
+
   const handleSaveApiUrl = async () => {
     setBusyAction('api');
     const health = await testGasApiHealth(apiUrlInput);
@@ -410,6 +454,59 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
                   </button>
                 </div>
               </div>
+            </div>
+
+            <div className="fms-ops-email-checks" style={{ marginTop: 8 }}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={emailCfg.tgNotifyNewPortal}
+                  onChange={(e) => setEmailCfg((prev) => ({ ...prev, tgNotifyNewPortal: e.target.checked }))}
+                />
+                <span>Notif Tiket Portal Baru (Real-Time)</span>
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={emailCfg.tgNotifyAbnormal}
+                  onChange={(e) => setEmailCfg((prev) => ({ ...prev, tgNotifyAbnormal: e.target.checked }))}
+                />
+                <span>Alert Ceklis Abnormal &amp; Laporan Urgent</span>
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={emailCfg.tgNotifyLowStock}
+                  onChange={(e) => setEmailCfg((prev) => ({ ...prev, tgNotifyLowStock: e.target.checked }))}
+                />
+                <span>Alert Stok Sparepart Menipis</span>
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={emailCfg.tgNotifyShiftReminder}
+                  onChange={(e) => setEmailCfg((prev) => ({ ...prev, tgNotifyShiftReminder: e.target.checked }))}
+                />
+                <span>Pengingat Ceklis Shift (06/13/20 WIB)</span>
+              </label>
+            </div>
+
+            <div className="fms-ops-actions-row" style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className="fms-btn-secondary"
+                disabled={Boolean(busyAction)}
+                onClick={handleToggleTelegramWebhook}
+              >
+                {busyAction === 'tg-webhook'
+                  ? 'Menghubungkan...'
+                  : emailCfg.tgWebhookActive
+                    ? 'Matikan Bot 2-Arah (/portal, /chiller, /stok)'
+                    : 'Aktifkan Bot 2-Arah (/portal, /chiller, /stok)'}
+              </button>
+              <span className={`fms-ops-pill ${emailCfg.tgWebhookActive ? 'on' : 'off'}`} style={{ alignSelf: 'center' }}>
+                {emailCfg.tgWebhookActive ? 'Bot 2-Arah Aktif' : 'Bot 2-Arah Nonaktif'}
+              </span>
             </div>
 
             {emailCfg.lastTelegramSentAt && (

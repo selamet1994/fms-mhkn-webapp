@@ -37,6 +37,11 @@ export interface DailyEmailConfig {
   telegramEnabled: boolean;
   telegramBotToken: string;
   telegramChatId: string;
+  tgNotifyNewPortal: boolean;
+  tgNotifyAbnormal: boolean;
+  tgNotifyLowStock: boolean;
+  tgNotifyShiftReminder: boolean;
+  tgWebhookActive: boolean;
   lastTelegramSentAt: string;
   hourWib: number;
   recipients: string;
