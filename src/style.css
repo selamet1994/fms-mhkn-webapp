@@ -787,7 +787,7 @@ html.dark .fms-btn-secondary:hover {
     }
     100% {
       opacity: 1;
-      transform: perspective(1200px) rotateX(0deg) translateY(0) scale(1);
+      transform: none;
     }
   }
 
@@ -798,13 +798,23 @@ html.dark .fms-btn-secondary:hover {
     }
     100% {
       opacity: 1;
-      transform: perspective(1000px) rotateX(0deg) translateY(0) scale(1);
+      transform: none;
     }
   }
 
-  #root main.fms-view-transition > * {
-    animation: fms3dPageEnter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  #root main.fms-view-transition > *:not(:has([role="dialog"])) {
+    animation: fms3dPageEnter 0.42s cubic-bezier(0.22, 1, 0.36, 1) backwards;
     transform-origin: 50% 0%;
+  }
+
+  /* Prevent any ancestor transform/animation from trapping position:fixed modals (e.g. Scan QR) */
+  #root main :has([role="dialog"]),
+  #root main:has([role="dialog"]) > * {
+    animation: none !important;
+    transform: none !important;
+    filter: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 
   /* 3D Elevated Bento Cards with specular top highlight & layered depth */
@@ -827,8 +837,7 @@ html.dark .fms-btn-secondary:hover {
   }
 
   @media (hover: hover) {
-    #root main section.rounded-2xl:hover,
-    #root main .rounded-2xl.shadow-sm:hover {
+    #root main .rounded-2xl.shadow-sm:not(:has([role="dialog"])):hover {
       transform: perspective(900px) translateY(-2px) translateZ(4px);
       box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.95),
@@ -836,8 +845,7 @@ html.dark .fms-btn-secondary:hover {
         0 6px 14px -4px rgba(16, 185, 129, 0.08) !important;
     }
 
-    html.dark #root main section.rounded-2xl:hover,
-    html.dark #root main .rounded-2xl.shadow-sm:hover {
+    html.dark #root main .rounded-2xl.shadow-sm:not(:has([role="dialog"])):hover {
       box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.13),
         0 20px 40px -12px rgba(2, 6, 23, 0.78),
@@ -879,7 +887,7 @@ html.dark .fms-btn-secondary:hover {
 
   /* 3D Modal Perspective Pop-in */
   [role="dialog"] > div {
-    animation: fms3dModalEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: fms3dModalEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.2),
       0 28px 65px -15px rgba(15, 23, 42, 0.35) !important;
