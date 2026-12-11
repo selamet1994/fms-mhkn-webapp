@@ -1115,6 +1115,128 @@ html.dark .fms-btn-secondary:hover {
   }
 }
 
+/* ==========================================================================
+ * Upgraded Data Visualizations, Liquid Solar Tank, Heatmap & Polish
+ * ========================================================================== */
+@keyframes fmsChartDraw {
+  from {
+    stroke-dashoffset: 1800;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes fmsChartGrow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes fmsSolarWave {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-160px);
+  }
+}
+
+@keyframes fmsSolarWaveSlow {
+  0% {
+    transform: translateX(-160px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+.fms-chart-line {
+  stroke-dasharray: 1800;
+  stroke-dashoffset: 0;
+  animation: fmsChartDraw 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fms-chart-bar {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: fmsChartGrow 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fms-wave-front {
+  animation: fmsSolarWave 4.2s linear infinite;
+}
+
+.fms-wave-back {
+  animation: fmsSolarWaveSlow 6.8s linear infinite;
+}
+
+.fms-chart-tip {
+  background: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 14px 32px -10px rgba(2, 6, 23, 0.55);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: left 0.14s ease, right 0.14s ease, top 0.14s ease;
+}
+
+/* Compliance Calendar Heatmap (responsive 6 cols on phone, 10 on desktop) */
+.fms-hm-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (min-width: 640px) {
+  .fms-hm-grid {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: 7px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .fms-hm-grid {
+    grid-template-columns: repeat(11, minmax(0, 1fr));
+  }
+}
+
+/* Fix mobile #monthPick clipping ("Desember 26" -> full "Desember 2026") */
+#monthPick {
+  min-width: 162px;
+}
+
+/* Hide stray non-interactive breadcrumb badge pushed to the bottom of the desktop sidebar */
+@media (min-width: 1280px) {
+  #root header:has(nav[aria-label="Navigasi Utama"]) nav[aria-label="Navigasi Utama"] > .whitespace-nowrap.shrink-0:last-child {
+    display: none !important;
+  }
+}
+
+/* Keep Mode TV Slide 1 compact enough so Shift Malam & footer fit inside 800px desktop screens */
+.fms-tv-duty-compact > div {
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+
+/* Full-width table helper for Air & KWH in read-only mode */
+.fms-util-full {
+  grid-column: 1 / -1 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fms-chart-line,
+  .fms-chart-bar,
+  .fms-wave-front,
+  .fms-wave-back {
+    animation: none !important;
+  }
+}
+
+
 
 
 
