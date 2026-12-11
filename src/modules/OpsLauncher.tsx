@@ -126,6 +126,10 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
   };
 
   const clearOfflineQueue = () => {
+    if (!visible) return;
+    if (!window.confirm('Bersihkan antrean lokal yang tertunda di perangkat ini? (Data di Google Sheets tetap aman)')) {
+      return;
+    }
     try {
       localStorage.setItem('fms_offline_mutation_queue_v1', '[]');
       window.dispatchEvent(new CustomEvent('fms-offline-queue-change', { detail: 0 }));
@@ -145,11 +149,11 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
               ? `Mode Offline (Basement)${queueCount > 0 ? ` · ${queueCount} data menunggu sinyal` : ''}`
               : `${queueCount} data antrean siap disinkronkan`}
           </span>
-          {queueCount > 0 && (
+          {visible && queueCount > 0 && (
             <button
               type="button"
               onClick={clearOfflineQueue}
-              title="Bersihkan antrean lokal yang macet"
+              title="Khusus Admin: Bersihkan antrean lokal yang macet"
               style={{
                 border: 'none',
                 background: 'rgba(255,255,255,0.2)',
