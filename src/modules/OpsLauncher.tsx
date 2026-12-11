@@ -73,6 +73,15 @@ function isTvModeView(): boolean {
   }
 }
 
+interface FailedQueueItem {
+  id: string;
+  kind: string;
+  label?: string;
+  lastError?: string;
+  createdAt?: number;
+  failedAt?: number;
+}
+
 function readOfflineQueueCount(): number {
   try {
     const raw = localStorage.getItem('fms_offline_mutation_queue_v1');
@@ -81,6 +90,17 @@ function readOfflineQueueCount(): number {
     return Array.isArray(parsed) ? parsed.length : 0;
   } catch {
     return 0;
+  }
+}
+
+function readFailedQueue(): FailedQueueItem[] {
+  try {
+    const raw = localStorage.getItem('fms_offline_failed_queue_v1');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
 }
 
@@ -98,6 +118,9 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
     typeof navigator !== 'undefined' ? navigator.onLine !== false : true
   );
   const [queueCount, setQueueCount] = useState<number>(() => readOfflineQueueCount());
+  const [failedItems, setFailedItems] = useState<FailedQueueItem[]>(() => readFailedQueue());
+  const [failedModalOpen, setFailedModalOpen] = useState<boolean>(false);
+  const [retryingFailed, setRetryingFailed] = useState<boolean>(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installDismissed, setInstallDismissed] = useState<boolean>(() => {
     try {
@@ -127,11 +150,15 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
       });
       setTvMode(isTvModeView());
       setQueueCount(readOfflineQueueCount());
+      setFailedItems(readFailedQueue());
     };
     const interval = window.setInterval(syncVisibility, 2500);
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
-    const onQueueChange = () => setQueueCount(readOfflineQueueCount());
+    const onQueueChange = () => {
+      setQueueCount(readOfflineQueueCount());
+      setFailedItems(readFailedQueue());
+    };
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setInstallPrompt(e as BeforeInstallPromptEvent);
@@ -195,16 +222,82 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
     }
   };
 
+  const handleRetryFailed = async () => {
+    const fn = (window as unknown as { __FMS_RETRY_OFFLINE_QUEUE__?: () => Promise<unknown> }).__FMS_RETRY_OFFLINE_QUEUE__;
+    setRetryingFailed(true);
+    try {
+      if (typeof fn === 'function') {
+        await fn();
+      }
+      setQueueCount(readOfflineQueueCount());
+      const remaining = readFailedQueue();
+      setFailedItems(remaining);
+      if (remaining.length === 0) {
+        setFailedModalOpen(false);
+      }
+    } finally {
+      setRetryingFailed(false);
+    }
+  };
+
+  const handleDownloadFailed = () => {
+    try {
+      const raw = localStorage.getItem('fms_offline_failed_queue_v1') || '[]';
+      const blob = new Blob([raw], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `fms-cadangan-antrean-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleClearFailed = () => {
+    if (!window.confirm('Hapus daftar arsip data gagal di perangkat ini? Pastikan Anda sudah mengunduh cadangan atau data sudah masuk di Google Sheets.')) {
+      return;
+    }
+    try {
+      localStorage.removeItem('fms_offline_failed_queue_v1');
+      setFailedItems([]);
+      setFailedModalOpen(false);
+    } catch {
+      // ignore
+    }
+  };
+
   return (
     <>
-      {(!isOnline || queueCount > 0) && (
+      {(!isOnline || queueCount > 0 || failedItems.length > 0) && (
         <div className={`fms-sync-pill ${!isOnline ? 'offline' : 'pending'}`} role="status">
           <span className="fms-sync-dot" />
           <span>
             {!isOnline
-              ? `Mode Offline (Basement)${queueCount > 0 ? ` · ${queueCount} data menunggu sinyal` : ''}`
-              : `${queueCount} data antrean siap disinkronkan`}
+              ? `Mode Offline (Basement)${queueCount > 0 ? ` · ${queueCount} menunggu sinyal` : ''}`
+              : queueCount > 0
+                ? `${queueCount} data antrean siap disinkronkan`
+                : `${failedItems.length} data gagal terkirim (tersimpan aman)`}
           </span>
+          {failedItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setFailedModalOpen(true)}
+              style={{
+                border: 'none',
+                background: 'rgba(255,255,255,0.22)',
+                color: 'inherit',
+                borderRadius: 999,
+                padding: '1px 8px',
+                fontSize: 10.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Lihat / Kirim Ulang ({failedItems.length})
+            </button>
+          )}
           {visible && queueCount > 0 && (
             <button
               type="button"
@@ -224,6 +317,61 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
               Bersihkan
             </button>
           )}
+        </div>
+      )}
+
+      {failedModalOpen && (
+        <div className="fms-ops-backdrop" role="dialog" aria-modal="true" aria-label="Arsip Data Gagal Terkirim">
+          <div className="fms-ops-modal" style={{ maxWidth: 520 }}>
+            <div className="fms-ops-header">
+              <div>
+                <h2>Arsip Data Gagal Terkirim ({failedItems.length})</h2>
+                <p>Data tetap aman tersimpan di HP agar tidak hilang saat sinyal lemah</p>
+              </div>
+              <button
+                type="button"
+                className="fms-ops-close"
+                onClick={() => setFailedModalOpen(false)}
+                aria-label="Tutup"
+              >
+                ✕
+              </button>
+            </div>
+            <div style={{ maxHeight: 280, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+              {failedItems.map((it) => (
+                <div
+                  key={it.id}
+                  style={{
+                    padding: '9px 11px',
+                    borderRadius: 10,
+                    border: '1px solid rgba(148,163,184,0.3)',
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ fontWeight: 700 }}>{it.label || it.kind}</div>
+                  {it.lastError && (
+                    <div style={{ color: '#dc2626', fontSize: 11, marginTop: 2 }}>{it.lastError}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="fms-ops-actions-row">
+              <button
+                type="button"
+                className="fms-btn-primary"
+                disabled={retryingFailed || !isOnline}
+                onClick={() => void handleRetryFailed()}
+              >
+                {retryingFailed ? 'Mengirim ulang...' : 'Kirim Ulang Semua'}
+              </button>
+              <button type="button" className="fms-btn-secondary" onClick={handleDownloadFailed}>
+                Unduh Cadangan (.json)
+              </button>
+              <button type="button" className="fms-btn-secondary" onClick={handleClearFailed}>
+                Hapus Daftar
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

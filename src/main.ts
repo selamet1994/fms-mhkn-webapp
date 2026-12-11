@@ -254,7 +254,7 @@ async function bootLegacyApp(): Promise<void> {
 
   await new Promise<void>((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = './legacy/app.js?v=20261211-r4';
+    script.src = './legacy/app.js?v=20261211-r5';
     script.async = false;
     script.onload = () => resolve();
     script.onerror = () => reject(new Error('Gagal memuat ./legacy/app.js'));
