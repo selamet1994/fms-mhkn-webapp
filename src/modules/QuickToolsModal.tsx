@@ -1,0 +1,433 @@
+import React, { useEffect, useMemo, useState } from 'react';
+
+interface FmsSnapshot {
+  month?: string;
+  reports?: Array<Record<string, unknown>>;
+  portalTickets?: Array<Record<string, unknown>>;
+  inventory?: Array<Record<string, unknown>>;
+  fmsAssets?: Array<Record<string, unknown>>;
+  biomedisData?: { assets?: Array<Record<string, unknown>>; repairs?: Array<Record<string, unknown>> } | null;
+  spoDocuments?: Array<Record<string, unknown>>;
+  dailyChecklistRecords?: Array<Record<string, unknown>>;
+  pdamLogs?: Array<Record<string, unknown>>;
+  kwhLogs?: Array<Record<string, unknown>>;
+  solarLogs?: Array<Record<string, unknown>>;
+  ppmHvacPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number }> }>;
+  ppmMepPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number }> }>;
+  ppmPanelPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number }> }>;
+}
+
+interface SearchHit {
+  id: string;
+  category: string;
+  title: string;
+  subtitle: string;
+  view: string;
+}
+
+function getSnapshot(): FmsSnapshot {
+  try {
+    const fn = (window as unknown as { __FMS_GET_SNAPSHOT__?: () => FmsSnapshot }).__FMS_GET_SNAPSHOT__;
+    return typeof fn === 'function' ? fn() || {} : {};
+  } catch {
+    return {};
+  }
+}
+
+function navigateToView(view: string): void {
+  try {
+    const fn = (window as unknown as { __FMS_NAVIGATE__?: (v: string) => void }).__FMS_NAVIGATE__;
+    if (typeof fn === 'function') {
+      fn(view);
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', view);
+    window.location.href = url.toString();
+  } catch {
+    // ignore
+  }
+}
+
+export const QuickToolsOverlay: React.FC<{ tvMode: boolean }> = ({ tvMode }) => {
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [snap, setSnap] = useState<FmsSnapshot>({});
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSnap(getSnapshot());
+        setSearchOpen((prev) => !prev);
+      }
+      if (e.key === 'Escape') {
+        setSearchOpen(false);
+        setReportOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const openSearch = () => {
+    setSnap(getSnapshot());
+    setSearchOpen(true);
+  };
+
+  const openReport = () => {
+    setSnap(getSnapshot());
+    setReportOpen(true);
+  };
+
+  const results = useMemo<SearchHit[]>(() => {
+    const q = query.trim().toLowerCase();
+    if (!q || q.length < 2) return [];
+    const hits: SearchHit[] = [];
+
+    (snap.fmsAssets || []).forEach((a, i) => {
+      if (hits.length >= 30) return;
+      const text = `${a.kodeAset || ''} ${a.namaItem || ''} ${a.lokasi || ''} ${a.kategori || ''}`.toLowerCase();
+      if (text.includes(q)) {
+        hits.push({
+          id: `fa-${i}`,
+          category: 'Aset FMS',
+          title: String(a.namaItem || a.kodeAset || 'Aset'),
+          subtitle: `${a.kodeAset || '-'} · ${a.lokasi || '-'}`,
+          view: 'fms-assets',
+        });
+      }
+    });
+
+    (snap.biomedisData?.assets || []).forEach((a, i) => {
+      if (hits.length >= 30) return;
+      const text = `${a.kodeAset || ''} ${a.namaAlat || ''} ${a.merk || ''} ${a.unitRuangan || ''}`.toLowerCase();
+      if (text.includes(q)) {
+        hits.push({
+          id: `bm-${i}`,
+          category: 'Alat Medis',
+          title: String(a.namaAlat || a.kodeAset || 'Alat Medis'),
+          subtitle: `${a.kodeAset || '-'} · ${a.unitRuangan || '-'}`,
+          view: 'biomedis',
+        });
+      }
+    });
+
+    (snap.inventory || []).forEach((it, i) => {
+      if (hits.length >= 30) return;
+      const text = `${it.kode || ''} ${it.nama || ''} ${it.kategori || ''} ${it.lokasi || ''}`.toLowerCase();
+      if (text.includes(q)) {
+        hits.push({
+          id: `inv-${i}`,
+          category: 'Sparepart',
+          title: String(it.nama || it.kode || 'Item'),
+          subtitle: `Stok: ${it.stokSaatIni ?? 0} ${it.satuan || ''} · ${it.lokasi || '-'}`,
+          view: 'inventory',
+        });
+      }
+    });
+
+    (snap.portalTickets || []).forEach((t, i) => {
+      if (hits.length >= 30) return;
+      const text = `${t.noTiket || ''} ${t.keluhan || ''} ${t.lokasi || ''} ${t.ruangan || ''}`.toLowerCase();
+      if (text.includes(q)) {
+        hits.push({
+          id: `pt-${i}`,
+          category: 'Tiket Portal',
+          title: `${t.noTiket || '-'} · ${String(t.keluhan || '-').slice(0, 55)}`,
+          subtitle: `${t.lokasi || '-'} / ${t.ruangan || '-'} · ${t.statusInternalFms || t.statusPortal || 'Open'}`,
+          view: 'portal',
+        });
+      }
+    });
+
+    (snap.spoDocuments || []).forEach((s, i) => {
+      if (hits.length >= 30) return;
+      const text = `${s.nomorSpo || ''} ${s.judul || ''} ${s.unitTerkait || ''}`.toLowerCase();
+      if (text.includes(q)) {
+        hits.push({
+          id: `spo-${i}`,
+          category: 'SPO',
+          title: String(s.judul || s.nomorSpo || 'SPO'),
+          subtitle: `${s.nomorSpo || '-'} · ${s.unitTerkait || '-'}`,
+          view: 'spo',
+        });
+      }
+    });
+
+    (snap.reports || []).forEach((r, i) => {
+      if (hits.length >= 30) return;
+      const text = `${r.kegiatan || ''} ${r.nama || ''} ${r.tim || ''} ${r.tanggal || ''}`.toLowerCase();
+      if (text.includes(q)) {
+        hits.push({
+          id: `rep-${i}`,
+          category: 'Laporan',
+          title: String(r.kegiatan || '-').slice(0, 65),
+          subtitle: `${r.tanggal || '-'} · ${r.nama || '-'} (${r.status || 'proses'})`,
+          view: 'reports',
+        });
+      }
+    });
+
+    return hits;
+  }, [query, snap]);
+
+  const summary = useMemo(() => {
+    const month = snap.month || new Date().toISOString().slice(0, 7);
+    const year = month.slice(0, 4);
+    const monthReps = (snap.reports || []).filter((r) => String(r.tanggal || '').startsWith(month));
+    const repDone = monthReps.filter((r) => String(r.status || '').toLowerCase() === 'selesai').length;
+
+    const monthChk = (snap.dailyChecklistRecords || []).filter(
+      (c) => !c.isExample && String(c.tanggal || '').startsWith(month)
+    );
+    const chkAbn = monthChk.filter((c) => String(c.statusKondisi || 'Normal').toLowerCase() !== 'normal').length;
+
+    const openPortal = (snap.portalTickets || []).filter((t) => {
+      const s = `${t.statusInternalFms || ''} ${t.statusPortal || ''}`.toLowerCase();
+      return !s.includes('selesai') && !s.includes('closed') && !s.includes('done');
+    }).length;
+
+    let chillerKwh = 0;
+    let chillerRp = 0;
+    monthChk.forEach((c) => {
+      if (c.kategori === 'CHILLER' && c.detail && typeof c.detail === 'object') {
+        const d = c.detail as Record<string, unknown>;
+        const k = Number(d.selisih_kwh);
+        const rp = Number(d.tot_biaya);
+        if (Number.isFinite(k) && k > 0) chillerKwh += k;
+        if (Number.isFinite(rp) && rp > 0) chillerRp += rp;
+      }
+    });
+
+    const calcPpm = (plans?: Record<string, { rows?: Array<{ target?: number; achievement?: number }> }>) => {
+      const rows = plans?.[year]?.rows || [];
+      let t = 0;
+      let a = 0;
+      rows.forEach((r) => {
+        t += Number(r.target) || 0;
+        a += Number(r.achievement) || 0;
+      });
+      return { target: t, ach: a, pct: t > 0 ? Math.round((a / t) * 100) : 0 };
+    };
+
+    const solarRows = snap.solarLogs || [];
+    const lastSolar = solarRows.length > 0 ? solarRows[solarRows.length - 1] : null;
+    const solarLit = lastSolar ? Number(lastSolar.levelLiter) || 0 : 0;
+    const solarCap = lastSolar ? Number(lastSolar.kapasitasMax) || 5000 : 5000;
+
+    return {
+      month,
+      repTotal: monthReps.length,
+      repDone,
+      chkTotal: monthChk.length,
+      chkAbn,
+      openPortal,
+      totalPortal: (snap.portalTickets || []).length,
+      chillerKwh: Math.round(chillerKwh),
+      chillerRp: Math.round(chillerRp),
+      ppmHvac: calcPpm(snap.ppmHvacPlans),
+      ppmMep: calcPpm(snap.ppmMepPlans),
+      ppmPanel: calcPpm(snap.ppmPanelPlans),
+      solarLit,
+      solarPct: Math.round((solarLit / solarCap) * 100),
+      bioAssets: (snap.biomedisData?.assets || []).length,
+      lowStock: (snap.inventory || []).filter((i) => Number(i.stokSaatIni) <= Number(i.stokMinimum)).length,
+    };
+  }, [snap]);
+
+  if (tvMode) return null;
+
+  return (
+    <>
+      <div
+        style={{
+          position: 'fixed',
+          top: 12,
+          right: 14,
+          zIndex: 35,
+          display: 'flex',
+          gap: 6,
+        }}
+        className="fms-quick-tools-bar"
+      >
+        <button
+          type="button"
+          onClick={openSearch}
+          title="Pencarian Cepat Lintas Modul (Ctrl+K)"
+          style={{
+            border: '1px solid rgba(148,163,184,0.38)',
+            background: 'rgba(15,23,42,0.78)',
+            color: '#f8fafc',
+            borderRadius: 999,
+            padding: '5px 11px',
+            fontSize: 11.5,
+            fontWeight: 700,
+            cursor: 'pointer',
+            backdropFilter: 'blur(8px)',
+          }}
+        >
+          Cari Cepat
+        </button>
+        <button
+          type="button"
+          onClick={openReport}
+          title="Ringkasan Laporan Bulanan Manajemen (Siap Cetak / PDF)"
+          style={{
+            border: '1px solid rgba(16,185,129,0.45)',
+            background: 'rgba(6,78,59,0.85)',
+            color: '#ecfdf5',
+            borderRadius: 999,
+            padding: '5px 11px',
+            fontSize: 11.5,
+            fontWeight: 700,
+            cursor: 'pointer',
+            backdropFilter: 'blur(8px)',
+          }}
+        >
+          Laporan PDF
+        </button>
+      </div>
+
+      {searchOpen && (
+        <div className="fms-ops-backdrop" role="dialog" aria-modal="true" aria-label="Pencarian Cepat FMS">
+          <div className="fms-ops-modal" style={{ maxWidth: 560 }}>
+            <div className="fms-ops-header">
+              <div>
+                <h2>Pencarian Cepat FMS</h2>
+                <p>Cari Aset FMS, Alat Medis, Sparepart, Tiket Portal, SPO &amp; Laporan (Ctrl+K)</p>
+              </div>
+              <button type="button" className="fms-ops-close" onClick={() => setSearchOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <input
+              type="search"
+              autoFocus
+              className="fms-setup-input"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Ketik minimal 2 huruf: misal chiller, mcb, ventilator, lantai 5..."
+              style={{ marginBottom: 10 }}
+            />
+            <div style={{ maxHeight: 320, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {query.trim().length < 2 ? (
+                <div style={{ fontSize: 12, color: '#64748b', padding: 12, textAlign: 'center' }}>
+                  Ketik kata kunci untuk langsung mencari di semua modul.
+                </div>
+              ) : results.length === 0 ? (
+                <div style={{ fontSize: 12, color: '#64748b', padding: 12, textAlign: 'center' }}>
+                  Tidak ada hasil untuk &ldquo;{query}&rdquo;.
+                </div>
+              ) : (
+                results.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => {
+                      setSearchOpen(false);
+                      navigateToView(r.view);
+                    }}
+                    style={{
+                      textAlign: 'left',
+                      padding: '9px 12px',
+                      borderRadius: 10,
+                      border: '1px solid rgba(148,163,184,0.3)',
+                      background: 'transparent',
+                      color: 'inherit',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 12.5 }}>{r.title}</div>
+                      <div style={{ fontSize: 11, opacity: 0.75 }}>{r.subtitle}</div>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                        background: 'rgba(16,185,129,0.16)',
+                        color: '#047857',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {r.category}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {reportOpen && (
+        <div className="fms-ops-backdrop" role="dialog" aria-modal="true" aria-label="Laporan Bulanan Manajemen">
+          <div className="fms-ops-modal" style={{ maxWidth: 640 }}>
+            <div className="fms-ops-header">
+              <div>
+                <h2>Ringkasan Eksekutif FMS ({summary.month})</h2>
+                <p>Mayapada Hospital Kuningan · Siap Cetak / Simpan PDF</p>
+              </div>
+              <button type="button" className="fms-ops-close" onClick={() => setReportOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="fms-ops-grid" style={{ marginBottom: 12 }}>
+              <div className="fms-ops-box">
+                <span className="fms-ops-kicker">Laporan Harian</span>
+                <strong>{summary.repDone} / {summary.repTotal} Selesai</strong>
+                <small>Bulan {summary.month}</small>
+              </div>
+              <div className="fms-ops-box">
+                <span className="fms-ops-kicker">Tiket Portal Aktif</span>
+                <strong>{summary.openPortal} Open</strong>
+                <small>Total tercatat: {summary.totalPortal}</small>
+              </div>
+              <div className="fms-ops-box">
+                <span className="fms-ops-kicker">Ceklis 20 Sistem</span>
+                <strong>{summary.chkTotal} Catatan</strong>
+                <small>{summary.chkAbn} temuan abnormal</small>
+              </div>
+              <div className="fms-ops-box">
+                <span className="fms-ops-kicker">Listrik Chiller</span>
+                <strong>{summary.chillerKwh.toLocaleString('id-ID')} kWh</strong>
+                <small>Est. Rp {summary.chillerRp.toLocaleString('id-ID')}</small>
+              </div>
+              <div className="fms-ops-box">
+                <span className="fms-ops-kicker">Tangki Solar</span>
+                <strong>{summary.solarPct}% ({summary.solarLit.toLocaleString('id-ID')} L)</strong>
+                <small>Est. backup ± {(summary.solarLit / 210).toFixed(1)} jam</small>
+              </div>
+              <div className="fms-ops-box">
+                <span className="fms-ops-kicker">PPM Gedung (YTD)</span>
+                <strong>HVAC {summary.ppmHvac.pct}% · MEP {summary.ppmMep.pct}%</strong>
+                <small>Panel {summary.ppmPanel.pct}%</small>
+              </div>
+              <div className="fms-ops-box">
+                <span className="fms-ops-kicker">Biomedis &amp; Gudang</span>
+                <strong>{summary.bioAssets} Alat Medis</strong>
+                <small>{summary.lowStock} sparepart menipis</small>
+              </div>
+            </div>
+            <div className="fms-ops-actions-row">
+              <button type="button" className="fms-btn-primary" onClick={() => window.print()}>
+                Cetak / Simpan PDF
+              </button>
+              <button type="button" className="fms-btn-secondary" onClick={() => setReportOpen(false)}>
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};

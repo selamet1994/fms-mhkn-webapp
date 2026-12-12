@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { getStoredSessionToken } from '../services/gasBridge';
+import { QuickToolsOverlay } from './QuickToolsModal';
 import type { BmkgWeather } from '../types/fms';
 
 const SystemOpsPanel = lazy(() => import('./SystemOpsPanel'));
@@ -421,6 +422,8 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
           <SystemOpsPanel onClose={() => setOpen(false)} onRefreshBmkg={onRefreshBmkg} />
         </Suspense>
       )}
+
+      <QuickToolsOverlay tvMode={tvMode} />
     </>
   );
 };
