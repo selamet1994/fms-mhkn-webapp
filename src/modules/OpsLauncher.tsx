@@ -423,7 +423,11 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
         </Suspense>
       )}
 
-      <QuickToolsOverlay tvMode={tvMode} />
+      <QuickToolsOverlay
+        tvMode={tvMode}
+        loggedIn={sessionInfo.loggedIn}
+        userName={sessionInfo.displayName}
+      />
     </>
   );
 };

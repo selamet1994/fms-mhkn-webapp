@@ -49,9 +49,14 @@ function navigateToView(view: string): void {
   }
 }
 
-export const QuickToolsOverlay: React.FC<{ tvMode: boolean }> = ({ tvMode }) => {
+export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; userName?: string }> = ({
+  tvMode,
+  loggedIn = false,
+  userName = '',
+}) => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [snap, setSnap] = useState<FmsSnapshot>({});
 
@@ -65,6 +70,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean }> = ({ tvMode }) => 
       if (e.key === 'Escape') {
         setSearchOpen(false);
         setReportOpen(false);
+        setTasksOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -79,6 +85,11 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean }> = ({ tvMode }) => 
   const openReport = () => {
     setSnap(getSnapshot());
     setReportOpen(true);
+  };
+
+  const openTasks = () => {
+    setSnap(getSnapshot());
+    setTasksOpen(true);
   };
 
   const results = useMemo<SearchHit[]>(() => {
@@ -237,6 +248,31 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean }> = ({ tvMode }) => 
     };
   }, [snap]);
 
+  const myTasks = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const todayChk = (snap.dailyChecklistRecords || []).filter(
+      (c) => !c.isExample && String(c.tanggal || '').slice(0, 10) === today
+    );
+    const doneSystems = new Set(todayChk.map((c) => String(c.kategori || '')).filter(Boolean));
+    const openTickets = (snap.portalTickets || []).filter((t) => {
+      const s = `${t.statusInternalFms || ''} ${t.statusPortal || ''}`.toLowerCase();
+      return !s.includes('selesai') && !s.includes('closed') && !s.includes('done');
+    });
+    const nameLower = userName.trim().toLowerCase();
+    const myTickets = nameLower
+      ? openTickets.filter((t) => String(t.teknisiAssign || '').toLowerCase().includes(nameLower))
+      : [];
+    const operReports = (snap.reports || []).filter((r) => String(r.status || '').toLowerCase() === 'oper');
+    return {
+      today,
+      chkCount: doneSystems.size,
+      myTickets: (myTickets.length > 0 ? myTickets : openTickets).slice(0, 5),
+      isPersonalMatch: myTickets.length > 0,
+      openPortalCount: openTickets.length,
+      operReports: operReports.slice(0, 5),
+    };
+  }, [snap, userName]);
+
   if (tvMode) return null;
 
   return (
@@ -252,6 +288,26 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean }> = ({ tvMode }) => 
         }}
         className="fms-quick-tools-bar"
       >
+        {loggedIn && (
+          <button
+            type="button"
+            onClick={openTasks}
+            title="Tugas Saya Hari Ini (Ceklis, Tiket Portal & Operan)"
+            style={{
+              border: '1px solid rgba(56,189,248,0.45)',
+              background: 'rgba(12,74,110,0.85)',
+              color: '#e0f2fe',
+              borderRadius: 999,
+              padding: '5px 11px',
+              fontSize: 11.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+              backdropFilter: 'blur(8px)',
+            }}
+          >
+            Tugas Saya
+          </button>
+        )}
         <button
           type="button"
           onClick={openSearch}
@@ -424,6 +480,96 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean }> = ({ tvMode }) => 
               <button type="button" className="fms-btn-secondary" onClick={() => setReportOpen(false)}>
                 Tutup
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tasksOpen && (
+        <div className="fms-ops-backdrop" role="dialog" aria-modal="true" aria-label="Tugas Saya Hari Ini">
+          <div className="fms-ops-modal" style={{ maxWidth: 560 }}>
+            <div className="fms-ops-header">
+              <div>
+                <h2>Tugas Hari Ini ({myTasks.today})</h2>
+                <p>{userName ? `Teknisi: ${userName}` : 'Ringkasan kerja lapangan'}</p>
+              </div>
+              <button type="button" className="fms-ops-close" onClick={() => setTasksOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 360, overflowY: 'auto' }}>
+              <div className="fms-ops-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <span className="fms-ops-kicker">Ceklis 20 Sistem Hari Ini</span>
+                  <strong>{myTasks.chkCount} / 20 sistem terisi</strong>
+                </div>
+                <button
+                  type="button"
+                  className="fms-btn-secondary"
+                  onClick={() => {
+                    setTasksOpen(false);
+                    navigateToView('daily-checklist');
+                  }}
+                >
+                  Isi Ceklis →
+                </button>
+              </div>
+
+              <div className="fms-ops-box">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <span className="fms-ops-kicker">
+                    {myTasks.isPersonalMatch ? 'Tiket Portal Ditugaskan ke Saya' : `Tiket Portal Aktif (${myTasks.openPortalCount})`}
+                  </span>
+                  <button
+                    type="button"
+                    className="fms-btn-secondary"
+                    onClick={() => {
+                      setTasksOpen(false);
+                      navigateToView('portal');
+                    }}
+                  >
+                    Buka Portal →
+                  </button>
+                </div>
+                {myTasks.myTickets.length === 0 ? (
+                  <small>Tidak ada tiket portal aktif.</small>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                    {myTasks.myTickets.map((t, idx) => (
+                      <div key={idx} style={{ padding: '4px 0', borderBottom: '1px dashed rgba(148,163,184,0.25)' }}>
+                        <strong>{String(t.noTiket || '-')}</strong> · {String(t.lokasi || '-')} — {String(t.keluhan || '-').slice(0, 55)}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="fms-ops-box">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <span className="fms-ops-kicker">Operan Shift Sebelumnya ({myTasks.operReports.length})</span>
+                  <button
+                    type="button"
+                    className="fms-btn-secondary"
+                    onClick={() => {
+                      setTasksOpen(false);
+                      navigateToView('reports');
+                    }}
+                  >
+                    Buka Laporan →
+                  </button>
+                </div>
+                {myTasks.operReports.length === 0 ? (
+                  <small>Tidak ada operan shift aktif.</small>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                    {myTasks.operReports.map((r, idx) => (
+                      <div key={idx} style={{ padding: '4px 0', borderBottom: '1px dashed rgba(148,163,184,0.25)' }}>
+                        <strong>{String(r.tanggal || '-')}</strong> ({String(r.tim || '-')}) — {String(r.kegiatan || '-').slice(0, 60)}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

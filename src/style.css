@@ -1893,6 +1893,15 @@ html.dark .fms-ai-input:focus {
   cursor: not-allowed;
 }
 
+@media (max-width: 1023px) {
+  .fms-quick-tools-bar {
+    top: auto !important;
+    bottom: 72px !important;
+    left: 12px !important;
+    right: auto !important;
+  }
+}
+
 
 
 
