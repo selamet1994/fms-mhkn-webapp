@@ -48,11 +48,16 @@ jobs:
           printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
           mkdir -p ./gas-deploy
           clasp clone "$GAS_SCRIPT_ID" --rootDir ./gas-deploy
-          if [ -f ./gas-deploy/Kode.gs ]; then
-            cp backend/Code.gs ./gas-deploy/Kode.gs
-            rm -f ./gas-deploy/Code.gs
+          if [ -f ./gas-deploy/Kode.js ] || [ -f ./gas-deploy/Kode.gs ]; then
+            rm -f ./gas-deploy/Code.js ./gas-deploy/Code.gs
+            if [ -f ./gas-deploy/Kode.js ]; then
+              cp backend/Code.gs ./gas-deploy/Kode.js
+            else
+              cp backend/Code.gs ./gas-deploy/Kode.gs
+            fi
           else
-            cp backend/Code.gs ./gas-deploy/Code.gs
+            rm -f ./gas-deploy/Code.gs
+            cp backend/Code.gs ./gas-deploy/Code.js
           fi
           cd ./gas-deploy
           clasp push --force
