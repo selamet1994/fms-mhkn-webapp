@@ -1896,9 +1896,10 @@ html.dark .fms-ai-input:focus {
 @media (max-width: 1023px) {
   .fms-quick-tools-bar {
     top: auto !important;
-    bottom: 72px !important;
+    bottom: 114px !important;
     left: 12px !important;
     right: auto !important;
+    flex-wrap: wrap !important;
   }
 }
 
