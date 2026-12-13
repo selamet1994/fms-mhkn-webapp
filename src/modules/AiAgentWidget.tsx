@@ -214,7 +214,7 @@ const AiAgentWidget: React.FC<AiAgentWidgetProps> = ({ isAdmin, userName, onOpen
           id: `e-${Date.now()}`,
           role: 'model',
           text: needsDeploy
-            ? 'Backend Google Apps Script belum diperbarui ke Rev.31. Silakan copy-paste backend/Code.gs ke Apps Script lalu Deploy → New version.'
+            ? 'Backend Google Apps Script belum diperbarui ke Rev.32. Silakan copy-paste backend/Code.gs ke Apps Script lalu Deploy → New version.'
             : rawErr || 'Terjadi gangguan koneksi ke server Apps Script.',
           time: nowTimeLabel(),
           isError: true,

@@ -103,7 +103,7 @@ export async function testGasApiHealth(apiUrl: string): Promise<{
     }
     return {
       ok: false,
-      error: json?.error || 'Backend merespons tetapi belum menggunakan Code.gs Rev.24.',
+      error: json?.error || 'Backend merespons tetapi belum menggunakan Code.gs Rev.32.',
     };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {

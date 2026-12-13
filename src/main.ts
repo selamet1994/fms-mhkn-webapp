@@ -73,7 +73,7 @@ function renderApiSetupScreen(initialError?: string): void {
           <strong>Database 100% Tetap di Google Drive Anda</strong>
           <p>
             Masukkan URL Web App hasil <em>Deploy → Manage deployments</em> dari file
-            <code>backend/Code.gs</code> (Rev.24) pada proyek Apps Script lama Anda agar seluruh
+            <code>backend/Code.gs</code> (Rev.32) pada proyek Apps Script lama Anda agar seluruh
             5 Spreadsheet &amp; folder Google Drive langsung terhubung tanpa migrasi data.
           </p>
         </div>
@@ -122,7 +122,7 @@ function renderApiSetupScreen(initialError?: string): void {
     testBtn.disabled = false;
     if (res.ok) {
       setStatus(
-        `Terhubung! Backend aktif (${res.version || 'Rev.24'}, Split 5 DB: ${res.splitDb ? 'Aktif' : 'Nonaktif'}). Klik "Simpan & Buka Aplikasi".`,
+        `Terhubung! Backend aktif (${res.version || 'Rev.32'}, Split 5 DB: ${res.splitDb ? 'Aktif' : 'Nonaktif'}). Klik "Simpan & Buka Aplikasi".`,
         'ok'
       );
     } else {
@@ -254,7 +254,7 @@ async function bootLegacyApp(): Promise<void> {
 
   await new Promise<void>((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = './legacy/app.js?v=20261211-r8';
+    script.src = './legacy/app.js?v=20261213-r10';
     script.async = false;
     script.onload = () => resolve();
     script.onerror = () => reject(new Error('Gagal memuat ./legacy/app.js'));

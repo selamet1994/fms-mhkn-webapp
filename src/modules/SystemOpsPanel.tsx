@@ -87,7 +87,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
         text:
           err instanceof Error
             ? err.message
-            : 'Gagal memuat status sistem. Pastikan Anda login sebagai Admin dan Code.gs Rev.26 sudah di-deploy.',
+            : 'Gagal memuat status sistem. Pastikan Anda login sebagai Admin dan Code.gs Rev.32 sudah di-deploy.',
       });
     } finally {
       setLoading(false);
@@ -126,6 +126,44 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
       await loadStatus();
     } catch (err) {
       setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Gagal mengubah trigger.' });
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleToggleGmailSyncTrigger = async () => {
+    const enabled = Boolean(status?.triggers.gmailSync);
+    setBusyAction('gmail-trigger');
+    try {
+      const res = await callGas<{ ok: boolean; message?: string }>(
+        enabled ? 'removeTriggerGmail' : 'setupTriggerGmail'
+      );
+      setNotice({
+        kind: 'ok',
+        text: res?.message || (enabled ? 'Trigger Gmail Portal 5 menit dimatikan.' : 'Trigger Gmail Portal 5 menit diaktifkan.'),
+      });
+      await loadStatus();
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Gagal mengubah trigger Gmail Portal.' });
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleToggleYearlyPpmTrigger = async () => {
+    const enabled = Boolean(status?.triggers.yearlyPpm);
+    setBusyAction('ppm-trigger');
+    try {
+      const res = await callGas<{ ok: boolean; message?: string }>(
+        enabled ? 'removeYearlyPpmTrigger' : 'installYearlyPpmTrigger'
+      );
+      setNotice({
+        kind: 'ok',
+        text: res?.message || (enabled ? 'Trigger PPM Tahunan dimatikan.' : 'Trigger PPM Tahunan otomatis diaktifkan.'),
+      });
+      await loadStatus();
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Gagal mengubah trigger PPM Tahunan.' });
     } finally {
       setBusyAction('');
     }
@@ -172,12 +210,14 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
     }
   };
 
+  const hasTgToken = Boolean(emailCfg.telegramBotToken.trim() || emailCfg.hasTelegramBotToken);
+
   const handleSaveEmailConfig = async () => {
     if (emailCfg.enabled && !emailCfg.recipients.trim()) {
       setNotice({ kind: 'error', text: 'Isi minimal 1 alamat email penerima terlebih dahulu.' });
       return;
     }
-    if (emailCfg.telegramEnabled && (!emailCfg.telegramBotToken.trim() || !emailCfg.telegramChatId.trim())) {
+    if (emailCfg.telegramEnabled && (!hasTgToken || !emailCfg.telegramChatId.trim())) {
       setNotice({ kind: 'error', text: 'Isi Bot Token dan Chat ID Telegram terlebih dahulu sebelum mengaktifkan jadwal Telegram.' });
       return;
     }
@@ -199,7 +239,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
         text:
           err instanceof Error
             ? err.message
-            : 'Gagal menyimpan pengaturan. Pastikan Code.gs Rev.26 sudah di-deploy ulang.',
+            : 'Gagal menyimpan pengaturan. Pastikan Code.gs Rev.32 sudah di-deploy ulang.',
       });
     } finally {
       setBusyAction('');
@@ -233,7 +273,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
   };
 
   const handleDetectTelegramChatId = async () => {
-    if (!emailCfg.telegramBotToken.trim()) {
+    if (!hasTgToken) {
       setNotice({ kind: 'error', text: 'Masukkan Bot Token dari @BotFather terlebih dahulu.' });
       return;
     }
@@ -259,7 +299,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
   };
 
   const handleSendTestTelegram = async () => {
-    if (!emailCfg.telegramBotToken.trim() || !emailCfg.telegramChatId.trim()) {
+    if (!hasTgToken || !emailCfg.telegramChatId.trim()) {
       setNotice({ kind: 'error', text: 'Isi Bot Token dan Chat ID Telegram terlebih dahulu.' });
       return;
     }
@@ -285,7 +325,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
 
   const handleToggleTelegramWebhook = async () => {
     const isActive = Boolean(emailCfg.tgWebhookActive);
-    if (!isActive && (!emailCfg.telegramBotToken.trim() || !emailCfg.telegramChatId.trim())) {
+    if (!isActive && (!hasTgToken || !emailCfg.telegramChatId.trim())) {
       setNotice({ kind: 'error', text: 'Isi & simpan Bot Token + Chat ID Telegram terlebih dahulu.' });
       return;
     }
@@ -315,7 +355,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
     } catch (err) {
       setNotice({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Gagal mengatur Webhook Bot Telegram. Pastikan Code.gs Rev.27 sudah di-deploy.',
+        text: err instanceof Error ? err.message : 'Gagal mengatur Webhook Bot Telegram. Pastikan Code.gs Rev.32 sudah di-deploy.',
       });
     } finally {
       setBusyAction('');
@@ -352,7 +392,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
         text:
           err instanceof Error
             ? err.message
-            : 'Gagal menyimpan pengaturan AI. Pastikan Code.gs Rev.31 sudah di-deploy ulang.',
+            : 'Gagal menyimpan pengaturan AI. Pastikan Code.gs Rev.32 sudah di-deploy ulang.',
       });
     } finally {
       setBusyAction('');
@@ -376,7 +416,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
     } catch (err) {
       setNotice({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Gagal menguji koneksi Gemini. Pastikan Code.gs Rev.31 sudah di-deploy.',
+        text: err instanceof Error ? err.message : 'Gagal menguji koneksi Gemini. Pastikan Code.gs Rev.32 sudah di-deploy.',
       });
     } finally {
       setBusyAction('');
@@ -406,7 +446,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
   };
 
   const handleGenerateQuizNow = async (team: 'FMS' | 'BIOMEDIS', week: number) => {
-    setBusyAction('quiz-gen');
+    setBusyAction(`quiz-gen-${team}`);
     setNotice({ kind: 'info', text: `Membuat 5 soal baru ${team} (Minggu ${week}) dengan Gemini AI...` });
     try {
       const res = await callGas<{ ok: boolean; added?: number; message?: string; error?: string }>(
@@ -418,6 +458,10 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
       if (!res?.ok) {
         setNotice({ kind: 'error', text: res?.error || 'Gagal membuat soal kuis AI.' });
         return;
+      }
+      const syncFn = (window as unknown as { __FMS_SYNC__?: (opts?: unknown) => Promise<unknown> | void }).__FMS_SYNC__;
+      if (typeof syncFn === 'function') {
+        void Promise.resolve(syncFn({ hydrateModules: true, forceModules: true })).catch(() => {});
       }
       setNotice({ kind: 'ok', text: res.message || `Berhasil membuat ${res.added ?? 0} soal baru.` });
     } catch (err) {
@@ -484,7 +528,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
         <div className="fms-ops-grid">
           <div className="fms-ops-box">
             <span className="fms-ops-kicker">Versi Backend API</span>
-            <strong>{loading ? 'Memuat...' : status?.version || 'Belum Rev.26'}</strong>
+            <strong>{loading ? 'Memuat...' : status?.version || 'Belum Rev.32'}</strong>
             <small>Split 5 DB: {status?.splitDb ? 'Aktif' : '—'}</small>
           </div>
           <div className="fms-ops-box">
@@ -516,6 +560,10 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
                 Rangkuman {String(emailCfg.hourWib ?? 7).padStart(2, '0')}:00
               </span>
               <span className={status?.triggers.yearlyPpm ? 'on' : 'off'}>PPM Tahunan</span>
+              <span className={status?.triggers.weeklyQuizAuto ? 'on' : 'off'}>Kuis AI Senin</span>
+              <span className={status?.triggers.tgPolling || emailCfg.tgWebhookActive ? 'on' : 'off'}>
+                Telegram Polling
+              </span>
             </div>
           </div>
         </div>
@@ -645,7 +693,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
           </div>
           <div className="fms-ops-email-meta" style={{ marginTop: 6 }}>
             Mode aman <strong>Read-Only</strong>: AI hanya membaca &amp; menganalisa data live, tidak bisa mengubah
-            Google Sheets. Memerlukan deploy <strong>Code.gs Rev.31</strong>.
+            Google Sheets. Memerlukan deploy <strong>Code.gs Rev.32</strong>.
           </div>
 
           <div className="fms-ops-actions-row" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed rgba(148,163,184,0.35)' }}>
@@ -667,7 +715,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
               disabled={Boolean(busyAction) || !aiCfg.hasApiKey}
               onClick={() => void handleGenerateQuizNow('FMS', Math.min(4, Math.ceil(new Date().getDate() / 7)))}
             >
-              {busyAction === 'quiz-gen' ? 'Membuat Soal...' : 'Generate 5 Soal FMS'}
+              {busyAction === 'quiz-gen-FMS' ? 'Membuat Soal...' : 'Generate 5 Soal FMS'}
             </button>
             <button
               type="button"
@@ -675,7 +723,7 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
               disabled={Boolean(busyAction) || !aiCfg.hasApiKey}
               onClick={() => void handleGenerateQuizNow('BIOMEDIS', Math.min(4, Math.ceil(new Date().getDate() / 7)))}
             >
-              {busyAction === 'quiz-gen' ? 'Membuat Soal...' : 'Generate 5 Soal Biomedis'}
+              {busyAction === 'quiz-gen-BIOMEDIS' ? 'Membuat Soal...' : 'Generate 5 Soal Biomedis'}
             </button>
           </div>
         </div>
@@ -727,10 +775,15 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
                 <input
                   id="ops-tg-token"
                   type="password"
+                  autoComplete="new-password"
                   className="fms-setup-input"
                   value={emailCfg.telegramBotToken}
                   onChange={(e) => setEmailCfg((prev) => ({ ...prev, telegramBotToken: e.target.value }))}
-                  placeholder="contoh: 7123456789:AAHxxx..."
+                  placeholder={
+                    emailCfg.hasTelegramBotToken
+                      ? `Tersimpan (${emailCfg.maskedTelegramBotToken || '****'}) · kosongkan jika tidak diganti`
+                      : 'contoh: 7123456789:AAHxxx...'
+                  }
                 />
               </div>
               <div>
@@ -959,6 +1012,30 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
             onClick={handleToggleWeeklyBackup}
           >
             {status?.triggers.weeklyBackup ? 'Matikan Backup Mingguan' : 'Aktifkan Backup Mingguan'}
+          </button>
+          <button
+            type="button"
+            className="fms-btn-secondary"
+            disabled={Boolean(busyAction)}
+            onClick={handleToggleGmailSyncTrigger}
+          >
+            {busyAction === 'gmail-trigger'
+              ? 'Menyimpan...'
+              : status?.triggers.gmailSync
+                ? 'Matikan Gmail Portal 5m'
+                : 'Aktifkan Gmail Portal 5m'}
+          </button>
+          <button
+            type="button"
+            className="fms-btn-secondary"
+            disabled={Boolean(busyAction)}
+            onClick={handleToggleYearlyPpmTrigger}
+          >
+            {busyAction === 'ppm-trigger'
+              ? 'Menyimpan...'
+              : status?.triggers.yearlyPpm
+                ? 'Matikan PPM Tahunan'
+                : 'Aktifkan PPM Tahunan'}
           </button>
           <button
             type="button"

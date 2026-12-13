@@ -101,7 +101,7 @@ export async function callGas<T = unknown>(fn: string, ...args: unknown[]): Prom
         parsed = JSON.parse(rawText) as RpcResponse<T>;
       } catch {
         throw new Error(
-          `Respon server Apps Script tidak berupa JSON (HTTP ${response.status}). Pastikan Code.gs Rev.24 sudah di-Deploy -> New version dan akses Web App diset "Anyone".`
+          `Respon server Apps Script tidak berupa JSON (HTTP ${response.status}). Pastikan Code.gs Rev.32 sudah di-Deploy -> New version dan akses Web App diset "Anyone".`
         );
       }
 

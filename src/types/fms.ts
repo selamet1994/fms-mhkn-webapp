@@ -36,6 +36,8 @@ export interface DailyEmailConfig {
   triggerActive: boolean;
   telegramEnabled: boolean;
   telegramBotToken: string;
+  hasTelegramBotToken?: boolean;
+  maskedTelegramBotToken?: string;
   telegramChatId: string;
   tgNotifyNewPortal: boolean;
   tgNotifyAbnormal: boolean;
@@ -87,13 +89,14 @@ export interface SystemOpsStatus {
     weeklyBackup: boolean;
     yearlyPpm: boolean;
     weeklyQuizAuto?: boolean;
+    tgPolling?: boolean;
   };
 }
 
 export interface AiAgentConfig {
   enabledWeb: boolean;
   enabledTelegram: boolean;
-  model: 'gemini-2.5-flash' | 'gemini-2.5-flash-lite' | 'gemini-2.0-flash' | string;
+  model: 'gemini-2.5-flash' | 'gemini-2.5-flash-lite' | 'gemini-3-flash-preview' | string;
   maxRepliesPerHourPerUser: number;
   hasApiKey: boolean;
   maskedApiKey: string;

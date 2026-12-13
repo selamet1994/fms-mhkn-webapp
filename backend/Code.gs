@@ -1,10 +1,10 @@
 /**
  * FMS Mayapada Hospital Kuningan (FMS MHKN) Backend Script — Hybrid REST API Edition
- * Versi Terbaru: Rev.23 (GitHub Pages JSON-RPC API Gateway + Hardened HMAC Auth + Fast Single-Slice Writes + Fix Password Preserve + Gemini OCR GAS)
+ * Versi Terbaru: Rev.32 (Hardened RPC/Trigger Auth + Live User Revocation + Gemini 2.5 OCR + Drive Upload Outside Lock)
  * Catatan: 100% kompatibel dengan 5 file Spreadsheet & folder Google Drive yang sudah ada (tanpa migrasi data).
  */
 const APP_TIMEZONE_ = 'Asia/Jakarta';
-const BACKEND_API_VERSION_ = 'Rev.31';
+const BACKEND_API_VERSION_ = 'Rev.32';
 // Set ke true jika dokumen sensitif (SPO, As-Built Drawing, Berita Acara Vendor) ingin dibatasi privat (tidak ANYONE_WITH_LINK).
 const SENSITIVE_DOC_PRIVATE_MODE = false;
 const BACKUP_DRIVE_ROOT_NAME = 'Backup_FMS_MHKN';
@@ -14,6 +14,10 @@ const BMKG_ADM4_KUNINGAN_TIMUR = '31.74.02.1006';
 // Saat false, tampilan baca publik tetap menyamarkan PII (NIK, No HP/Email pelapor) dan menyembunyikan Audit_Log.
 const REQUIRE_LOGIN_FOR_READ = false;
 var __currentRpcSession_ = null;
+var __isHttpCall_ = false;
+function isAutomatedBackgroundTrigger_() {
+  return !__isHttpCall_ && !__currentRpcSession_;
+}
 const SHEETS_SETUP_CACHE_KEY_ = 'FMS_SHEETS_VERIFIED_V11_VENDOR_BA';
 var __sheetsSetupDone_ = false;
 const ACCESS_DENIED_ERR_ = 'Akses Ditolak: Hanya Admin yang dapat mengubah atau menghapus data ini.';
@@ -152,22 +156,6 @@ const PORTAL_GMAIL_OWNER = (function () {
   } catch (e) {}
   return 'selamet2424@gmail.com';
 })();
-const LIVE_CHAT_HEADERS_ = [
-  'id',
-  'channelId',
-  'senderUsername',
-  'senderName',
-  'senderRole',
-  'senderTeam',
-  'senderAvatar',
-  'text',
-  'timestamp',
-  'replyToJson',
-  'attachmentUrl',
-  'attachmentName',
-  'reactionsJson',
-  'pinned'
-];
 const TIKET_PORTAL_HEADERS_ = [
   'No_Tiket',
   'Tanggal_Laporan',
@@ -815,11 +803,7 @@ function isScriptOwnerInteractiveRun_() {
 }
 
 function migrateToFiveSpreadsheets(actorRole) {
-  if (actorRole !== undefined && actorRole !== null && actorRole !== '') {
-    assertAdminActorRole_(actorRole);
-  } else if (!isScriptOwnerInteractiveRun_()) {
-    throw new Error(ACCESS_DENIED_ERR_);
-  }
+  assertAdminActorRole_(actorRole);
   var result = runSplitDbMigrationInternal_(true);
   try {
     Logger.log('MIGRASI 5 FILE SPREADSHEET SELESAI: ' + JSON.stringify(result));
@@ -828,11 +812,7 @@ function migrateToFiveSpreadsheets(actorRole) {
 }
 
 function getDatabaseSplitStatus(actorRole) {
-  if (actorRole !== undefined && actorRole !== null && actorRole !== '') {
-    assertAdminActorRole_(actorRole);
-  } else if (!isScriptOwnerInteractiveRun_()) {
-    throw new Error(ACCESS_DENIED_ERR_);
-  }
+  assertAdminActorRole_(actorRole);
   var props = PropertiesService.getScriptProperties();
   var files = [];
   for (var i = 0; i < SPLIT_DB_GROUP_ORDER_.length; i++) {
@@ -1025,6 +1005,58 @@ function issueSessionToken_(username, role) {
   return 'v1.' + payloadB64 + '.' + bytesToHexServer_(sigBytes);
 }
 
+function invalidateUserAuthCache_(username) {
+  try {
+    var norm = String(username || '').trim().toLowerCase();
+    if (!norm) return;
+    CacheService.getScriptCache().remove('fms_usr_auth_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48));
+  } catch (e) {}
+}
+
+function getLiveUserAuthState_(username) {
+  var norm = String(username || '').trim().toLowerCase();
+  if (!norm) return { ok: false, role: '' };
+  var cacheKey = 'fms_usr_auth_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48);
+  var cache = null;
+  try {
+    cache = CacheService.getScriptCache();
+    var cached = cache ? cache.get(cacheKey) : null;
+    if (cached) {
+      var parsedCache = JSON.parse(cached);
+      if (parsedCache && typeof parsedCache.ok === 'boolean') {
+        return parsedCache;
+      }
+    }
+  } catch (ce) {}
+  try {
+    var ss = getSpreadsheet_();
+    var uSheet = ss.getSheetByName(SHEET_USERS);
+    if (!uSheet || uSheet.getLastRow() <= 1) {
+      return { ok: true, role: '' };
+    }
+    var rows = uSheet.getDataRange().getValues();
+    var isNewSchema = rows.length > 0 && String(rows[0][0] || '').trim().toLowerCase() === 'id';
+    var uCol = isNewSchema ? 3 : 0;
+    var rCol = isNewSchema ? 5 : 2;
+    var state = { ok: false, role: '' };
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][uCol] || '').trim().toLowerCase() === norm) {
+        var st = isNewSchema ? normalizeUserStatus_(rows[i][7]) : 'Aktif';
+        if (st !== 'Nonaktif') {
+          state = { ok: true, role: normalizeUserRole_(rows[i][rCol]).toUpperCase() };
+        }
+        break;
+      }
+    }
+    try {
+      if (cache) cache.put(cacheKey, JSON.stringify(state), 120);
+    } catch (ce2) {}
+    return state;
+  } catch (err) {
+    return { ok: true, role: '' };
+  }
+}
+
 function verifySessionToken_(token) {
   var raw = String(token === undefined || token === null ? '' : token).trim();
   if (!raw || raw.indexOf('v1.') !== 0) return null;
@@ -1040,10 +1072,13 @@ function verifySessionToken_(token) {
     if (!parsed || !parsed.u || !parsed.exp || Number(parsed.exp) < Date.now()) {
       return null;
     }
+    var normUser = String(parsed.u).trim().toLowerCase();
     var verifiedRole = normalizeUserRole_(parsed.r).toUpperCase();
+    var liveState = getLiveUserAuthState_(normUser);
+    if (!liveState.ok) return null;
     return {
-      username: String(parsed.u).trim().toLowerCase(),
-      role: verifiedRole
+      username: normUser,
+      role: liveState.role || verifiedRole
     };
   } catch (e) {
     return null;
@@ -1062,7 +1097,7 @@ function requireVerifiedSession_(actorRoleOrToken) {
   if (__currentRpcSession_ && __currentRpcSession_.username && __currentRpcSession_.role) {
     return __currentRpcSession_;
   }
-  if (isScriptOwnerInteractiveRun_()) {
+  if (!__isHttpCall_ && isScriptOwnerInteractiveRun_()) {
     return { username: 'owner', role: 'ADMIN' };
   }
   throw new Error('Sesi login tidak valid atau kedaluwarsa. Silakan login ulang.');
@@ -1130,6 +1165,7 @@ function isUsernameGuestRole_(ss, username) {
 }
 
 function doGet(e) {
+  __isHttpCall_ = true;
   try {
     var apiMode = e && e.parameter && e.parameter.api ? String(e.parameter.api).trim().toLowerCase() : '';
     if (apiMode === 'health') {
@@ -1178,6 +1214,8 @@ function doGet(e) {
     )
       .setTitle('FMS MHKN — Galat')
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  } finally {
+    __isHttpCall_ = false;
   }
 }
 
@@ -2232,7 +2270,7 @@ function maskPortalTicketsPii_(list) {
 
 function resolveReadSession_(sessionToken) {
   var verified = verifySessionToken_(sessionToken) || __currentRpcSession_ || null;
-  if (REQUIRE_LOGIN_FOR_READ && !verified && !isScriptOwnerInteractiveRun_()) {
+  if (REQUIRE_LOGIN_FOR_READ && !verified && !(!__isHttpCall_ && isScriptOwnerInteractiveRun_())) {
     throw new Error('Akses Ditolak: Silakan login terlebih dahulu untuk melihat data FMS MHKN.');
   }
   return verified;
@@ -2596,7 +2634,8 @@ function getHistoricalDailyChecklist(startDate, endDate, sessionToken) {
   };
 }
 
-function getHistoricalData(targetSheet, startDate, endDate) {
+function getHistoricalData(targetSheet, startDate, endDate, sessionToken) {
+  resolveReadSession_(sessionToken);
   setupSheets_();
   var ss = getSpreadsheet_();
   var range = normalizeQueryDateRange_(startDate, endDate);
@@ -2808,6 +2847,19 @@ function assertAdminActorRole_(actorRoleOrToken) {
  */
 function updateOwnProfile(profileObj, actorRole) {
   var session = assertWritableActorRole_(actorRole || (profileObj && (profileObj.sessionToken || profileObj.actorRole)));
+  var targetUsernamePre = String(session.username || '').trim();
+  if (!targetUsernamePre || targetUsernamePre === 'owner') {
+    targetUsernamePre = String((profileObj && profileObj.username) || '').trim();
+  }
+  var preUploadedAvatar =
+    profileObj && typeof profileObj.avatar === 'string' && isRasterBase64DataUrl_(profileObj.avatar)
+      ? ensureDrivePhotoUrl_(
+          profileObj.avatar,
+          'Profil_Akun',
+          '',
+          'avatar_' + sanitizeDriveSegment_(targetUsernamePre || 'user', 'user')
+        )
+      : (profileObj && typeof profileObj.avatar === 'string' ? profileObj.avatar : undefined);
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -2865,11 +2917,12 @@ function updateOwnProfile(profileObj, actorRole) {
       jabatan: isNewSchema ? String(existing[6] || '') : '',
       status: existingStatus,
       tim: isNewSchema ? String(existing[9] || '') : String(existing[4] || ''),
-      avatar: profileObj && typeof profileObj.avatar === 'string' ? profileObj.avatar : existingAvatar,
+      avatar: preUploadedAvatar !== undefined ? preUploadedAvatar : existingAvatar,
       updatedAt: nowWibIso_()
     };
     upsertUserRow_(sheet, safeUserObj);
     SpreadsheetApp.flush();
+    invalidateUserAuthCache_(safeUserObj.username);
     appendAuditLog_({
       actorUsername: safeUserObj.username,
       actorName: safeUserObj.nama_lengkap,
@@ -3030,22 +3083,37 @@ function migrateLegacyUsersSheet_(uSheet) {
 
 function saveUser(userObj, actorRole) {
   const adminSession = assertAdminActorRole_(actorRole);
+  var safeUserInput = userObj || {};
+  if (typeof safeUserInput.avatar === 'string' && isRasterBase64DataUrl_(safeUserInput.avatar)) {
+    var copy = {};
+    for (var k in safeUserInput) {
+      if (Object.prototype.hasOwnProperty.call(safeUserInput, k)) copy[k] = safeUserInput[k];
+    }
+    copy.avatar = ensureDrivePhotoUrl_(
+      safeUserInput.avatar,
+      'Profil_Akun',
+      '',
+      'avatar_' + sanitizeDriveSegment_(safeUserInput.username || 'user', 'user')
+    );
+    safeUserInput = copy;
+  }
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     setupSheets_();
     const ss = getSpreadsheet_();
     const sheet = ss.getSheetByName(SHEET_USERS);
-    upsertUserRow_(sheet, userObj || {});
+    upsertUserRow_(sheet, safeUserInput);
     SpreadsheetApp.flush();
+    invalidateUserAuthCache_(safeUserInput.username);
     appendAuditLog_({
       actorUsername: adminSession.username,
       actorName: adminSession.username,
       actorRole: 'admin',
       module: 'USER',
       action: 'SAVE_USER',
-      targetId: String((userObj && userObj.username) || ''),
-      summary: 'Simpan akun @' + String((userObj && userObj.username) || '') + ' (' + String((userObj && userObj.role) || 'user') + ', ' + normalizeUserStatus_(userObj && userObj.status) + ')'
+      targetId: String(safeUserInput.username || ''),
+      summary: 'Simpan akun @' + String(safeUserInput.username || '') + ' (' + String(safeUserInput.role || 'user') + ', ' + normalizeUserStatus_(safeUserInput.status) + ')'
     });
     return { ok: true, users: readUsersFromSheet_(ss, false) };
   } finally {
@@ -3068,16 +3136,19 @@ function deleteUser(username, actorRole) {
     if (!target || target === 'selamet' || target === 'usr-admin-selamet') {
       throw new Error('Akun Admin Utama (@selamet) tidak dapat dihapus.');
     }
+    var deletedUsername = '';
     for (var i = 1; i < data.length; i++) {
       if (
         String(data[i][usernameCol] || '').trim().toLowerCase() === target ||
         String(data[i][0] || '').trim().toLowerCase() === target
       ) {
+        deletedUsername = String(data[i][usernameCol] || '').trim();
         sheet.deleteRow(i + 1);
         break;
       }
     }
     SpreadsheetApp.flush();
+    invalidateUserAuthCache_(deletedUsername || target);
     appendAuditLog_({
       actorUsername: adminSession.username,
       actorName: adminSession.username,
@@ -4402,18 +4473,35 @@ function installYearlyPpmTrigger(actorRole) {
   }
 }
 
+function removeYearlyPpmTrigger(actorRole) {
+  assertAdminActorRole_(actorRole);
+  var triggers = ScriptApp.getProjectTriggers();
+  var removed = 0;
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'autoRenewPpmHvacYearly') {
+      ScriptApp.deleteTrigger(triggers[i]);
+      removed++;
+    }
+  }
+  PropertiesService.getScriptProperties().setProperty('PPM_AUTO_RENEW_TRIGGER', 'false');
+  return { ok: true, removed: removed, message: 'Trigger PPM Tahunan otomatis dinonaktifkan.' };
+}
+
 function saveUtilityTestLog(obj, actorRole) {
   assertWritableActorRole_(actorRole || (obj && obj.actorRole));
+  if (!obj || !String(obj.id || '').trim()) {
+    throw new Error('ID log uji fungsi wajib diisi.');
+  }
+  const monthKey = normalizePhotoMonth_(obj.tanggalJam);
+  const prefix = 'uji_' + sanitizeDriveSegment_(obj.category || 'util', 'util');
+  const photoRes = ensureDrivePhotoList_(obj.fotoBukti, 'Uji_Fungsi', monthKey, prefix);
+  const docUrl = ensureDrivePhotoUrl_(obj.dokumentasi || '', 'Uji_Fungsi', monthKey, prefix + '_doc');
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
     setupSheets_();
     const sheet = getSpreadsheet_().getSheetByName(SHEET_UTILITY_TESTS);
     const data = sheet.getDataRange().getValues();
-    const monthKey = normalizePhotoMonth_(obj.tanggalJam);
-    const prefix = 'uji_' + sanitizeDriveSegment_(obj.category || 'util', 'util');
-    const photoRes = ensureDrivePhotoList_(obj.fotoBukti, 'Uji_Fungsi', monthKey, prefix);
-    const docUrl = ensureDrivePhotoUrl_(obj.dokumentasi || '', 'Uji_Fungsi', monthKey, prefix + '_doc');
     const rowValues = [
       String(obj.id),
       String(obj.category || 'GENSET'),
@@ -4503,16 +4591,19 @@ function saveEquipmentHistoryItem(obj, actorRole) {
   if (obj && isDisabledAutoEquipmentHistoryRow_(obj.id, obj.kodeAlat, obj.deskripsiPekerjaan)) {
     return { ok: true, saved: false, skipped: true };
   }
+  if (!obj || !String(obj.id || '').trim()) {
+    throw new Error('ID histori alat wajib diisi.');
+  }
+  const monthKey = normalizePhotoMonth_(obj.bulan || obj.tanggal);
+  const tag = sanitizeDriveSegment_(obj.kodeAlat || obj.namaAlat || 'alat', 'alat');
+  const docUrl = ensureDrivePhotoUrl_(obj.dokumentasi || '', 'Histori_Alat', monthKey, 'histori_' + tag);
+  const poUrl = ensureDrivePhotoUrl_(obj.poPembelian || '', 'Histori_Alat', monthKey, 'po_' + tag);
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
     setupSheets_();
     const sheet = getSpreadsheet_().getSheetByName(SHEET_EQUIPMENT_HISTORY);
     const data = sheet.getDataRange().getValues();
-    const monthKey = normalizePhotoMonth_(obj.bulan || obj.tanggal);
-    const tag = sanitizeDriveSegment_(obj.kodeAlat || obj.namaAlat || 'alat', 'alat');
-    const docUrl = ensureDrivePhotoUrl_(obj.dokumentasi || '', 'Histori_Alat', monthKey, 'histori_' + tag);
-    const poUrl = ensureDrivePhotoUrl_(obj.poPembelian || '', 'Histori_Alat', monthKey, 'po_' + tag);
     const rowValues = [
       String(obj.id),
       "'" + String(obj.bulan || monthKey),
@@ -4714,6 +4805,12 @@ function panelKwhCompositeKey_(bulan, lantai, namaPanel) {
 
 function savePanelKwhLog(obj, actorRole) {
   assertWritableActorRole_(actorRole || (obj && obj.actorRole));
+  if (!obj || !String(obj.id || '').trim()) {
+    throw new Error('ID catatan KWH Panel wajib diisi.');
+  }
+  const monthKey = normalizePhotoMonth_(obj.bulan || obj.tanggalCatat);
+  const tag = sanitizeDriveSegment_(obj.kodePanel || obj.namaPanel || 'panel', 'panel');
+  const fotoUrl = ensureDrivePhotoUrl_(obj.fotoMeter || '', 'KWH_Panel', monthKey, 'kwh_' + tag);
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -4721,9 +4818,6 @@ function savePanelKwhLog(obj, actorRole) {
     const ss = getSpreadsheet_();
     const sheet = ss.getSheetByName(SHEET_PANEL_KWH);
     const data = sheet.getDataRange().getValues();
-    const monthKey = normalizePhotoMonth_(obj.bulan || obj.tanggalCatat);
-    const tag = sanitizeDriveSegment_(obj.kodePanel || obj.namaPanel || 'panel', 'panel');
-    const fotoUrl = ensureDrivePhotoUrl_(obj.fotoMeter || '', 'KWH_Panel', monthKey, 'kwh_' + tag);
     const bulanVal = String(obj.bulan || monthKey);
     const lantaiVal = sanitizeSheetText_(obj.lantai || '', 80);
     const namaPanelVal = sanitizeSheetText_(obj.namaPanel || '', 160);
@@ -4780,12 +4874,28 @@ function savePanelKwhLog(obj, actorRole) {
 
 function savePanelKwhLogsBatch(logs, actorRole) {
   const actorSession = assertWritableActorRole_(actorRole);
+  const preparedLogs = Array.isArray(logs)
+    ? logs.map(function (obj) {
+        if (!obj || !obj.id) return obj;
+        if (obj.fotoMeter && isRasterBase64DataUrl_(obj.fotoMeter)) {
+          var monthKeyPre = normalizePhotoMonth_(obj.bulan || obj.tanggalCatat);
+          var tagPre = sanitizeDriveSegment_(obj.kodePanel || obj.namaPanel || 'panel', 'panel');
+          var copy = {};
+          for (var k in obj) {
+            if (Object.prototype.hasOwnProperty.call(obj, k)) copy[k] = obj[k];
+          }
+          copy.fotoMeter = ensureDrivePhotoUrl_(obj.fotoMeter, 'KWH_Panel', monthKeyPre, 'kwh_' + tagPre);
+          return copy;
+        }
+        return obj;
+      })
+    : [];
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
     setupSheets_();
     const ss = getSpreadsheet_();
-    if (!Array.isArray(logs) || logs.length === 0) {
+    if (!Array.isArray(preparedLogs) || preparedLogs.length === 0) {
       return { ok: true, panelKwhLogs: readPanelKwhLogsFromSheet_(ss) };
     }
     const sheet = ss.getSheetByName(SHEET_PANEL_KWH);
@@ -4804,8 +4914,8 @@ function savePanelKwhLogsBatch(logs, actorRole) {
     var existingModified = false;
     var expectedCols = 18;
     var appliedLogs = [];
-    for (var j = 0; j < logs.length; j++) {
-      var obj = logs[j];
+    for (var j = 0; j < preparedLogs.length; j++) {
+      var obj = preparedLogs[j];
       if (!obj || !obj.id) continue;
       var monthKey = normalizePhotoMonth_(obj.bulan || obj.tanggalCatat);
       var bulanVal = String(obj.bulan || monthKey);
@@ -4830,10 +4940,7 @@ function savePanelKwhLogsBatch(logs, actorRole) {
         }
       }
 
-      var tag = sanitizeDriveSegment_(obj.kodePanel || obj.namaPanel || 'panel', 'panel');
-      var fotoUrl = obj.fotoMeter
-        ? ensureDrivePhotoUrl_(obj.fotoMeter, 'KWH_Panel', monthKey, 'kwh_' + tag)
-        : '';
+      var fotoUrl = obj.fotoMeter ? String(obj.fotoMeter).trim() : '';
       var effectiveId = existingIdx !== undefined ? String(data[existingIdx][0]) : String(obj.id);
       var rowValues = [
         effectiveId,
@@ -5284,6 +5391,7 @@ function saveDailyChecklistRecord(obj, actorRole) {
       obj.updatedAt || Date.now()
     ];
 
+    var prevWasAbnormal = matchedIdx > -1 && String(data[matchedIdx][7] || 'Normal').trim().toLowerCase() !== 'normal';
     if (matchedIdx > -1) {
       sheet.getRange(matchedIdx + 1, 1, 1, rowValues.length).setValues([rowValues]);
     } else {
@@ -5309,7 +5417,7 @@ function saveDailyChecklistRecord(obj, actorRole) {
     }
 
     SpreadsheetApp.flush();
-    if (!obj.isExample && String(obj.statusKondisi || 'Normal').trim().toLowerCase() !== 'normal') {
+    if (!obj.isExample && !prevWasAbnormal && String(obj.statusKondisi || 'Normal').trim().toLowerCase() !== 'normal') {
       try { notifyTelegramAbnormalChecklist_(obj); } catch (tgChkErr) {}
     }
     return { ok: true, saved: true };
@@ -5495,6 +5603,7 @@ function getRpcAllowlist_() {
     setupPpmCategoryDriveFolder: setupPpmCategoryDriveFolder,
     setupPpmDriveFolder: setupPpmDriveFolder,
     installYearlyPpmTrigger: installYearlyPpmTrigger,
+    removeYearlyPpmTrigger: removeYearlyPpmTrigger,
     saveUtilityTestLog: saveUtilityTestLog,
     deleteUtilityTestLog: deleteUtilityTestLog,
     saveEquipmentHistoryItem: saveEquipmentHistoryItem,
@@ -5520,7 +5629,6 @@ function getRpcAllowlist_() {
     detectTelegramChatId: detectTelegramChatId,
     setupTelegramWebhook: setupTelegramWebhook,
     removeTelegramWebhook: removeTelegramWebhook,
-    pollTelegramCommands: pollTelegramCommands,
     sendShiftChecklistReminderTelegram: sendShiftChecklistReminderTelegram,
     setupDailyReminderTrigger: setupDailyReminderTrigger,
     removeDailyReminderTrigger: removeDailyReminderTrigger,
@@ -5577,8 +5685,9 @@ function getRpcAllowlist_() {
  */
 function ocrMeterWithGemini(payload, actorRole) {
   assertWritableActorRole_(actorRole || (payload && payload.actorRole));
-  var apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
-  if (!apiKey || !String(apiKey).trim()) {
+  var aiCfg = readAiAgentConfig_(true);
+  var apiKey = String(aiCfg.apiKey || PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim();
+  if (!apiKey) {
     return {
       success: false,
       error: 'GEMINI_API_KEY belum diatur di Script Properties Apps Script. Silakan input angka meter secara manual atau tambahkan GEMINI_API_KEY.'
@@ -5592,7 +5701,12 @@ function ocrMeterWithGemini(payload, actorRole) {
     return { success: false, error: 'Foto meteran tidak valid.' };
   }
   try {
-    var url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=' + encodeURIComponent(String(apiKey).trim());
+    var modelsToTry = [];
+    [aiCfg.model, 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3-flash-preview'].forEach(function (mdl) {
+      if (mdl && mdl !== 'gemini-2.0-flash' && modelsToTry.indexOf(mdl) === -1) {
+        modelsToTry.push(mdl);
+      }
+    });
     var reqBody = {
       contents: [
         {
@@ -5608,41 +5722,68 @@ function ocrMeterWithGemini(payload, actorRole) {
       ],
       generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
     };
-    var resp = UrlFetchApp.fetch(url, {
-      method: 'post',
-      contentType: 'application/json',
-      payload: JSON.stringify(reqBody),
-      muteHttpExceptions: true
-    });
-    if (resp.getResponseCode() >= 400) {
-      return { success: false, error: 'Gemini API error HTTP ' + resp.getResponseCode() };
+    var triedDiscovery = false;
+    var lastErr = 'Gagal membaca OCR Gemini.';
+    for (var mi = 0; mi < modelsToTry.length; mi++) {
+      var modelName = modelsToTry[mi];
+      var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelName) + ':generateContent?key=' + encodeURIComponent(apiKey);
+      var resp = UrlFetchApp.fetch(url, {
+        method: 'post',
+        contentType: 'application/json',
+        payload: JSON.stringify(reqBody),
+        muteHttpExceptions: true
+      });
+      var code = resp.getResponseCode();
+      var respText = resp.getContentText() || '';
+      if (code >= 200 && code < 300) {
+        var parsed = JSON.parse(respText);
+        var parts = parsed && parsed.candidates && parsed.candidates[0] && parsed.candidates[0].content && parsed.candidates[0].content.parts;
+        var textOut = '';
+        if (Array.isArray(parts)) {
+          for (var pi = 0; pi < parts.length; pi++) {
+            if (parts[pi] && parts[pi].text && !parts[pi].thought) {
+              textOut = String(parts[pi].text);
+              break;
+            }
+          }
+        }
+        var cleanJson = String(textOut || '{}').trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '').trim();
+        var data = JSON.parse(cleanJson || '{}');
+        return { success: typeof data.reading === 'number' && isFinite(data.reading), model: modelName, data: data };
+      }
+      if (code === 400 || code === 401 || code === 403) {
+        return { success: false, error: 'Gemini API Key ditolak atau tidak valid (HTTP ' + code + ').' };
+      }
+      if (code === 404 || code === 503 || code === 500 || code === 429) {
+        lastErr = 'Gemini API error HTTP ' + code + ' (' + modelName + ')';
+        if (code === 404 && mi === modelsToTry.length - 1 && !triedDiscovery) {
+          triedDiscovery = true;
+          var discovered = discoverGeminiFlashModel_(apiKey, modelsToTry);
+          if (discovered) modelsToTry.push(discovered);
+        }
+        continue;
+      }
+      return { success: false, error: 'Gemini API error HTTP ' + code };
     }
-    var parsed = JSON.parse(resp.getContentText());
-    var textOut =
-      parsed &&
-      parsed.candidates &&
-      parsed.candidates[0] &&
-      parsed.candidates[0].content &&
-      parsed.candidates[0].content.parts &&
-      parsed.candidates[0].content.parts[0] &&
-      parsed.candidates[0].content.parts[0].text;
-    var data = JSON.parse(String(textOut || '{}'));
-    return { success: typeof data.reading === 'number' && isFinite(data.reading), data: data };
+    return { success: false, error: lastErr };
   } catch (err) {
     return { success: false, error: 'Gagal membaca OCR Gemini: ' + (err && err.message ? err.message : String(err)) };
   }
 }
 
 function handleRpcPost_(payload) {
+  __isHttpCall_ = true;
   var fnName = String(payload.fn || '').trim();
   var allowlist = getRpcAllowlist_();
   if (!fnName || !Object.prototype.hasOwnProperty.call(allowlist, fnName)) {
+    __isHttpCall_ = false;
     return jsonResponse_({ ok: false, error: 'Fungsi RPC tidak diizinkan atau tidak dikenal: ' + fnName });
   }
   var args = Array.isArray(payload.args) ? payload.args.slice() : [];
   var token = String(payload.sessionToken || '').trim();
   var verified = token ? verifySessionToken_(token) : null;
   if (token && !verified && fnName !== 'authenticateUser' && fnName !== 'healthCheck' && fnName !== 'getBootstrapConfig') {
+    __isHttpCall_ = false;
     return jsonResponse_({
       ok: false,
       authError: true,
@@ -5658,6 +5799,8 @@ function handleRpcPost_(payload) {
       if (!args[1] && token) args[1] = token;
     } else if (fnName === 'getHistoricalReports' || fnName === 'getHistoricalDailyChecklist') {
       if (!args[2] && token) args[2] = token;
+    } else if (fnName === 'getHistoricalData') {
+      if (!args[3] && token) args[3] = token;
     }
     var result = allowlist[fnName].apply(null, args);
     return jsonResponse_({ ok: true, result: result });
@@ -5667,35 +5810,42 @@ function handleRpcPost_(payload) {
     return jsonResponse_({ ok: false, authError: isAuthErr, error: msg });
   } finally {
     __currentRpcSession_ = null;
+    __isHttpCall_ = false;
   }
 }
 
 function doPost(e) {
-  var rawPayload = {};
+  __isHttpCall_ = true;
   try {
-    rawPayload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-  } catch (parseErr) {
-    return jsonResponse_({ ok: false, error: 'Payload JSON tidak valid.' });
-  }
-
-  // Jalur utama Hybrid Frontend (GitHub Pages -> GAS JSON-RPC API)
-  // Tiap fungsi write mengelola ScriptLock sendiri agar read/auth tidak terblokir!
-  if (rawPayload && rawPayload.rpc === true) {
-    return handleRpcPost_(rawPayload);
-  }
-
-  // Jalur Webhook 2-Arah Telegram Bot (perintah /portal, /chiller, /ceklis, /stok, /kalibrasi, /ringkasan)
-  if (rawPayload && rawPayload.update_id !== undefined && (rawPayload.message || rawPayload.edited_message)) {
+    var rawPayload = {};
     try {
-      handleTelegramWebhook_(rawPayload);
-    } catch (tgErr) {}
-    return jsonResponse_({ ok: true });
-  }
+      rawPayload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    } catch (parseErr) {
+      return jsonResponse_({ ok: false, error: 'Payload JSON tidak valid.' });
+    }
 
-  const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try {
-    var payload = rawPayload;
+    // Jalur utama Hybrid Frontend (GitHub Pages -> GAS JSON-RPC API)
+    // Tiap fungsi write mengelola ScriptLock sendiri agar read/auth tidak terblokir!
+    if (rawPayload && rawPayload.rpc === true) {
+      return handleRpcPost_(rawPayload);
+    }
+
+    // Jalur Webhook 2-Arah Telegram Bot (wajib secret query token)
+    if (rawPayload && rawPayload.update_id !== undefined && (rawPayload.message || rawPayload.edited_message)) {
+      var incomingTgSecret = String((e && e.parameter && e.parameter.tg_secret) || '').trim();
+      var expectedTgSecret = getSessionSigningSecret_().slice(0, 32);
+      if (incomingTgSecret && timingSafeEqualServer_(incomingTgSecret, expectedTgSecret)) {
+        try {
+          handleTelegramWebhook_(rawPayload);
+        } catch (tgErr) {}
+      }
+      return jsonResponse_({ ok: true });
+    }
+
+    const lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    try {
+      var payload = rawPayload;
     var action = String(payload.action || '').trim();
     // Keamanan: Wajib token sesi HMAC untuk semua aksi legacy doPost!
     var token = String(payload.sessionToken || payload.token || '').trim();
@@ -5845,13 +5995,16 @@ function doPost(e) {
     return ContentService.createTextOutput(
       JSON.stringify({ ok: false, error: 'Unsupported action' })
     ).setMimeType(ContentService.MimeType.JSON);
-  } catch (err) {
-    return ContentService.createTextOutput(
-      JSON.stringify({ ok: false, error: String(err) })
-    ).setMimeType(ContentService.MimeType.JSON);
+    } catch (err) {
+      return ContentService.createTextOutput(
+        JSON.stringify({ ok: false, error: String(err) })
+      ).setMimeType(ContentService.MimeType.JSON);
+    } finally {
+      __currentRpcSession_ = null;
+      lock.releaseLock();
+    }
   } finally {
-    __currentRpcSession_ = null;
-    lock.releaseLock();
+    __isHttpCall_ = false;
   }
 }
 
@@ -6282,7 +6435,9 @@ function upsertPortalTicketsToSheet_(sheet, incomingItems, mode) {
  * - Jika dipanggil trigger 5 menit, menarik email unread + email 2 hari terakhir (aman walau sempat dibuka di HP).
  */
 function syncTiketDariGmail(forceRecent, actorRole) {
-  assertWritableActorRole_(actorRole);
+  if (!isAutomatedBackgroundTrigger_()) {
+    assertWritableActorRole_(actorRole);
+  }
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -6411,9 +6566,7 @@ function syncTiketDariGmail(forceRecent, actorRole) {
  * Mengaktifkan trigger otomatis syncTiketDariGmail setiap 5 menit pada akun selamet2424@gmail.com.
  */
 function setupTriggerGmail(actorRole) {
-  if (actorRole !== undefined && actorRole !== null && String(actorRole).trim() !== '') {
-    assertAdminActorRole_(actorRole);
-  }
+  assertAdminActorRole_(actorRole);
   try {
     var triggers = ScriptApp.getProjectTriggers();
     for (var i = 0; i < triggers.length; i++) {
@@ -6441,9 +6594,7 @@ function setupTriggerGmail(actorRole) {
 }
 
 function removeTriggerGmail(actorRole) {
-  if (actorRole !== undefined && actorRole !== null && String(actorRole).trim() !== '') {
-    assertAdminActorRole_(actorRole);
-  }
+  assertAdminActorRole_(actorRole);
   try {
     var triggers = ScriptApp.getProjectTriggers();
     var removed = 0;
@@ -6484,22 +6635,22 @@ function importPortalTicketsBatch(ticketsArray, actorRole) {
 
 function updatePortalTicketAction(ticketObj, actorRole) {
   assertWritableActorRole_(actorRole || (ticketObj && ticketObj.actorRole));
+  var obj = ticketObj || {};
+  var monthKey = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM');
+  var fotoUrl = String(obj.fotoBuktiUrl || '').trim();
+  if (fotoUrl && isRasterBase64DataUrl_(fotoUrl)) {
+    fotoUrl = ensureDrivePhotoUrl_(
+      fotoUrl,
+      'Tiket_Portal',
+      monthKey,
+      'tiket_' + sanitizeDriveSegment_(obj.noTiket || 'fms', 'fms')
+    );
+  }
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     var ss = getSpreadsheet_();
     var sheet = ensureTiketPortalSheet_(ss);
-    var obj = ticketObj || {};
-    var monthKey = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM');
-    var fotoUrl = String(obj.fotoBuktiUrl || '').trim();
-    if (fotoUrl && isRasterBase64DataUrl_(fotoUrl)) {
-      fotoUrl = ensureDrivePhotoUrl_(
-        fotoUrl,
-        'Tiket_Portal',
-        monthKey,
-        'tiket_' + sanitizeDriveSegment_(obj.noTiket || 'fms', 'fms')
-      );
-    }
     var updatedTicket = {
       noTiket: obj.noTiket,
       tanggalLaporan: obj.tanggalLaporan,
@@ -6568,243 +6719,6 @@ function deletePortalTicket(noTiket, actorRole) {
 }
 
 // ============================================================================
-// LIVE CHAT PERSISTENCE (Google Sheets tab: Live_Chat)
-// ============================================================================
-function ensureLiveChatSheet_(ss) {
-  var targetSs = ss || getSpreadsheet_();
-  var sheet = targetSs.getSheetByName(SHEET_LIVE_CHAT);
-  if (!sheet) {
-    sheet = targetSs.insertSheet(SHEET_LIVE_CHAT);
-    sheet.getRange(1, 1, 1, LIVE_CHAT_HEADERS_.length).setValues([LIVE_CHAT_HEADERS_]);
-    sheet.getRange(1, 1, 1, LIVE_CHAT_HEADERS_.length)
-      .setFontWeight('bold')
-      .setBackground('#0f766e')
-      .setFontColor('#ffffff');
-    sheet.setFrozenRows(1);
-  } else {
-    ensureSheetHeaders_(sheet, LIVE_CHAT_HEADERS_);
-  }
-  return sheet;
-}
-
-function readChatMessagesFromSheet_(ss) {
-  var targetSs = ss || getSpreadsheet_();
-  var sheet = ensureLiveChatSheet_(targetSs);
-  var rows = sheet.getDataRange().getValues();
-  if (!rows || rows.length <= 1) return [];
-  var out = [];
-  for (var i = 1; i < rows.length; i++) {
-    var r = rows[i];
-    if (!r[0]) continue;
-    var replyTo = undefined;
-    var reactions = {};
-    try {
-      if (r[9]) replyTo = JSON.parse(String(r[9]));
-    } catch (e) {}
-    try {
-      if (r[12]) reactions = JSON.parse(String(r[12]));
-    } catch (e) {}
-    out.push({
-      id: String(r[0]),
-      channelId: String(r[1] || 'koordinasi-umum'),
-      senderUsername: String(r[2] || ''),
-      senderName: String(r[3] || ''),
-      senderRole: normalizeUserRole_(r[4]),
-      senderTeam: String(r[5] || ''),
-      senderAvatar: String(r[6] || ''),
-      text: String(r[7] || ''),
-      createdAt: Number(r[8]) || Date.now(),
-      timestamp: Number(r[8]) || Date.now(),
-      replyTo: replyTo,
-      attachmentUrl: String(r[10] || '') || undefined,
-      attachmentName: String(r[11] || '') || undefined,
-      reactions: reactions,
-      pinned: String(r[13] || '').toLowerCase() === 'true'
-    });
-  }
-  out.sort(function (a, b) {
-    return (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0);
-  });
-  return out.length > 300 ? out.slice(out.length - 300) : out;
-}
-
-function getChatMessages() {
-  try {
-    var ss = getSpreadsheet_();
-    return { ok: true, chatMessages: readChatMessagesFromSheet_(ss) };
-  } catch (err) {
-    throw new Error('Gagal memuat pesan Live Chat: ' + (err && err.message ? err.message : err));
-  }
-}
-
-function saveChatMessage(msgObj, actorRole) {
-  assertWritableActorRole_(actorRole || (msgObj && msgObj.senderRole));
-  var lock = LockService.getScriptLock();
-  lock.waitLock(15000);
-  try {
-    var ss = getSpreadsheet_();
-    var m = msgObj || {};
-    if (isUsernameGuestRole_(ss, m.senderUsername)) {
-      throw new Error(GUEST_DENIED_ERR_);
-    }
-    var sheet = ensureLiveChatSheet_(ss);
-    var msgId = String(m.id || ('msg-' + Date.now() + '-' + Math.floor(Math.random() * 10000)));
-    var monthKey = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM');
-    var attachUrl = String(m.attachmentUrl || '');
-    if (attachUrl && isRasterBase64DataUrl_(attachUrl)) {
-      attachUrl = ensureDrivePhotoUrl_(
-        attachUrl,
-        'Live_Chat',
-        monthKey,
-        'chat_' + sanitizeDriveSegment_(m.senderUsername || 'user', 'user')
-      );
-    }
-    var msgTs = Number(m.createdAt || m.timestamp) || Date.now();
-    var row = [
-      msgId,
-      String(m.channelId || 'koordinasi-umum'),
-      String(m.senderUsername || ''),
-      sanitizeSheetText_(m.senderName || m.senderUsername || '', 120),
-      normalizeUserRole_(m.senderRole),
-      String(m.senderTeam || ''),
-      String(m.senderAvatar || ''),
-      sanitizeSheetText_(m.text || '', 2000),
-      msgTs,
-      m.replyTo ? JSON.stringify(m.replyTo) : '',
-      attachUrl,
-      sanitizeSheetText_(m.attachmentName || '', 160),
-      m.reactions ? JSON.stringify(m.reactions) : '{}',
-      m.pinned ? 'true' : 'false'
-    ];
-    // Prevent duplicate message IDs
-    var data = sheet.getDataRange().getValues();
-    for (var i = 1; i < data.length; i++) {
-      if (String(data[i][0]) === msgId) {
-        sheet.getRange(i + 1, 1, 1, row.length).setValues([row]);
-        SpreadsheetApp.flush();
-        return { ok: true, chatMessages: readChatMessagesFromSheet_(ss) };
-      }
-    }
-    sheet.appendRow(row);
-    SpreadsheetApp.flush();
-    return { ok: true, chatMessages: readChatMessagesFromSheet_(ss) };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function toggleChatReaction(messageId, emoji, username, actorRole) {
-  assertWritableActorRole_(actorRole);
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    var ss = getSpreadsheet_();
-    if (isUsernameGuestRole_(ss, username)) {
-      throw new Error(GUEST_DENIED_ERR_);
-    }
-    var sheet = ensureLiveChatSheet_(ss);
-    var data = sheet.getDataRange().getValues();
-    var user = String(username || '').trim();
-    var em = String(emoji || '').trim();
-    if (!user || !em) return { ok: true, chatMessages: readChatMessagesFromSheet_(ss) };
-    for (var i = 1; i < data.length; i++) {
-      if (String(data[i][0]) === String(messageId)) {
-        var reactions = {};
-        try {
-          if (data[i][12]) reactions = JSON.parse(String(data[i][12]));
-        } catch (e) {}
-        var list = Array.isArray(reactions[em]) ? reactions[em] : [];
-        var idx = list.indexOf(user);
-        if (idx >= 0) {
-          list.splice(idx, 1);
-        } else {
-          list.push(user);
-        }
-        if (list.length === 0) {
-          delete reactions[em];
-        } else {
-          reactions[em] = list;
-        }
-        sheet.getRange(i + 1, 13).setValue(JSON.stringify(reactions));
-        SpreadsheetApp.flush();
-        break;
-      }
-    }
-    return { ok: true, chatMessages: readChatMessagesFromSheet_(ss) };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function toggleChatPin(messageId, pinned, actorRole) {
-  assertAdminActorRole_(actorRole);
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    var ss = getSpreadsheet_();
-    var sheet = ensureLiveChatSheet_(ss);
-    var data = sheet.getDataRange().getValues();
-    for (var i = 1; i < data.length; i++) {
-      if (String(data[i][0]) === String(messageId)) {
-        sheet.getRange(i + 1, 14).setValue(pinned ? 'true' : 'false');
-        SpreadsheetApp.flush();
-        break;
-      }
-    }
-    return { ok: true, chatMessages: readChatMessagesFromSheet_(ss) };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function deleteChatMessage(messageId, actorRole, actorUsername) {
-  assertWritableActorRole_(actorRole);
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    var ss = getSpreadsheet_();
-    var sheet = ensureLiveChatSheet_(ss);
-    var data = sheet.getDataRange().getValues();
-    var isAdmin = String(actorRole || '').trim().toUpperCase() === 'ADMIN';
-    var actor = String(actorUsername || '').trim().toLowerCase();
-    for (var i = 1; i < data.length; i++) {
-      if (String(data[i][0]) === String(messageId)) {
-        var owner = String(data[i][2] || '').trim().toLowerCase();
-        if (!isAdmin && (!actor || owner !== actor)) {
-          throw new Error(ACCESS_DENIED_ERR_);
-        }
-        sheet.deleteRow(i + 1);
-        SpreadsheetApp.flush();
-        break;
-      }
-    }
-    return { ok: true, chatMessages: readChatMessagesFromSheet_(ss) };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function clearChatChannel(channelId, actorRole) {
-  assertAdminActorRole_(actorRole);
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    var ss = getSpreadsheet_();
-    var sheet = ensureLiveChatSheet_(ss);
-    var data = sheet.getDataRange().getValues();
-    for (var i = data.length - 1; i >= 1; i--) {
-      if (String(data[i][1]) === String(channelId)) {
-        sheet.deleteRow(i + 1);
-      }
-    }
-    SpreadsheetApp.flush();
-    return { ok: true, chatMessages: readChatMessagesFromSheet_(ss) };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-// ============================================================================
 // SECURITY: SHA-256 CREDENTIAL HASHING, AUTHENTICATION & AUDIT LOG
 // ============================================================================
 
@@ -6833,6 +6747,15 @@ function authenticateUser(username, plainPassword) {
     if (!normUser || !rawPass) {
       return { ok: false, error: 'Username dan password wajib diisi.' };
     }
+    var authCache = null;
+    var failKey = 'fms_login_fail_' + normUser.replace(/[^a-z0-9_.-]/g, '').slice(0, 48);
+    try {
+      authCache = CacheService.getScriptCache();
+      var failCount = Number((authCache && authCache.get(failKey)) || '0');
+      if (failCount >= 8) {
+        return { ok: false, error: 'Terlalu banyak percobaan login gagal. Silakan tunggu 10 menit lalu coba lagi.' };
+      }
+    } catch (rlErr) {}
     setupSheets_();
     var ss = getSpreadsheet_();
     var sheet = ss.getSheetByName(SHEET_USERS);
@@ -6867,6 +6790,12 @@ function authenticateUser(username, plainPassword) {
       var isHashed = storedPin.indexOf('sha256:') === 0 && storedPin.length === 71;
       var matched = isHashed ? storedPin === candidateHash : storedPin === rawPass || storedPin === rawPass.trim();
       if (!matched) {
+        try {
+          if (authCache) {
+            var curFails = Number(authCache.get(failKey) || '0');
+            authCache.put(failKey, String(curFails + 1), 600);
+          }
+        } catch (ce) {}
         return { ok: false, error: 'Username atau password salah.' };
       }
 
@@ -6874,6 +6803,11 @@ function authenticateUser(username, plainPassword) {
       if (status === 'Nonaktif') {
         return { ok: false, error: 'Akun Anda berstatus Nonaktif. Hubungi Kepala Unit FMS.' };
       }
+
+      try {
+        if (authCache) authCache.remove(failKey);
+      } catch (ce2) {}
+      invalidateUserAuthCache_(rowUser);
 
       // Auto-migrate legacy plaintext password to salted SHA-256 hash on login
       if (!isHashed && storedPin) {
@@ -6917,6 +6851,12 @@ function authenticateUser(username, plainPassword) {
         }
       };
     }
+    try {
+      if (authCache) {
+        var curMissingFails = Number(authCache.get(failKey) || '0');
+        authCache.put(failKey, String(curMissingFails + 1), 600);
+      }
+    } catch (ce3) {}
     return { ok: false, error: 'Username atau password salah.' };
   } catch (err) {
     return { ok: false, error: 'Gagal memverifikasi login: ' + (err && err.message ? err.message : err) };
@@ -7096,11 +7036,23 @@ function readDailyEmailConfig_() {
   };
 }
 
+function sanitizeDailyEmailConfigForClient_(cfg) {
+  var rawToken = String((cfg && cfg.telegramBotToken) || '').trim();
+  var copy = {};
+  for (var k in cfg) {
+    if (Object.prototype.hasOwnProperty.call(cfg, k)) copy[k] = cfg[k];
+  }
+  copy.hasTelegramBotToken = Boolean(rawToken);
+  copy.maskedTelegramBotToken = maskSecretKey_(rawToken);
+  copy.telegramBotToken = '';
+  return copy;
+}
+
 function getDailyEmailConfig(actorRole) {
   assertAdminActorRole_(actorRole);
   return {
     ok: true,
-    config: readDailyEmailConfig_()
+    config: sanitizeDailyEmailConfigForClient_(readDailyEmailConfig_())
   };
 }
 
@@ -7113,7 +7065,10 @@ function saveDailyEmailConfig(configInput, actorRole) {
   var ccList = sanitizeEmailList_(input.cc !== undefined ? input.cc : prev.cc);
   var enabled = input.enabled !== undefined ? Boolean(input.enabled) : prev.enabled;
   var telegramEnabled = input.telegramEnabled !== undefined ? Boolean(input.telegramEnabled) : prev.telegramEnabled;
-  var telegramBotToken = String(input.telegramBotToken !== undefined ? input.telegramBotToken : prev.telegramBotToken).trim();
+  var rawInputTgToken = input.telegramBotToken !== undefined ? String(input.telegramBotToken).trim() : '';
+  var telegramBotToken = input.clearTelegramBotToken === true
+    ? ''
+    : (rawInputTgToken && !/^\*+$/.test(rawInputTgToken) ? rawInputTgToken : prev.telegramBotToken);
   var telegramChatId = String(input.telegramChatId !== undefined ? input.telegramChatId : prev.telegramChatId).trim();
   var hourWib = Number(input.hourWib !== undefined ? input.hourWib : prev.hourWib);
   if (isNaN(hourWib) || hourWib < 0 || hourWib > 23) hourWib = 7;
@@ -7199,7 +7154,7 @@ function saveDailyEmailConfig(configInput, actorRole) {
   var saved = readDailyEmailConfig_();
   return {
     ok: true,
-    config: saved,
+    config: sanitizeDailyEmailConfigForClient_(saved),
     message: anyActive
       ? 'Jadwal rangkuman harian (' + channels.join(' & ') + ') aktif setiap hari pukul ' + String(hourWib).padStart(2, '0') + ':00 WIB.'
       : 'Pengaturan disimpan. Jadwal rangkuman harian dinonaktifkan.'
@@ -7716,7 +7671,8 @@ function sendTelegramHtmlMessage_(botToken, chatId, htmlText) {
 function detectTelegramChatId(botTokenInput, actorRole) {
   assertAdminActorRole_(actorRole);
   var cfg = readDailyEmailConfig_();
-  var token = String(botTokenInput || cfg.telegramBotToken || '').trim();
+  var cleanInput = (typeof botTokenInput === 'string' && !/^\*+$/.test(botTokenInput.trim())) ? botTokenInput.trim() : '';
+  var token = String(cleanInput || cfg.telegramBotToken || '').trim();
   if (!token || token.indexOf(':') === -1) {
     throw new Error('Masukkan Bot Token dari @BotFather terlebih dahulu.');
   }
@@ -7848,7 +7804,7 @@ function notifyTelegramLowStockItem_(invRow, nextStock) {
 }
 
 function sendShiftChecklistReminderTelegram(actorRole) {
-  var isAutomated = !__currentRpcSession_ && actorRole === undefined;
+  var isAutomated = isAutomatedBackgroundTrigger_();
   if (!isAutomated) assertAdminActorRole_(actorRole);
   var cfg = readDailyEmailConfig_();
   if (!cfg.telegramBotToken || !cfg.telegramChatId) {
@@ -8143,6 +8099,9 @@ function handleTelegramWebhook_(update) {
 const TG_LAST_UPDATE_ID_PROP_KEY_ = 'FMS_TG_LAST_UPDATE_ID_V1';
 
 function pollTelegramCommands() {
+  if (__isHttpCall_) {
+    assertAdminActorRole_();
+  }
   var cfg = readDailyEmailConfig_();
   if (!cfg.tgWebhookActive || !cfg.telegramBotToken || !cfg.telegramChatId) return { ok: true, processed: 0 };
   var props = PropertiesService.getScriptProperties();
@@ -8246,7 +8205,7 @@ function setupTelegramWebhook(webAppUrl, actorRole) {
 
   return {
     ok: true,
-    config: readDailyEmailConfig_(),
+    config: sanitizeDailyEmailConfigForClient_(readDailyEmailConfig_()),
     message: 'Bot Telegram 2-Arah aktif (mode Polling 1 Menit — bebas spam & 100% stabil)! Silakan coba ketik /portal atau /chiller di Telegram.'
   };
 }
@@ -8272,21 +8231,19 @@ function removeTelegramWebhook(actorRole) {
   }
   cfg.tgWebhookActive = false;
   PropertiesService.getScriptProperties().setProperty(DAILY_EMAIL_CONFIG_PROP_KEY_, JSON.stringify(cfg));
-  return { ok: true, config: readDailyEmailConfig_(), message: 'Bot Telegram 2-Arah dinonaktifkan.' };
+  return { ok: true, config: sanitizeDailyEmailConfigForClient_(readDailyEmailConfig_()), message: 'Bot Telegram 2-Arah dinonaktifkan.' };
 }
 
 function sendDailyTelegramDigest(overrideToken, overrideChatId, actorRole) {
-  var isAutomatedTrigger =
-    overrideToken === undefined &&
-    overrideChatId === undefined &&
-    !__currentRpcSession_ &&
-    actorRole === undefined;
+  var isAutomatedTrigger = isAutomatedBackgroundTrigger_();
   if (!isAutomatedTrigger) {
     assertAdminActorRole_(actorRole);
   }
   var cfg = readDailyEmailConfig_();
-  var token = String(overrideToken || cfg.telegramBotToken || '').trim();
-  var rawChats = String(overrideChatId || cfg.telegramChatId || '').trim();
+  var cleanOverrideToken = (typeof overrideToken === 'string' && !/^\*+$/.test(overrideToken.trim())) ? overrideToken.trim() : '';
+  var cleanOverrideChat = typeof overrideChatId === 'string' ? overrideChatId.trim() : '';
+  var token = String(cleanOverrideToken || cfg.telegramBotToken || '').trim();
+  var rawChats = String(cleanOverrideChat || cfg.telegramChatId || '').trim();
   var chatIds = rawChats.split(/[\n,;]+/).map(function (c) { return String(c || '').trim(); }).filter(Boolean);
   if (!token || chatIds.length === 0) {
     throw new Error('Bot Token dan Chat ID Telegram wajib diisi terlebih dahulu.');
@@ -8323,10 +8280,7 @@ function sendDailyTelegramDigest(overrideToken, overrideChatId, actorRole) {
 
 function sendDailyFmsReminderEmail(recipientOverride, actorRole) {
   try {
-    var isAutomatedTrigger =
-      (recipientOverride === undefined || (recipientOverride && typeof recipientOverride === 'object')) &&
-      !__currentRpcSession_ &&
-      actorRole === undefined;
+    var isAutomatedTrigger = isAutomatedBackgroundTrigger_();
     if (!isAutomatedTrigger) {
       assertAdminActorRole_(actorRole);
     }
@@ -8940,14 +8894,14 @@ function readTrainingFmsFromSheet_(ss) {
 function saveTrainingFmsRecord(rec, actorRole) {
   assertWritableActorRole_(actorRole);
   if (!rec || typeof rec !== 'object' || !rec.id) throw new Error('Data Training FMS tidak valid.');
+  var now = Date.now();
+  var monthKey = String(rec.tanggal || '').slice(0, 7) || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM');
+  var uploadedPhotos = ensureDrivePhotoList_(rec.fotoDokumentasi, 'Training_FMS', monthKey, 'training');
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
     var ss = getSpreadsheet_();
     var sh = ensureTrainingFmsSheet_(ss);
-    var now = Date.now();
-    var monthKey = String(rec.tanggal || '').slice(0, 7) || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM');
-    var uploadedPhotos = ensureDrivePhotoList_(rec.fotoDokumentasi, 'Training_FMS', monthKey, 'training');
     var pesertaList = Array.isArray(rec.peserta) ? rec.peserta : [];
     var rowVals = [
       "'" + String(rec.id),
@@ -9547,34 +9501,34 @@ function readTechnicalMeetingsFromSheet_(ss) {
 function saveTechnicalMeetingRecord(rec, actorRole) {
   assertWritableActorRole_(actorRole);
   if (!rec || typeof rec !== 'object' || !rec.id) throw new Error('Data Technical Meeting tidak valid.');
+  var now = Date.now();
+  var monthKey = String(rec.tanggalMeeting || '').slice(0, 7) || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM');
+  var uploadedPhotos = ensureDrivePhotoList_(rec.fotoDokumentasi, 'Technical_Meeting', monthKey, 'tm');
+  var docUrl = String(rec.dokumenHasilUrl || '').trim();
+  if (/^data:/i.test(docUrl)) {
+    var upDoc = uploadTechnicalMeetingFileToDrive({
+      dataUrl: docUrl,
+      kind: 'document',
+      fileName: rec.dokumenHasilName || 'Hasil_TM.pdf',
+      actorRole: actorRole
+    });
+    if (upDoc && upDoc.url) docUrl = upDoc.url;
+  }
+  var audioUrl = String(rec.rekamanAudioUrl || '').trim();
+  if (/^data:/i.test(audioUrl)) {
+    var upAud = uploadTechnicalMeetingFileToDrive({
+      dataUrl: audioUrl,
+      kind: 'audio',
+      fileName: rec.rekamanAudioName || 'Rekaman_TM.webm',
+      actorRole: actorRole
+    });
+    if (upAud && upAud.url) audioUrl = upAud.url;
+  }
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
     var ss = getSpreadsheet_();
     var sh = ensureTechnicalMeetingSheet_(ss);
-    var now = Date.now();
-    var monthKey = String(rec.tanggalMeeting || '').slice(0, 7) || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM');
-    var uploadedPhotos = ensureDrivePhotoList_(rec.fotoDokumentasi, 'Technical_Meeting', monthKey, 'tm');
-    var docUrl = String(rec.dokumenHasilUrl || '').trim();
-    if (/^data:/i.test(docUrl)) {
-      var upDoc = uploadTechnicalMeetingFileToDrive({
-        dataUrl: docUrl,
-        kind: 'document',
-        fileName: rec.dokumenHasilName || 'Hasil_TM.pdf',
-        actorRole: actorRole
-      });
-      if (upDoc && upDoc.url) docUrl = upDoc.url;
-    }
-    var audioUrl = String(rec.rekamanAudioUrl || '').trim();
-    if (/^data:/i.test(audioUrl)) {
-      var upAud = uploadTechnicalMeetingFileToDrive({
-        dataUrl: audioUrl,
-        kind: 'audio',
-        fileName: rec.rekamanAudioName || 'Rekaman_TM.webm',
-        actorRole: actorRole
-      });
-      if (upAud && upAud.url) audioUrl = upAud.url;
-    }
     var pesertaList = Array.isArray(rec.peserta) ? rec.peserta : [];
     var checklistObj = rec.checklistKesiapan && typeof rec.checklistKesiapan === 'object' ? rec.checklistKesiapan : {};
     var rowVals = [
@@ -10584,7 +10538,7 @@ function getBackupRootFolder_() {
 }
 
 function backupAllDatabasesToDrive(actorRole) {
-  var isAutomatedTrigger = actorRole === undefined && !__currentRpcSession_ && !isScriptOwnerInteractiveRun_();
+  var isAutomatedTrigger = isAutomatedBackgroundTrigger_();
   var adminSession = null;
   if (!isAutomatedTrigger) {
     adminSession = assertAdminActorRole_(actorRole);
@@ -10757,11 +10711,27 @@ function archiveSheetRowsOlderThan_(sourceSheet, sheetName, dateColIdx, cutoffYm
       targetSheet.setFrozenRows(1);
     }
     var rowsToWrite = byYear[yrKey];
-    targetSheet.getRange(targetSheet.getLastRow() + 1, 1, rowsToWrite.length, headers.length).setValues(rowsToWrite);
+    var existingIds = {};
+    if (targetSheet.getLastRow() > 1) {
+      var existCol = targetSheet.getRange(2, 1, targetSheet.getLastRow() - 1, 1).getValues();
+      for (var ei = 0; ei < existCol.length; ei++) {
+        var ek = stripLeadingQuote_(existCol[ei][0]);
+        if (ek) existingIds[ek] = true;
+      }
+      rowsToWrite = rowsToWrite.filter(function (row) {
+        var rid = stripLeadingQuote_(row[0]);
+        return !rid || !existingIds[rid];
+      });
+    }
+    if (rowsToWrite.length > 0) {
+      targetSheet.getRange(targetSheet.getLastRow() + 1, 1, rowsToWrite.length, headers.length).setValues(rowsToWrite);
+    }
   }
 
-  sourceSheet.clearContents();
   sourceSheet.getRange(1, 1, keepRows.length, headers.length).setValues(keepRows);
+  if (data.length > keepRows.length) {
+    sourceSheet.getRange(keepRows.length + 1, 1, data.length - keepRows.length, headers.length).clearContent();
+  }
   return { archived: archivedCount, archiveUrl: lastUrl };
 }
 
@@ -10826,20 +10796,21 @@ function getSystemOpsStatus(actorRole) {
     aiAgent: readAiAgentConfig_(false),
     lastBackupAt: props.getProperty('FMS_LAST_BACKUP_AT') || '',
     lastBackupUrl: props.getProperty('FMS_LAST_BACKUP_URL') || '',
-    dailyEmail: readDailyEmailConfig_(),
+    dailyEmail: sanitizeDailyEmailConfigForClient_(readDailyEmailConfig_()),
     remainingEmailQuota: (function () { try { return MailApp.getRemainingDailyQuota(); } catch (e) { return -1; } })(),
     triggers: {
       gmailSync: triggers.indexOf('syncTiketDariGmail') !== -1,
       dailyReminder: triggers.indexOf('sendDailyFmsReminderEmail') !== -1,
       weeklyBackup: triggers.indexOf('backupAllDatabasesToDrive') !== -1,
       yearlyPpm: triggers.indexOf('autoRenewPpmHvacYearly') !== -1,
-      weeklyQuizAuto: triggers.indexOf('autoGenerateWeeklyQuizTrigger') !== -1
+      weeklyQuizAuto: triggers.indexOf('autoGenerateWeeklyQuizTrigger') !== -1,
+      tgPolling: triggers.indexOf('pollTelegramCommands') !== -1
     }
   };
 }
 
 // ============================================================================
-// AI AGENT FMS MHKN (Rev.31) — Google Gemini API (Read-Only · Web & Telegram)
+// AI AGENT FMS MHKN (Rev.32) — Google Gemini API (Read-Only · Web & Telegram)
 // ============================================================================
 const AI_AGENT_CONFIG_PROP_KEY_ = 'FMS_AI_AGENT_CONFIG_V1';
 const AI_AGENT_ALLOWED_MODELS_ = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3-flash-preview'];
@@ -11759,7 +11730,8 @@ const QUIZ_TOPICS_BY_TEAM_ = {
 };
 
 function generateWeeklyQuizQuestionsWithAi(weekNumber, team, count, actorRole) {
-  if (actorRole !== '__AUTO_TRIGGER__') {
+  var isAutoTrigger = isAutomatedBackgroundTrigger_() && actorRole === '__AUTO_TRIGGER__';
+  if (!isAutoTrigger) {
     assertAdminActorRole_(actorRole);
   }
   var aiCfg = readAiAgentConfig_(true);
@@ -11804,39 +11776,46 @@ function generateWeeklyQuizQuestionsWithAi(weekNumber, team, count, actorRole) {
     return { ok: false, error: 'Format soal dari Gemini tidak valid. Silakan coba lagi.' };
   }
 
-  var ss = getSpreadsheet_();
-  var sh = ensureWeeklyQuizQuestionsSheet_(ss);
-  var existing = readWeeklyQuizQuestionsFromSheet_(ss);
-  var existingTexts = {};
-  existing.forEach(function (q) {
-    existingTexts[String(q.question || '').trim().toLowerCase()] = true;
-  });
-
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
   var added = 0;
-  var nowTs = Date.now();
-  for (var i = 0; i < parsed.length; i++) {
-    var item = parsed[i];
-    if (!item || !item.question || !Array.isArray(item.options) || item.options.length < 4) continue;
-    var qText = String(item.question).trim();
-    if (existingTexts[qText.toLowerCase()]) continue;
-    existingTexts[qText.toLowerCase()] = true;
-    var opts = item.options.slice(0, 4).map(function (o) { return String(o || '').trim(); });
-    var cIdx = Number(item.correctIndex);
-    if (!isFinite(cIdx) || cIdx < 0 || cIdx > 3) cIdx = 0;
-    var id = 'ai-q-' + nowTs + '-' + i + '-' + Math.random().toString(36).slice(2, 5);
-    sh.appendRow([
-      id,
-      wk,
-      tm,
-      topic,
-      qText,
-      JSON.stringify(opts),
-      cIdx,
-      String(item.explanation || 'Sesuai standar operasional FMS MHKN.').trim(),
-      'AI-Gemini',
-      nowTs
-    ]);
-    added++;
+  try {
+    var ss = getSpreadsheet_();
+    var sh = ensureWeeklyQuizQuestionsSheet_(ss);
+    var existing = readWeeklyQuizQuestionsFromSheet_(ss);
+    var existingTexts = {};
+    existing.forEach(function (q) {
+      existingTexts[String(q.question || '').trim().toLowerCase()] = true;
+    });
+
+    var nowTs = Date.now();
+    for (var i = 0; i < parsed.length; i++) {
+      var item = parsed[i];
+      if (!item || !item.question || !Array.isArray(item.options) || item.options.length < 4) continue;
+      var qText = String(item.question).trim();
+      if (existingTexts[qText.toLowerCase()]) continue;
+      existingTexts[qText.toLowerCase()] = true;
+      var opts = item.options.slice(0, 4).map(function (o) { return String(o || '').trim(); });
+      var cIdx = Number(item.correctIndex);
+      if (!isFinite(cIdx) || cIdx < 0 || cIdx > 3) cIdx = 0;
+      var id = 'ai-q-' + nowTs + '-' + i + '-' + Math.random().toString(36).slice(2, 5);
+      sh.appendRow([
+        id,
+        wk,
+        tm,
+        topic,
+        qText,
+        JSON.stringify(opts),
+        cIdx,
+        String(item.explanation || 'Sesuai standar operasional FMS MHKN.').trim(),
+        'AI-Gemini',
+        nowTs
+      ]);
+      added++;
+    }
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
   }
 
   return {
@@ -11869,6 +11848,7 @@ function setupWeeklyQuizAutoTrigger(actorRole) {
     .timeBased()
     .onWeekDay(ScriptApp.WeekDay.MONDAY)
     .atHour(6)
+    .inTimezone(APP_TIMEZONE_)
     .create();
   return { ok: true, message: 'Auto-generate soal Kuis Mingguan aktif (setiap Senin 06:00 WIB).' };
 }

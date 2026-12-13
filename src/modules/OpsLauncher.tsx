@@ -30,24 +30,25 @@ function readActiveSessionInfo(): ActiveSessionInfo {
 
     let foundRole = '';
     let foundName = '';
-    const directRaw = localStorage.getItem('fms_mhkn_session_v1');
-    const candidates: string[] = directRaw ? [directRaw] : [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k || k === 'fms_mhkn_session_v1') continue;
-      const val = localStorage.getItem(k);
-      if (val && val.includes('"role"') && val.includes('"username"')) {
-        candidates.push(val);
-      }
-    }
+    const candidates = [
+      localStorage.getItem('laporanTim_session'),
+      localStorage.getItem('fms_mhkn_session_v1'),
+    ];
 
     for (const raw of candidates) {
+      if (!raw) continue;
       try {
-        const parsed = JSON.parse(raw) as { role?: string; username?: string; nama_lengkap?: string; name?: string };
+        const parsed = JSON.parse(raw) as {
+          role?: string;
+          username?: string;
+          nama_lengkap?: string;
+          nama?: string;
+          name?: string;
+        };
         const role = String(parsed?.role || '').trim().toLowerCase();
         if (parsed?.username && (role === 'admin' || role === 'user')) {
           foundRole = role;
-          foundName = String(parsed.nama_lengkap || parsed.name || parsed.username).trim();
+          foundName = String(parsed.nama_lengkap || parsed.nama || parsed.name || parsed.username).trim();
           break;
         }
       } catch {
@@ -58,8 +59,8 @@ function readActiveSessionInfo(): ActiveSessionInfo {
     const hasValidAccount = Boolean(foundRole && token);
     return {
       loggedIn: hasValidAccount,
-      isAdmin: foundRole === 'admin' || opsParam,
-      displayName: foundName,
+      isAdmin: (hasValidAccount && foundRole === 'admin') || opsParam,
+      displayName: hasValidAccount ? foundName : '',
     };
   } catch {
     return empty;
@@ -248,7 +249,18 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `fms-cadangan-antrean-${new Date().toISOString().slice(0, 10)}.json`;
+      let dateStamp = new Date().toISOString().slice(0, 10);
+      try {
+        dateStamp = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Jakarta',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date());
+      } catch {
+        // fallback ISO date
+      }
+      a.download = `fms-cadangan-antrean-${dateStamp}.json`;
       a.click();
       URL.revokeObjectURL(url);
     } catch {

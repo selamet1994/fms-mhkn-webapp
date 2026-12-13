@@ -64,5 +64,5 @@ jobs:
           if [ -n "$GAS_DEPLOYMENT_ID" ]; then
             clasp deploy --deploymentId "$GAS_DEPLOYMENT_ID" --description "Auto-deploy from GitHub (${GITHUB_SHA::7})"
           else
-            echo "ℹ️ GAS_DEPLOYMENT_ID tidak diisi; Code.gs sudah ter-push, silakan deploy versi baru secara manual jika perlu."
+            echo "::warning::GAS_DEPLOYMENT_ID tidak diisi; Code.gs sudah ter-push ke HEAD tetapi deployment /exec produksi belum diperbarui."
           fi

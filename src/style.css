@@ -1903,8 +1903,144 @@ html.dark .fms-ai-input:focus {
   }
 }
 
+@media print {
+  body:not(.fms-printing-exec-report) #fms-ops-root,
+  .fms-quick-tools-bar,
+  #fms-ops-fab,
+  .fms-ai-fab,
+  .fms-ai-drawer,
+  .fms-ai-backdrop,
+  .fms-sync-pill,
+  .fms-pwa-banner {
+    display: none !important;
+  }
 
+  #printArea {
+    font-size: 8.5px !important;
+    line-height: 1.2 !important;
+    padding: 0 !important;
+  }
 
+  #printArea table {
+    font-size: 8.5px !important;
+    line-height: 1.2 !important;
+  }
 
+  #printArea[data-print-doc-type="roster"] table {
+    font-size: 7.5px !important;
+  }
 
+  #printArea th,
+  #printArea td {
+    padding: 2px 3.5px !important;
+    vertical-align: top !important;
+    line-height: 1.2 !important;
+  }
 
+  #printArea[data-print-doc-type="roster"] th,
+  #printArea[data-print-doc-type="roster"] td {
+    padding: 1.5px 2px !important;
+    vertical-align: middle !important;
+  }
+
+  #printArea td .fms-print-thumbs {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 2px !important;
+    margin-top: 2px !important;
+  }
+
+  #printArea td img.fms-print-thumb {
+    width: 38px !important;
+    height: 28px !important;
+    object-fit: cover !important;
+    border-radius: 2px !important;
+  }
+
+  #printArea .print-photo-grid {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 5px !important;
+  }
+
+  #printArea .print-photo-card {
+    padding: 3px !important;
+    gap: 2px !important;
+  }
+
+  body.fms-printing-exec-report #root,
+  body.fms-printing-exec-report #fms-ops-root > :not(.fms-exec-report-backdrop) {
+    display: none !important;
+  }
+
+  body.fms-printing-exec-report .fms-exec-report-backdrop {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+
+  body.fms-printing-exec-report .fms-exec-report-sheet {
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+  }
+
+  body.fms-printing-exec-report .fms-exec-report-sheet .fms-ops-header {
+    margin-bottom: 8px !important;
+    padding-bottom: 5px !important;
+    border-bottom: 1.5px solid #0f2942 !important;
+  }
+
+  body.fms-printing-exec-report .fms-exec-report-sheet .fms-ops-header h2 {
+    font-size: 14px !important;
+  }
+
+  body.fms-printing-exec-report .fms-exec-report-sheet .fms-ops-header p {
+    font-size: 10px !important;
+    margin-top: 1px !important;
+  }
+
+  body.fms-printing-exec-report .fms-exec-report-sheet .fms-ops-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+    margin-top: 6px !important;
+    margin-bottom: 6px !important;
+  }
+
+  body.fms-printing-exec-report .fms-exec-report-sheet .fms-ops-close,
+  body.fms-printing-exec-report .fms-exec-report-sheet .fms-ops-actions-row {
+    display: none !important;
+  }
+
+  body.fms-printing-exec-report .fms-exec-report-sheet .fms-ops-box {
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1 !important;
+    color: #0f172a !important;
+    padding: 6px 8px !important;
+    border-radius: 6px !important;
+    gap: 1.5px !important;
+    break-inside: avoid !important;
+  }
+
+  body.fms-printing-exec-report .fms-exec-report-sheet .fms-ops-kicker {
+    font-size: 9px !important;
+  }
+
+  body.fms-printing-exec-report .fms-exec-report-sheet .fms-ops-box strong {
+    font-size: 12px !important;
+  }
+
+  body.fms-printing-exec-report .fms-exec-report-sheet .fms-ops-box small {
+    font-size: 9.5px !important;
+  }
+}

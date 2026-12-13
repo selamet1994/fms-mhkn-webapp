@@ -25,6 +25,24 @@ interface SearchHit {
   view: string;
 }
 
+function getTodayWibYmd(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    const now = new Date(Date.now() + 7 * 3600 * 1000);
+    return now.toISOString().slice(0, 10);
+  }
+}
+
+function getCurrentWibMonth(): string {
+  return getTodayWibYmd().slice(0, 7);
+}
+
 function getSnapshot(): FmsSnapshot {
   try {
     const fn = (window as unknown as { __FMS_GET_SNAPSHOT__?: () => FmsSnapshot }).__FMS_GET_SNAPSHOT__;
@@ -32,6 +50,25 @@ function getSnapshot(): FmsSnapshot {
   } catch {
     return {};
   }
+}
+
+function triggerLazyHydrationIfNeeded(snap: FmsSnapshot, onUpdated: (next: FmsSnapshot) => void): void {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const needsHydration =
+    !snap.fmsAssets?.length ||
+    !snap.biomedisData ||
+    !snap.spoDocuments?.length ||
+    !snap.dailyChecklistRecords?.length;
+  if (!needsHydration) return;
+  const syncFn = (window as unknown as { __FMS_SYNC__?: (opts?: unknown) => Promise<unknown> | void }).__FMS_SYNC__;
+  if (typeof syncFn !== 'function') return;
+  Promise.resolve(syncFn({ hydrateModules: true, forceModules: false }))
+    .then(() => {
+      onUpdated(getSnapshot());
+    })
+    .catch(() => {
+      // ignore background hydration failure
+    });
 }
 
 function navigateToView(view: string): void {
@@ -61,11 +98,23 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   const [snap, setSnap] = useState<FmsSnapshot>({});
 
   useEffect(() => {
+    document.body.classList.toggle('fms-printing-exec-report', reportOpen);
+    return () => {
+      document.body.classList.remove('fms-printing-exec-report');
+    };
+  }, [reportOpen]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setSnap(getSnapshot());
-        setSearchOpen((prev) => !prev);
+        const cur = getSnapshot();
+        setSnap(cur);
+        setSearchOpen((prev) => {
+          const next = !prev;
+          if (next) triggerLazyHydrationIfNeeded(cur, setSnap);
+          return next;
+        });
       }
       if (e.key === 'Escape') {
         setSearchOpen(false);
@@ -78,18 +127,24 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   }, []);
 
   const openSearch = () => {
-    setSnap(getSnapshot());
+    const cur = getSnapshot();
+    setSnap(cur);
     setSearchOpen(true);
+    triggerLazyHydrationIfNeeded(cur, setSnap);
   };
 
   const openReport = () => {
-    setSnap(getSnapshot());
+    const cur = getSnapshot();
+    setSnap(cur);
     setReportOpen(true);
+    triggerLazyHydrationIfNeeded(cur, setSnap);
   };
 
   const openTasks = () => {
-    setSnap(getSnapshot());
+    const cur = getSnapshot();
+    setSnap(cur);
     setTasksOpen(true);
+    triggerLazyHydrationIfNeeded(cur, setSnap);
   };
 
   const results = useMemo<SearchHit[]>(() => {
@@ -99,13 +154,14 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
 
     (snap.fmsAssets || []).forEach((a, i) => {
       if (hits.length >= 30) return;
-      const text = `${a.kodeAset || ''} ${a.namaItem || ''} ${a.lokasi || ''} ${a.kategori || ''}`.toLowerCase();
+      const noLabel = a.no ? `#${a.no}` : '';
+      const text = `${a.kodeAset || ''} ${noLabel} ${a.namaItem || ''} ${a.merk || ''} ${a.typeSpec || ''} ${a.serialNumber || ''} ${a.lokasi || ''} ${a.kategori || ''}`.toLowerCase();
       if (text.includes(q)) {
         hits.push({
           id: `fa-${i}`,
           category: 'Aset FMS',
           title: String(a.namaItem || a.kodeAset || 'Aset'),
-          subtitle: `${a.kodeAset || '-'} · ${a.lokasi || '-'}`,
+          subtitle: `${a.serialNumber || a.merk || (a.no ? `No.${a.no}` : '-')} · ${a.lokasi || '-'}`,
           view: 'fms-assets',
         });
       }
@@ -148,7 +204,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
           category: 'Tiket Portal',
           title: `${t.noTiket || '-'} · ${String(t.keluhan || '-').slice(0, 55)}`,
           subtitle: `${t.lokasi || '-'} / ${t.ruangan || '-'} · ${t.statusInternalFms || t.statusPortal || 'Open'}`,
-          view: 'portal',
+          view: 'portal-tickets',
         });
       }
     });
@@ -185,7 +241,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   }, [query, snap]);
 
   const summary = useMemo(() => {
-    const month = snap.month || new Date().toISOString().slice(0, 7);
+    const month = snap.month || getCurrentWibMonth();
     const year = month.slice(0, 4);
     const monthReps = (snap.reports || []).filter((r) => String(r.tanggal || '').startsWith(month));
     const repDone = monthReps.filter((r) => String(r.status || '').toLowerCase() === 'selesai').length;
@@ -249,7 +305,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   }, [snap]);
 
   const myTasks = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayWibYmd();
     const todayChk = (snap.dailyChecklistRecords || []).filter(
       (c) => !c.isExample && String(c.tanggal || '').slice(0, 10) === today
     );
@@ -425,8 +481,13 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
       )}
 
       {reportOpen && (
-        <div className="fms-ops-backdrop" role="dialog" aria-modal="true" aria-label="Laporan Bulanan Manajemen">
-          <div className="fms-ops-modal" style={{ maxWidth: 640 }}>
+        <div
+          className="fms-ops-backdrop fms-exec-report-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Laporan Bulanan Manajemen"
+        >
+          <div className="fms-ops-modal fms-exec-report-sheet" style={{ maxWidth: 640 }}>
             <div className="fms-ops-header">
               <div>
                 <h2>Ringkasan Eksekutif FMS ({summary.month})</h2>
@@ -525,7 +586,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
                     className="fms-btn-secondary"
                     onClick={() => {
                       setTasksOpen(false);
-                      navigateToView('portal');
+                      navigateToView('portal-tickets');
                     }}
                   >
                     Buka Portal →

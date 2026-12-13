@@ -4,7 +4,7 @@ Arsitektur **Hybrid** untuk membebaskan aplikasi FMS MHKN dari batas ukuran file
 
 ## Arsitektur
 - **Frontend (GitHub Pages — Bebas Limit 550 KB):** Vite + React + TypeScript (`src/` + `public/`), ringan tanpa kompresi LZMA, mendukung PWA di HP teknisi, dan siap dikembangkan per modul di `src/modules/`.
-- **Backend API (`backend/Code.gs` Rev.23 di Google Apps Script):** JSON-RPC Gateway aman (`doPost`) dengan verifikasi HMAC `sessionToken`, perbaikan celah keamanan, dan optimasi performa (tanpa 27 panggilan `getAllData()` di dalam lock).
+- **Backend API (`backend/Code.gs` Rev.32 di Google Apps Script):** JSON-RPC Gateway aman (`doPost`) dengan verifikasi HMAC `sessionToken`, perbaikan celah keamanan, dan optimasi performa (tanpa 27 panggilan `getAllData()` di dalam lock).
 - **Database (100% Tetap di Google Drive):** Tetap membaca dan menulis ke 5 file Spreadsheet (`DB_Inti_User_Audit`, `DB_Operasional`, `DB_Utilitas_Energi`, `DB_Aset_PPM`, `DB_Biomedis_SDM_SPO`) dan seluruh folder lampiran Google Drive yang sudah ada.
 
 ---
@@ -25,7 +25,7 @@ Buka folder Google Drive **`Database_FMS_MHKN`**, lalu buat salinan (*Make a cop
    - **Execute as:** `Me` (akun pemilik Google Drive)
    - **Who has access:** `Anyone`
 6. Salin **Web app URL** yang berakhiran `/exec`.
-7. Uji kesehatan API dengan membuka `<URL_WEB_APP>?api=health` di browser — pastikan muncul JSON `"ok": true, "version": "Rev.23"`.
+7. Uji kesehatan API dengan membuka `<URL_WEB_APP>?api=health` di browser — pastikan muncul JSON `"ok": true, "version": "Rev.32"`.
 
 ### Langkah 3 — Aktifkan GitHub Pages
 1. Buka repositori GitHub Anda → **Settings → Secrets and variables → Actions → tab Variables**.

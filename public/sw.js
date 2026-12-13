@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fms-mhkn-shell-v29';
+const CACHE_NAME = 'fms-mhkn-shell-v31';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -16,7 +16,24 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .then(async (cache) => {
+        await cache.addAll(PRECACHE_URLS);
+        try {
+          const htmlRes = await cache.match('./index.html');
+          if (htmlRes) {
+            const htmlText = await htmlRes.text();
+            const assetMatches = htmlText.match(/(?:\.\/|\/)?assets\/[^"'\s>]+\.(?:js|css)/g) || [];
+            const normalized = Array.from(
+              new Set(assetMatches.map((u) => (u.startsWith('./') ? u : u.startsWith('/') ? `.${u}` : `./${u}`)))
+            );
+            if (normalized.length > 0) {
+              await cache.addAll(normalized).catch(() => {});
+            }
+          }
+        } catch {
+          // non-blocking asset precache
+        }
+      })
       .then(() => self.skipWaiting())
   );
 });
@@ -75,7 +92,7 @@ self.addEventListener('fetch', (event) => {
           }
           return networkRes;
         })
-        .catch(() => caches.match(req))
+        .catch(() => caches.match(req).then((m) => m || caches.match(req, { ignoreSearch: true })))
     );
     return;
   }
