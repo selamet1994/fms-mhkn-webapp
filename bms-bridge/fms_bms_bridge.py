@@ -292,35 +292,67 @@ class EwsClient:
 
     def get_container_items(self, container_ids: list) -> tuple:
         """Returns (sub_containers, value_items) from EWS GetContainerItems."""
-        id_xml = "".join(f"<Id>{escape(str(cid))}</Id>" for cid in container_ids)
-        body = (
-            f'<GetContainerItemsRequest xmlns="{EWS_NS}">'
-            f"<GetContainerItemsIds>{id_xml}</GetContainerItemsIds>"
-            "</GetContainerItemsRequest>"
-        )
+        clean_ids = [str(cid) for cid in container_ids if cid is not None and str(cid) != ""]
+        if clean_ids:
+            id_xml = "".join(f"<Id>{escape(cid)}</Id>" for cid in clean_ids)
+            ids_block = f"<GetContainerItemsIds>{id_xml}</GetContainerItemsIds>"
+        else:
+            # EWS v1.2 standard: empty GetContainerItemsIds returns root containers
+            ids_block = "<GetContainerItemsIds />"
+        body = f'<GetContainerItemsRequest xmlns="{EWS_NS}">{ids_block}</GetContainerItemsRequest>'
         root = self._soap_call("GetContainerItems", body)
         containers = []
         value_items = []
+        seen_c = set()
+        seen_v = set()
         for el in root.iter():
             tag = self._local(el.tag)
             if tag == "ContainerItem":
                 cid = self._find_text(el, "Id")
                 cname = self._find_text(el, "Name") or cid
-                if cid:
+                if cid and cid not in seen_c:
+                    seen_c.add(cid)
                     containers.append({"id": cid, "name": cname})
             elif tag == "ValueItem":
                 vid = self._find_text(el, "Id")
                 vname = self._find_text(el, "Name") or vid
                 vunit = self._find_text(el, "Unit")
-                if vid:
+                if vid and vid not in seen_v:
+                    seen_v.add(vid)
                     value_items.append({"id": vid, "name": vname, "unit": vunit})
         return containers, value_items
 
-    def discover_all_points(self, root_ids: list, max_points: int = 2000, max_depth: int = 8) -> list:
+    def discover_all_points(self, root_ids: list, max_points: int = 2000, max_depth: int = 10) -> list:
         """Breadth-first traversal of EBO System Tree (read-only)."""
         visited = set()
-        queue = [(rid, "", 0) for rid in (root_ids or ["/"])]
+        queue = []
         discovered = {}
+
+        # If default ["/"] or empty, query EWS v1.2 root first (empty Ids)
+        if not root_ids or root_ids == ["/"]:
+            try:
+                root_c, root_v = self.get_container_items([])
+                log(f"  Root EWS ditemukan: {len(root_c)} folder, {len(root_v)} point langsung")
+                for rc in root_c:
+                    log(f"    -> Folder root: {rc['name']} ({rc['id']})")
+                    queue.append((rc["id"], rc["name"], 1))
+                for vi in root_v:
+                    vid = vi["id"]
+                    discovered[vid] = {
+                        "id": vid,
+                        "name": vi["name"],
+                        "path": vi["name"],
+                        "unit": vi.get("unit", ""),
+                        "system": classify_system(vi["name"], vi["name"]),
+                        "floor": extract_floor(vi["name"], vi["name"]),
+                    }
+            except Exception as err:
+                log(f"  [info] Root kosong gagal ({err}), mencoba fallback '/'...")
+            if not queue and not discovered:
+                for fb in ("/", "01/", "/MHKN"):
+                    queue.append((fb, "", 0))
+        else:
+            queue = [(rid, "", 0) for rid in root_ids]
 
         while queue and len(discovered) < max_points:
             cid, parent_path, depth = queue.pop(0)
