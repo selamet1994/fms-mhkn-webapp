@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fms-mhkn-shell-v40';
+const CACHE_NAME = 'fms-mhkn-shell-v41';
 const PRECACHE_URLS = [
   './',
   './index.html',

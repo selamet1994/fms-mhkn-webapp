@@ -72,14 +72,42 @@ function parseNum(raw: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function normalizeTempToC(
+  label: string,
+  num: number,
+  unit: string
+): { value: number; unit: string; convertedFromF: number | null } {
+  const lowLbl = label.toLowerCase();
+  if (unit === '°F') {
+    return { value: ((num - 32) * 5) / 9, unit: '°C', convertedFromF: num };
+  }
+  if (unit === '°C') {
+    const isAmbient = /ambient|outdoor|udara\s*luar/i.test(lowLbl);
+    const isChilledLiquid = /entering|leaving|chws|chwr|chilled|evap|liquid\s*temp/i.test(lowLbl);
+    if ((isAmbient && num >= 55 && num <= 140) || (isChilledLiquid && num >= 35 && num <= 120)) {
+      return { value: ((num - 32) * 5) / 9, unit: '°C', convertedFromF: num };
+    }
+  }
+  return { value: num, unit, convertedFromF: null };
+}
+
 function formatValueAndGauge(
   label: string,
   raw: string,
   unit: string,
   accentColor: string
-): { valueText: string; numValue: number | null; barPct: number | null; barColor: string } {
+): {
+  valueText: string;
+  numValue: number | null;
+  unitOut: string;
+  convertedFromF: number | null;
+  barPct: number | null;
+  barColor: string;
+} {
   const v = String(raw ?? '').trim();
-  if (!v) return { valueText: '-', numValue: null, barPct: null, barColor: accentColor };
+  if (!v) {
+    return { valueText: '-', numValue: null, unitOut: unit, convertedFromF: null, barPct: null, barColor: accentColor };
+  }
 
   // ISO timestamp -> readable local time
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v)) {
@@ -93,13 +121,15 @@ function formatValueAndGauge(
           minute: '2-digit',
         }),
         numValue: null,
+        unitOut: unit,
+        convertedFromF: null,
         barPct: null,
         barColor: accentColor,
       };
     }
   }
 
-  const num = parseNum(v);
+  const rawNum = parseNum(v);
   const lowLbl = label.toLowerCase();
 
   // Humanize binary 0/1 status points (no unit)
@@ -108,7 +138,9 @@ function formatValueAndGauge(
     if (/trip|fault|alarm|error/i.test(lowLbl)) {
       return {
         valueText: on ? '⚠ ALARM' : 'NORMAL',
-        numValue: num,
+        numValue: rawNum,
+        unitOut: '',
+        convertedFromF: null,
         barPct: null,
         barColor: on ? '#dc2626' : '#059669',
       };
@@ -116,37 +148,49 @@ function formatValueAndGauge(
     if (/run|status|pump|chiller|fan|ahu|fcu|start|cmd|enable|open|on/i.test(lowLbl)) {
       return {
         valueText: on ? '● ON / RUN' : '○ OFF / STOP',
-        numValue: num,
+        numValue: rawNum,
+        unitOut: '',
+        convertedFromF: null,
         barPct: null,
         barColor: on ? '#059669' : '#64748b',
       };
     }
   }
 
-  if (num !== null) {
-    const isEnergy = /^(mwh|gwh|kwh)$/i.test(unit);
-    const maxFrac = isEnergy ? 3 : Math.abs(num) >= 100 ? 1 : 2;
+  if (rawNum !== null) {
+    const norm = normalizeTempToC(label, rawNum, unit);
+    const num = norm.value;
+    const unitOut = norm.unit;
+    const isEnergy = /^(mwh|gwh|kwh)$/i.test(unitOut);
+    const maxFrac = isEnergy ? 3 : unitOut === '°C' ? 1 : Math.abs(num) >= 100 ? 1 : 2;
     const valueText = num.toLocaleString('id-ID', { maximumFractionDigits: maxFrac });
 
     let barPct: number | null = null;
     let barColor = accentColor;
-    if (unit === '%' || /persen|level|load|valve|rh|humid/i.test(lowLbl)) {
+    if (unitOut === '%' || /persen|level|load|valve|rh|humid/i.test(lowLbl)) {
       barPct = Math.max(0, Math.min(100, num));
       barColor = num >= 85 ? '#d97706' : accentColor;
-    } else if (unit === '°C' || /temp|suhu|chw|evap|cond/i.test(lowLbl)) {
+    } else if (unitOut === '°C' || /temp|suhu|chw|evap|cond/i.test(lowLbl)) {
       barPct = Math.max(4, Math.min(100, ((num - 0) / 50) * 100));
       barColor = num <= 12 ? '#0284c7' : num <= 28 ? '#059669' : num <= 38 ? '#d97706' : '#dc2626';
-    } else if (unit === 'Hz') {
+    } else if (unitOut === 'Hz') {
       barPct = Math.max(0, Math.min(100, (num / 55) * 100));
-    } else if (unit === 'V') {
+    } else if (unitOut === 'V') {
       barPct = Math.max(0, Math.min(100, (num / 440) * 100));
-    } else if (unit === 'bar') {
+    } else if (unitOut === 'bar') {
       barPct = Math.max(0, Math.min(100, (num / 12) * 100));
     }
-    return { valueText, numValue: num, barPct, barColor };
+    return {
+      valueText,
+      numValue: num,
+      unitOut,
+      convertedFromF: norm.convertedFromF,
+      barPct,
+      barColor,
+    };
   }
 
-  return { valueText: v, numValue: null, barPct: null, barColor: accentColor };
+  return { valueText: v, numValue: null, unitOut: unit, convertedFromF: null, barPct: null, barColor: accentColor };
 }
 
 function deriveDeviceAndLabel(pt: BmsPoint): { device: string; label: string } {
@@ -270,10 +314,13 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
       priority: number;
     }> = [];
     for (const pt of filtered) {
-      const unit = cleanUnit(pt.unit);
-      const num = parseNum(pt.value);
-      if (num === null || num === 0) continue;
+      const rawUnit = cleanUnit(pt.unit);
+      const rawNum = parseNum(pt.value);
+      if (rawNum === null || rawNum === 0) continue;
       const { device, label } = deriveDeviceAndLabel(pt);
+      const norm = normalizeTempToC(label, rawNum, rawUnit);
+      const num = norm.value;
+      const unit = norm.unit;
       const shortLbl = `${device} · ${label}`.slice(0, 38);
       let priority = 0;
       let color = '#0284c7';
@@ -346,7 +393,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
         rawValue: pt.value,
         numValue: fmt.numValue,
         valueText: fmt.valueText,
-        unit,
+        unit: fmt.unitOut,
         status: pt.status || 'OK',
         barPct: fmt.barPct,
         barColor: fmt.barColor,
@@ -804,7 +851,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                             }}
                           >
                             {fmt.valueText}
-                            {unit ? ` ${unit}` : ''}
+                            {fmt.unitOut ? ` ${fmt.unitOut}` : ''}
                           </td>
                           <td style={{ padding: '6px 8px', textAlign: 'center' }}>
                             <span
