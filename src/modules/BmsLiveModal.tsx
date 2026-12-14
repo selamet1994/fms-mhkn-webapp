@@ -33,13 +33,16 @@ interface EquipmentCard {
 
 const SYSTEM_META: Record<string, { color: string; bg: string; icon: string; priority: number }> = {
   'Fire Alarm': { color: '#dc2626', bg: 'rgba(220,38,38,0.10)', icon: '🔥', priority: 1 },
-  'Electrical / PM2200': { color: '#0284c7', bg: 'rgba(2,132,199,0.10)', icon: '⚡', priority: 2 },
-  Chiller: { color: '#0d9488', bg: 'rgba(13,148,136,0.10)', icon: '❄️', priority: 3 },
-  'Pompa & Tangki': { color: '#059669', bg: 'rgba(5,150,105,0.10)', icon: '💧', priority: 4 },
-  'HVAC / AHU': { color: '#4f46e5', bg: 'rgba(79,70,229,0.10)', icon: '🌀', priority: 5 },
-  'MEP & Gas Medis': { color: '#7c3aed', bg: 'rgba(124,58,237,0.10)', icon: '🏥', priority: 6 },
-  Lainnya: { color: '#475569', bg: 'rgba(71,85,105,0.10)', icon: '📟', priority: 7 },
+  'Lift / Elevator': { color: '#0369a1', bg: 'rgba(3,105,161,0.10)', icon: '🛗', priority: 2 },
+  'Electrical / PM2200': { color: '#0284c7', bg: 'rgba(2,132,199,0.10)', icon: '⚡', priority: 3 },
+  Chiller: { color: '#0d9488', bg: 'rgba(13,148,136,0.10)', icon: '❄️', priority: 4 },
+  'Pompa & Tangki': { color: '#059669', bg: 'rgba(5,150,105,0.10)', icon: '💧', priority: 5 },
+  'HVAC / AHU': { color: '#4f46e5', bg: 'rgba(79,70,229,0.10)', icon: '🌀', priority: 6 },
+  'MEP & Gas Medis': { color: '#7c3aed', bg: 'rgba(124,58,237,0.10)', icon: '🏥', priority: 7 },
+  Lainnya: { color: '#475569', bg: 'rgba(71,85,105,0.10)', icon: '📟', priority: 8 },
 };
+
+const LIFT_DETECT_RE = /(\blift\b|lift[\s_-]*\d|elevator|\belev[\s_-]*\d|eskalator|escalator|dumbwaiter|passenger\s*lift|service\s*lift|bed\s*lift)/i;
 
 // Filter out EBO internal server, IO bus, Modbus comm stats, & BACnet protocol metadata
 const INTERNAL_NOISE_RE =
@@ -48,7 +51,7 @@ const INTERNAL_NOISE_RE =
 const NOISE_DEVICE_RE = /^(ddc\d|io\s*bus|modbus\s*port|bacnet|ip\s*network|mhkn|server\s*\d|system|mp-io)/i;
 
 const ESSENTIAL_KEYWORD_RE =
-  /(temp|suhu|chws|chwr|entering|leaving|ambient|kwh|mwh|gwh|e\s*del|power|daya|volt|vavg|curr|iavg|amp|pf|cosf|freq|hz|press|tekanan|bar|level|tangki|tank|gwt|roof|flow|aliran|humid|rh|speed|vsd|valve|load|beban|setpoint|run|status|trip|fault|alarm|fire|hydrant|sumpit|sewage|pump|pompa|chiller|ahu|fcu|genset|ups|solar|oksigen|oxygen|vacuum|gas|heat\s*pump|boiler|hot\s*water)/i;
+  /(temp|suhu|chws|chwr|entering|leaving|ambient|kwh|mwh|gwh|e\s*del|power|daya|volt|vavg|curr|iavg|amp|pf|cosf|freq|hz|press|tekanan|bar|level|tangki|tank|gwt|roof|flow|aliran|humid|rh|speed|vsd|valve|load|beban|setpoint|run|status|trip|fault|alarm|fire|hydrant|sumpit|sewage|pump|pompa|chiller|ahu|fcu|genset|ups|solar|oksigen|oxygen|vacuum|gas|heat\s*pump|boiler|hot\s*water|lift|elevator|elev|eskalator|escalator|floor|lantai|pos|door|pintu|inspect|maint|overload|emerg|intercom|recall|dir|arah|up|down)/i;
 
 function isInternalNoise(pt: BmsPoint): boolean {
   const txt = `${pt.name} ${pt.path}`.trim();
@@ -314,6 +317,278 @@ function deriveDeviceAndLabel(pt: BmsPoint): { device: string; label: string } {
   return { device: pt.system || 'Perangkat BMS', label: name.replace(/_/g, ' ') };
 }
 
+function resolveSystem(pt: BmsPoint): string {
+  const txt = `${pt.path || ''} ${pt.name || ''}`;
+  if (LIFT_DETECT_RE.test(txt)) return 'Lift / Elevator';
+  return pt.system || 'Lainnya';
+}
+
+interface LiftIndicator {
+  id: string;
+  label: string;
+  badge: string;
+  tone: 'ok' | 'info' | 'warn' | 'danger' | 'idle';
+  rawLabel: string;
+}
+
+interface LiftUnitVisual {
+  key: string;
+  name: string;
+  overall: 'danger' | 'warn' | 'running' | 'normal' | 'standby';
+  overallLabel: string;
+  floorLabel: string | null;
+  floorNum: number | null;
+  direction: 'UP' | 'DOWN' | null;
+  indicators: LiftIndicator[];
+}
+
+function deriveLiftUnitName(pt: BmsPoint): { unitName: string; rawLabel: string } {
+  const { device, label } = deriveDeviceAndLabel(pt);
+  const combined = `${device} ${label}`;
+  // Extract specific lift unit like "Lift 1", "Lift Pasien 2", "Elevator 3", "Service Lift 1"
+  const m = combined.match(
+    /((?:passenger|service|bed|pasien|pengunjung|barang|vip|fire|emergency)?\s*(?:lift|elevator|elev|eskalator|escalator|dumbwaiter)[\s_-]*[a-z0-9#]*)/i
+  );
+  if (m && m[1] && m[1].trim().length >= 4) {
+    const clean = m[1].replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return {
+      unitName: clean.replace(/\b\w/g, (c) => c.toUpperCase()),
+      rawLabel: label,
+    };
+  }
+  return { unitName: translateDeviceId(device) || 'Unit Lift', rawLabel: label };
+}
+
+function isTruthyBmsVal(raw: string): boolean | null {
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (!v) return null;
+  if (v === '1' || v === 'true' || v === 'on' || v === 'active' || v === 'open' || v === 'run' || v === 'running' || v === 'alarm' || v === 'fault') {
+    return true;
+  }
+  if (v === '0' || v === 'false' || v === 'off' || v === 'inactive' || v === 'close' || v === 'closed' || v === 'stop' || v === 'normal') {
+    return false;
+  }
+  return null;
+}
+
+function buildLiftUnits(points: BmsPoint[]): LiftUnitVisual[] {
+  const map = new Map<
+    string,
+    {
+      name: string;
+      hasDanger: boolean;
+      hasFire: boolean;
+      hasWarn: boolean;
+      hasRunning: boolean;
+      hasNormal: boolean;
+      floorLabel: string | null;
+      floorNum: number | null;
+      direction: 'UP' | 'DOWN' | null;
+      indicators: LiftIndicator[];
+    }
+  >();
+
+  for (const pt of points) {
+    const { unitName, rawLabel } = deriveLiftUnitName(pt);
+    const key = unitName.toLowerCase();
+    let u = map.get(key);
+    if (!u) {
+      u = {
+        name: unitName,
+        hasDanger: false,
+        hasFire: false,
+        hasWarn: false,
+        hasRunning: false,
+        hasNormal: false,
+        floorLabel: null,
+        floorNum: null,
+        direction: null,
+        indicators: [],
+      };
+      map.set(key, u);
+    }
+
+    const low = `${rawLabel} ${pt.name}`.toLowerCase();
+    const valStr = String(pt.value ?? '').trim();
+    const boolVal = isTruthyBmsVal(valStr);
+    const numVal = parseNum(valStr);
+    const isAlarmStatus = /alarm|fault|trip|error/i.test(String(pt.status || ''));
+
+    // Floor / Position detection
+    if (/(floor|lantai|car\s*pos|position|posisi|level)/i.test(low) && !/(tank|water|air)/i.test(low)) {
+      if (numVal !== null) {
+        u.floorNum = numVal;
+        u.floorLabel = numVal < 0 ? `B${Math.abs(Math.round(numVal))}` : numVal === 0 ? 'GF' : `Lt. ${Math.round(numVal)}`;
+      } else if (valStr) {
+        u.floorLabel = valStr.toUpperCase();
+      }
+      u.indicators.push({
+        id: pt.id,
+        label: 'Posisi Lantai',
+        badge: u.floorLabel || valStr || '-',
+        tone: 'info',
+        rawLabel,
+      });
+      continue;
+    }
+
+    // Direction detection
+    if (/(dir|direction|arah|going\s*up|going\s*down|\bup\b|\bdown\b)/i.test(low)) {
+      if (/\bup\b/i.test(low) && boolVal === true) u.direction = 'UP';
+      else if (/\bdown\b/i.test(low) && boolVal === true) u.direction = 'DOWN';
+      else if (/up|naik/i.test(valStr)) u.direction = 'UP';
+      else if (/down|turun/i.test(valStr)) u.direction = 'DOWN';
+    }
+
+    // Fire mode / Fire recall
+    if (/(fire|kebakaran|fireman|recall)/i.test(low)) {
+      const active = boolVal === true || isAlarmStatus;
+      if (active) {
+        u.hasDanger = true;
+        u.hasFire = true;
+      }
+      u.indicators.push({
+        id: pt.id,
+        label: 'Mode Kebakaran',
+        badge: active ? 'FIRE MODE' : 'AMAN',
+        tone: active ? 'danger' : 'ok',
+        rawLabel,
+      });
+      continue;
+    }
+
+    // Fault / Trip / Alarm / Error / Intercom
+    if (/(fault|trip|error|alarm|gangguan|intercom|trap|stuck)/i.test(low)) {
+      const active = boolVal === true || isAlarmStatus;
+      if (active) u.hasDanger = true;
+      u.indicators.push({
+        id: pt.id,
+        label: /intercom/i.test(low) ? 'Intercom Darurat' : 'Status Gangguan',
+        badge: active ? 'GANGGUAN' : 'AMAN',
+        tone: active ? 'danger' : 'ok',
+        rawLabel,
+      });
+      continue;
+    }
+
+    // Overload / Full Load
+    if (/(overload|full\s*load|beban\s*lebih)/i.test(low)) {
+      const active = boolVal === true || isAlarmStatus;
+      if (active) u.hasWarn = true;
+      u.indicators.push({
+        id: pt.id,
+        label: 'Beban Kabin',
+        badge: active ? 'OVERLOAD' : 'NORMAL',
+        tone: active ? 'danger' : 'ok',
+        rawLabel,
+      });
+      continue;
+    }
+
+    // Inspection / Maintenance / Out of Service
+    if (/(inspect|maint|service\s*mode|out\s*of\s*service|bypass|park)/i.test(low)) {
+      const active = boolVal === true;
+      if (active) u.hasWarn = true;
+      u.indicators.push({
+        id: pt.id,
+        label: 'Mode Maintenance',
+        badge: active ? 'INSPECTION' : 'NORMAL',
+        tone: active ? 'warn' : 'ok',
+        rawLabel,
+      });
+      continue;
+    }
+
+    // Emergency / Genset / Power Fail
+    if (/(emerg|genset|backup|power\s*fail|ebops)/i.test(low)) {
+      const active = boolVal === true;
+      if (active) u.hasWarn = true;
+      u.indicators.push({
+        id: pt.id,
+        label: 'Listrik Darurat',
+        badge: active ? 'EMERGENCY' : 'PLN NORMAL',
+        tone: active ? 'warn' : 'ok',
+        rawLabel,
+      });
+      continue;
+    }
+
+    // Door Open / Close
+    if (/(door|pintu)/i.test(low)) {
+      const openState = boolVal === true;
+      u.indicators.push({
+        id: pt.id,
+        label: 'Status Pintu',
+        badge: openState ? 'TERBUKA' : 'TERTUTUP',
+        tone: openState ? 'info' : 'idle',
+        rawLabel,
+      });
+      continue;
+    }
+
+    // Run / Normal / Operation Status
+    if (/(run|operat|status|normal|active|ready|power)/i.test(low)) {
+      const active = boolVal === true;
+      if (active) {
+        u.hasRunning = true;
+        u.hasNormal = true;
+      }
+      u.indicators.push({
+        id: pt.id,
+        label: translateLabelId(rawLabel) || 'Status Operasi',
+        badge: boolVal === null ? valStr || '-' : active ? 'AKTIF / JALAN' : 'STANDBY',
+        tone: active ? 'ok' : 'idle',
+        rawLabel,
+      });
+      continue;
+    }
+
+    // Generic fallback indicator
+    const unit = cleanUnit(pt.unit);
+    const fmt = formatValueAndGauge(rawLabel, pt.value, unit, '#0369a1');
+    u.indicators.push({
+      id: pt.id,
+      label: translateLabelId(rawLabel),
+      badge: `${fmt.valueText}${fmt.unitOut ? ` ${fmt.unitOut}` : ''}`,
+      tone: isAlarmStatus ? 'danger' : boolVal === true ? 'ok' : 'idle',
+      rawLabel,
+    });
+  }
+
+  return Array.from(map.entries())
+    .map(([key, u]) => {
+      let overall: LiftUnitVisual['overall'] = 'standby';
+      let overallLabel = 'STANDBY';
+      if (u.hasDanger) {
+        overall = 'danger';
+        overallLabel = u.hasFire ? 'FIRE MODE' : 'GANGGUAN';
+      } else if (u.hasWarn) {
+        overall = 'warn';
+        overallLabel = 'MAINTENANCE / PERHATIAN';
+      } else if (u.hasRunning) {
+        overall = 'running';
+        overallLabel = 'NORMAL / AKTIF';
+      } else if (u.hasNormal || u.indicators.some((i) => i.tone === 'ok')) {
+        overall = 'normal';
+        overallLabel = 'NORMAL';
+      }
+      return {
+        key,
+        name: u.name,
+        overall,
+        overallLabel,
+        floorLabel: u.floorLabel,
+        floorNum: u.floorNum,
+        direction: u.direction,
+        indicators: u.indicators,
+      };
+    })
+    .sort((a, b) => {
+      const rank = { danger: 0, warn: 1, running: 2, normal: 3, standby: 4 };
+      return rank[a.overall] - rank[b.overall] || a.name.localeCompare(b.name, 'id', { numeric: true });
+    });
+}
+
 function formatAge(staleMinutes: number | null, updatedAt: string): string {
   if (!updatedAt) return 'Belum ada data dari PC BMS';
   if (staleMinutes === null) return updatedAt;
@@ -330,7 +605,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
   const [err, setErr] = useState('');
   const [selectedSystem, setSelectedSystem] = useState('ALL');
   const [query, setQuery] = useState('');
-  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const [viewMode, setViewMode] = useState<'cards' | 'lift' | 'table'>('cards');
   const [essentialOnly, setEssentialOnly] = useState(true);
   const [hideOffline, setHideOffline] = useState(true);
 
@@ -356,7 +631,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
     return () => window.clearInterval(timer);
   }, [open, fetchLive]);
 
-  const { visiblePoints, hiddenCount, offlineCount, systemCounts, healthStats, chartBars } = useMemo(() => {
+  const { visiblePoints, liftUnits, hiddenCount, offlineCount, systemCounts, healthStats, chartBars } = useMemo(() => {
     const all = data?.points || [];
     let hidden = 0;
     let offline = 0;
@@ -381,9 +656,11 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
     let checkCount = 0;
     let alarmPts = 0;
     const sc: Record<string, number> = {};
+    const allLiftPoints: BmsPoint[] = [];
     for (const pt of base) {
-      const k = pt.system || 'Lainnya';
+      const k = resolveSystem(pt);
       sc[k] = (sc[k] || 0) + 1;
+      if (k === 'Lift / Elevator') allLiftPoints.push(pt);
       const st = String(pt.status || 'OK').toUpperCase();
       if (/ALARM|FAULT|TRIP|ERROR/.test(st)) alarmPts++;
       else if (st === 'OK') okCount++;
@@ -392,7 +669,8 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
 
     const q = query.trim().toLowerCase();
     const filtered = base.filter((pt) => {
-      if (selectedSystem !== 'ALL' && pt.system !== selectedSystem) return false;
+      const sys = resolveSystem(pt);
+      if (selectedSystem !== 'ALL' && sys !== selectedSystem) return false;
       if (!q) return true;
       const { device, label } = deriveDeviceAndLabel(pt);
       const devId = translateDeviceId(device).toLowerCase();
@@ -402,7 +680,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
         lblId.includes(q) ||
         pt.name.toLowerCase().includes(q) ||
         pt.path.toLowerCase().includes(q) ||
-        pt.system.toLowerCase().includes(q) ||
+        sys.toLowerCase().includes(q) ||
         pt.floor.toLowerCase().includes(q) ||
         pt.value.toLowerCase().includes(q) ||
         pt.unit.toLowerCase().includes(q)
@@ -459,6 +737,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
 
     return {
       visiblePoints: filtered,
+      liftUnits: buildLiftUnits(allLiftPoints),
       hiddenCount: hidden,
       offlineCount: offline,
       systemCounts: orderedSystems,
@@ -474,7 +753,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
     const map = new Map<string, EquipmentCard>();
     for (const pt of visiblePoints) {
       const { device, label } = deriveDeviceAndLabel(pt);
-      const sys = pt.system || 'Lainnya';
+      const sys = resolveSystem(pt);
       const meta = SYSTEM_META[sys] || SYSTEM_META.Lainnya;
       const devId = translateDeviceId(device);
       const lblId = translateLabelId(label);
@@ -718,7 +997,11 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                     key={sysName}
                     type="button"
                     className={selectedSystem === sysName ? 'fms-btn-primary' : 'fms-btn-secondary'}
-                    onClick={() => setSelectedSystem(sysName)}
+                    onClick={() => {
+                      setSelectedSystem(sysName);
+                      if (sysName === 'Lift / Elevator') setViewMode('lift');
+                      else if (viewMode === 'lift') setViewMode('cards');
+                    }}
                     style={{ padding: '5px 10px', fontSize: 11.5 }}
                   >
                     {meta.icon} {sysName} ({cnt})
@@ -728,7 +1011,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
               <input
                 type="search"
                 className="fms-setup-input"
-                placeholder="Cari Chiller, Pompa, Suhu, Panel..."
+                placeholder="Cari Lift, Chiller, Pompa, Suhu, Panel..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 style={{ flex: '1 1 180px', marginBottom: 0, padding: '6px 10px', fontSize: 12 }}
@@ -741,6 +1024,15 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                   style={{ padding: '5px 10px', fontSize: 11.5 }}
                 >
                   Kartu
+                </button>
+                <button
+                  type="button"
+                  className={viewMode === 'lift' ? 'fms-btn-primary' : 'fms-btn-secondary'}
+                  onClick={() => setViewMode('lift')}
+                  style={{ padding: '5px 10px', fontSize: 11.5 }}
+                  title="Tampilan Grafik & Panel Indikasi Lift BMS"
+                >
+                  🛗 Grafik Lift{liftUnits.length > 0 ? ` (${liftUnits.length})` : ''}
                 </button>
                 <button
                   type="button"
@@ -785,7 +1077,201 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
               )}
             </div>
 
-            {viewMode === 'cards' ? (
+            {viewMode === 'lift' ? (
+              (() => {
+                const totalLifts = liftUnits.length;
+                const dangerCnt = liftUnits.filter((u) => u.overall === 'danger').length;
+                const warnCnt = liftUnits.filter((u) => u.overall === 'warn').length;
+                const activeCnt = liftUnits.filter((u) => u.overall === 'running' || u.overall === 'normal').length;
+                const standbyCnt = liftUnits.filter((u) => u.overall === 'standby').length;
+                const pct = (n: number) => (totalLifts > 0 ? Math.round((n / totalLifts) * 100) : 0);
+
+                if (totalLifts === 0) {
+                  return (
+                    <div
+                      style={{
+                        padding: '22px 16px',
+                        borderRadius: 12,
+                        border: '1px dashed rgba(148,163,184,0.5)',
+                        textAlign: 'center',
+                        fontSize: 12.5,
+                        lineHeight: 1.6,
+                      }}
+                    >
+                      <strong>🛗 Belum ada data sensor Lift / Elevator yang terdeteksi di snapshot BMS saat ini.</strong>
+                      <p style={{ marginTop: 6, opacity: 0.8 }}>
+                        Pastikan folder/point <code>Lift</code> atau <code>Elevator</code> di EcoStruxure EBO sudah masuk dalam
+                        daftar EWS, atau buka tab <strong>Tabel</strong> lalu cari nama unit lift Anda.
+                      </p>
+                    </div>
+                  );
+                }
+
+                const toneStyle = (tone: LiftIndicator['tone']) => {
+                  if (tone === 'danger') return { bg: 'rgba(220,38,38,0.14)', fg: '#dc2626', dot: '#dc2626' };
+                  if (tone === 'warn') return { bg: 'rgba(217,119,6,0.14)', fg: '#b45309', dot: '#d97706' };
+                  if (tone === 'ok') return { bg: 'rgba(5,150,105,0.12)', fg: '#059669', dot: '#059669' };
+                  if (tone === 'info') return { bg: 'rgba(2,132,199,0.12)', fg: '#0369a1', dot: '#0284c7' };
+                  return { bg: 'rgba(148,163,184,0.14)', fg: '#64748b', dot: '#94a3b8' };
+                };
+
+                const overallStyle = (ov: LiftUnitVisual['overall']) => {
+                  if (ov === 'danger') return { border: '#dc2626', bg: 'rgba(220,38,38,0.12)', fg: '#dc2626', icon: '🚨' };
+                  if (ov === 'warn') return { border: '#d97706', bg: 'rgba(217,119,6,0.12)', fg: '#b45309', icon: '⚠️' };
+                  if (ov === 'running' || ov === 'normal') return { border: '#059669', bg: 'rgba(5,150,105,0.12)', fg: '#059669', icon: '🟢' };
+                  return { border: '#64748b', bg: 'rgba(100,116,139,0.12)', fg: '#475569', icon: '⚪' };
+                };
+
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 420, overflowY: 'auto', paddingRight: 2 }}>
+                    {/* Grafik Ringkasan Armada Lift */}
+                    <div
+                      style={{
+                        padding: '12px 14px',
+                        borderRadius: 12,
+                        border: '1px solid rgba(148,163,184,0.28)',
+                        background: 'rgba(3,105,161,0.05)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                        <strong style={{ fontSize: 13 }}>📊 Grafik Kesehatan Armada Lift ({totalLifts} Unit)</strong>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 11.5, fontWeight: 700 }}>
+                          <span style={{ color: '#059669' }}>● Normal/Aktif: {activeCnt} ({pct(activeCnt)}%)</span>
+                          <span style={{ color: '#64748b' }}>● Standby: {standbyCnt} ({pct(standbyCnt)}%)</span>
+                          <span style={{ color: '#d97706' }}>● Maintenance: {warnCnt} ({pct(warnCnt)}%)</span>
+                          <span style={{ color: '#dc2626' }}>● Gangguan/Fire: {dangerCnt} ({pct(dangerCnt)}%)</span>
+                        </div>
+                      </div>
+                      {/* Stacked Bar Chart */}
+                      <div
+                        style={{
+                          height: 14,
+                          borderRadius: 999,
+                          overflow: 'hidden',
+                          display: 'flex',
+                          background: 'rgba(148,163,184,0.22)',
+                        }}
+                      >
+                        {activeCnt > 0 && <div style={{ width: `${pct(activeCnt)}%`, background: '#059669', transition: 'width 0.3s' }} title={`Normal/Aktif: ${activeCnt}`} />}
+                        {standbyCnt > 0 && <div style={{ width: `${pct(standbyCnt)}%`, background: '#94a3b8', transition: 'width 0.3s' }} title={`Standby: ${standbyCnt}`} />}
+                        {warnCnt > 0 && <div style={{ width: `${pct(warnCnt)}%`, background: '#d97706', transition: 'width 0.3s' }} title={`Maintenance: ${warnCnt}`} />}
+                        {dangerCnt > 0 && <div style={{ width: `${pct(dangerCnt)}%`, background: '#dc2626', transition: 'width 0.3s' }} title={`Gangguan/Fire: ${dangerCnt}`} />}
+                      </div>
+                    </div>
+
+                    {/* Panel Visual Shaft per Unit Lift */}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(255px, 1fr))', gap: 10 }}>
+                      {liftUnits.map((unit) => {
+                        const st = overallStyle(unit.overall);
+                        const floorPct =
+                          unit.floorNum !== null
+                            ? Math.max(8, Math.min(100, ((unit.floorNum + 2) / 14) * 100))
+                            : null;
+                        return (
+                          <div
+                            key={unit.key}
+                            style={{
+                              border: `1.5px solid ${unit.overall === 'danger' ? 'rgba(220,38,38,0.55)' : 'rgba(148,163,184,0.32)'}`,
+                              borderTop: `4px solid ${st.border}`,
+                              borderRadius: 12,
+                              padding: '10px 12px',
+                              background: 'var(--bg-card, #ffffff)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 8,
+                            }}
+                          >
+                            {/* Header Unit */}
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                              <strong style={{ fontSize: 13.5 }}>🛗 {unit.name}</strong>
+                              <span
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 800,
+                                  padding: '2px 8px',
+                                  borderRadius: 999,
+                                  background: st.bg,
+                                  color: st.fg,
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {st.icon} {unit.overallLabel}
+                              </span>
+                            </div>
+
+                            {/* Digital Floor Display + Visual Mini Shaft */}
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                padding: '8px 10px',
+                                borderRadius: 10,
+                                background: '#0f172a',
+                                color: '#f8fafc',
+                              }}
+                            >
+                              <div>
+                                <div style={{ fontSize: 9.5, opacity: 0.65, letterSpacing: '0.06em' }}>
+                                  {unit.floorLabel ? 'POSISI LANTAI' : 'STATUS PANEL'}
+                                </div>
+                                <div style={{ fontSize: 19, fontWeight: 900, fontFamily: 'monospace', color: unit.overall === 'danger' ? '#f87171' : '#34d399' }}>
+                                  {unit.floorLabel || (unit.overall === 'danger' ? 'ALARM' : unit.overall === 'warn' ? 'MAINT' : 'OK')}
+                                  {unit.direction === 'UP' && ' ▲'}
+                                  {unit.direction === 'DOWN' && ' ▼'}
+                                </div>
+                              </div>
+                              {floorPct !== null ? (
+                                <div style={{ flex: 1, maxWidth: 110 }}>
+                                  <div style={{ fontSize: 9, opacity: 0.65, marginBottom: 3, textAlign: 'right' }}>Posisi Shaft</div>
+                                  <div style={{ height: 8, borderRadius: 999, background: 'rgba(255,255,255,0.16)', overflow: 'hidden' }}>
+                                    <div style={{ width: `${floorPct}%`, height: '100%', background: '#38bdf8', borderRadius: 999 }} />
+                                  </div>
+                                </div>
+                              ) : (
+                                <div style={{ fontSize: 10.5, opacity: 0.8, textAlign: 'right' }}>
+                                  {unit.indicators.length} indikasi aktif
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Lampu Indikasi per Unit */}
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
+                              {unit.indicators.slice(0, 10).map((ind) => {
+                                const ts = toneStyle(ind.tone);
+                                return (
+                                  <div
+                                    key={ind.id}
+                                    title={ind.rawLabel}
+                                    style={{
+                                      padding: '6px 7px',
+                                      borderRadius: 8,
+                                      background: ts.bg,
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: 2,
+                                    }}
+                                  >
+                                    <span style={{ fontSize: 10, opacity: 0.8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                      {ind.label}
+                                    </span>
+                                    <strong style={{ fontSize: 11, color: ts.fg, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: ts.dot, flexShrink: 0 }} />
+                                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ind.badge}</span>
+                                    </strong>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()
+            ) : viewMode === 'cards' ? (
               <div
                 style={{
                   display: 'grid',

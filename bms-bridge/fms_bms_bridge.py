@@ -55,7 +55,9 @@ def classify_system(path: str, name: str) -> str:
         return "HVAC / AHU"
     if any(k in txt for k in ("pump", "pompa", "gwt", "rooftank", "roof tank", "tank", "tangki", "solar", "bbm", "ipal", "sumpit", "water", "pdam", "ro ")):
         return "Pompa & Tangki"
-    if any(k in txt for k in ("lift", "elevator", "medgas", "gas medis", "oksigen", "oxygen", "vacuum", "boiler", "heat pump")):
+    if any(k in txt for k in ("lift", "elevator", "eskalator", "escalator", "dumbwaiter")):
+        return "Lift / Elevator"
+    if any(k in txt for k in ("medgas", "gas medis", "oksigen", "oxygen", "vacuum", "boiler", "heat pump")):
         return "MEP & Gas Medis"
     return "Lainnya"
 
