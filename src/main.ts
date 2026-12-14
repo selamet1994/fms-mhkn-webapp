@@ -345,10 +345,10 @@ async function bootLegacyApp(): Promise<void> {
 
   await new Promise<void>((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = './legacy/app.js?v=20261213-r16';
+    script.src = __LEGACY_APP_JS__;
     script.async = false;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Gagal memuat ./legacy/app.js'));
+    script.onerror = () => reject(new Error(`Gagal memuat ${__LEGACY_APP_JS__}`));
     document.body.appendChild(script);
   });
 }

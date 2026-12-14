@@ -7,3 +7,7 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+// Diisi vite.config.ts: path legacy app.js ber-hash saat build,
+// './legacy/app.js' saat dev.
+declare const __LEGACY_APP_JS__: string;

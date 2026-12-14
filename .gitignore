@@ -2,3 +2,5 @@ node_modules/
 dist/
 bms-bridge/config.json
 bms-bridge/bms_points.json
+__pycache__/
+*.pyc
