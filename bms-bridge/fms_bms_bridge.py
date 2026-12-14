@@ -67,45 +67,163 @@ def extract_floor(path: str, name: str) -> str:
 
 
 class EwsClient:
-    """Read-only Schneider EcoStruxure Web Services (EWS) SOAP client."""
+    """Read-only Schneider EcoStruxure Web Services (EWS) SOAP client.
+    Uses GET auth-challenge + pre-authenticated Digest/Basic POST to avoid
+    EBO 2.0 TCP reset (WinError 10054) on unauthenticated POST bodies.
+    """
 
     def __init__(self, url: str, username: str, password: str, verify_ssl: bool = False, timeout: int = 25):
-        self.url = url.strip()
+        import base64
+        import hashlib
+        import http.client
+        import urllib.parse
+
+        self._base64 = base64
+        self._hashlib = hashlib
+        self._http_client = http.client
+        self._urlparse = urllib.parse
+
+        # Replace localhost with 127.0.0.1 to avoid Windows IPv6 ::1 resets on EBO 2.0
+        self.url = re.sub(r"^(https?://)localhost\b", r"\g<1>127.0.0.1", url.strip(), flags=re.IGNORECASE)
+        self.username = username
+        self.password = password
+        self.verify_ssl = verify_ssl
         self.timeout = timeout
-        pwd_mgr = urllib.request.HTTPPasswordMgrWithDefaultRealm()
-        pwd_mgr.add_password(None, self.url, username, password)
-        handlers = [
-            urllib.request.HTTPDigestAuthHandler(pwd_mgr),
-            urllib.request.HTTPBasicAuthHandler(pwd_mgr),
-        ]
-        if self.url.lower().startswith("https://") and not verify_ssl:
-            ctx = ssl._create_unverified_context()
-            handlers.append(urllib.request.HTTPSHandler(context=ctx))
-        self.opener = urllib.request.build_opener(*handlers)
+        self._digest = None
+        self._nc = 0
+        self._basic = False
+
+    def _open_conn(self, parsed):
+        host = parsed.hostname or "127.0.0.1"
+        if parsed.scheme.lower() == "https":
+            port = parsed.port or 443
+            ctx = ssl.create_default_context() if self.verify_ssl else ssl._create_unverified_context()
+            return self._http_client.HTTPSConnection(host, port, timeout=self.timeout, context=ctx)
+        port = parsed.port or 80
+        return self._http_client.HTTPConnection(host, port, timeout=self.timeout)
+
+    def _parse_www_auth(self, header: str) -> None:
+        h = (header or "").strip()
+        if h.lower().startswith("digest "):
+            params = {}
+            for m in re.finditer(r'([a-zA-Z0-9_-]+)=(?:"([^"]*)"|([^,\s]+))', h[7:]):
+                params[m.group(1).lower()] = m.group(2) if m.group(2) is not None else m.group(3)
+            self._digest = params
+            self._nc = 0
+            self._basic = False
+        elif h.lower().startswith("basic"):
+            self._basic = True
+            self._digest = None
+
+    def _build_auth_header(self, method: str, path: str) -> str:
+        if self._basic:
+            raw = f"{self.username}:{self.password}".encode("utf-8")
+            return "Basic " + self._base64.b64encode(raw).decode("ascii")
+        if not self._digest:
+            return ""
+        d = self._digest
+        realm = d.get("realm", "")
+        nonce = d.get("nonce", "")
+        qop_raw = d.get("qop", "")
+        opaque = d.get("opaque", "")
+        algo = d.get("algorithm", "MD5").upper()
+
+        def H(s: str) -> str:
+            if algo.startswith("SHA-256"):
+                return self._hashlib.sha256(s.encode("utf-8")).hexdigest()
+            return self._hashlib.md5(s.encode("utf-8")).hexdigest()
+
+        ha1 = H(f"{self.username}:{realm}:{self.password}")
+        ha2 = H(f"{method}:{path}")
+        self._nc += 1
+        nc_str = f"{self._nc:08x}"
+        cnonce = self._hashlib.md5(f"{time.time()}-{self._nc}".encode("utf-8")).hexdigest()[:16]
+
+        qop = "auth" if "auth" in qop_raw.split(",") else ""
+        if qop:
+            resp = H(f"{ha1}:{nonce}:{nc_str}:{cnonce}:{qop}:{ha2}")
+            parts = [
+                f'username="{self.username}"',
+                f'realm="{realm}"',
+                f'nonce="{nonce}"',
+                f'uri="{path}"',
+                f'qop={qop}',
+                f'nc={nc_str}',
+                f'cnonce="{cnonce}"',
+                f'response="{resp}"',
+            ]
+        else:
+            resp = H(f"{ha1}:{nonce}:{ha2}")
+            parts = [
+                f'username="{self.username}"',
+                f'realm="{realm}"',
+                f'nonce="{nonce}"',
+                f'uri="{path}"',
+                f'response="{resp}"',
+            ]
+        if opaque:
+            parts.append(f'opaque="{opaque}"')
+        return "Digest " + ", ".join(parts)
+
+    def _prime_auth(self, parsed, path: str) -> None:
+        conn = self._open_conn(parsed)
+        try:
+            conn.request("GET", path, headers={"Host": parsed.netloc, "Connection": "close"})
+            resp = conn.getresponse()
+            resp.read()
+            www = resp.getheader("WWW-Authenticate") or ""
+            if www:
+                self._parse_www_auth(www)
+        finally:
+            conn.close()
 
     def _soap_call(self, action: str, inner_xml: str) -> ET.Element:
+        parsed = self._urlparse.urlparse(self.url)
+        path = parsed.path or "/EcoStruxure/DataExchange"
+        if parsed.query:
+            path += "?" + parsed.query
+
+        if not self._digest and not self._basic:
+            self._prime_auth(parsed, path)
+
         envelope = (
             '<?xml version="1.0" encoding="utf-8"?>'
             f'<s:Envelope xmlns:s="{SOAP_NS}">'
             f"<s:Body>{inner_xml}</s:Body>"
             "</s:Envelope>"
         ).encode("utf-8")
-        headers = {
-            "Content-Type": "text/xml; charset=utf-8",
-            "SOAPAction": f'"{EWS_NS}/{action}"',
-        }
-        req = urllib.request.Request(self.url, data=envelope, headers=headers, method="POST")
-        try:
-            with self.opener.open(req, timeout=self.timeout) as resp:
-                raw = resp.read()
-        except urllib.error.HTTPError as e:
-            body = ""
+
+        for attempt in range(2):
+            headers = {
+                "Host": parsed.netloc,
+                "Content-Type": "text/xml; charset=utf-8",
+                "Content-Length": str(len(envelope)),
+                "SOAPAction": f'"{EWS_NS}/{action}"',
+                "Connection": "close",
+            }
+            auth_val = self._build_auth_header("POST", path)
+            if auth_val:
+                headers["Authorization"] = auth_val
+
+            conn = self._open_conn(parsed)
             try:
-                body = e.read().decode("utf-8", errors="ignore")[:300]
-            except Exception:
-                pass
-            raise RuntimeError(f"EWS HTTP {e.code} pada {action}: {body or e.reason}") from e
-        return ET.fromstring(raw)
+                conn.request("POST", path, body=envelope, headers=headers)
+                resp = conn.getresponse()
+                raw = resp.read()
+                code = resp.status
+                www = resp.getheader("WWW-Authenticate") or ""
+            finally:
+                conn.close()
+
+            if code == 401 and www and attempt == 0:
+                self._parse_www_auth(www)
+                continue
+            if code < 200 or code >= 300:
+                txt = raw.decode("utf-8", errors="ignore")[:300]
+                raise RuntimeError(f"EWS HTTP {code} pada {action}: {txt}")
+            return ET.fromstring(raw)
+
+        raise RuntimeError(f"EWS autentikasi gagal pada {action} (401). Cek username/password fms_readonly di config.json.")
 
     @staticmethod
     def _local(tag: str) -> str:
