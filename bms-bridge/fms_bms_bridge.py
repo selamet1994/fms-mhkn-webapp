@@ -43,6 +43,49 @@ def load_config(path: str) -> dict:
         return json.load(f)
 
 
+
+SYSTEM_PRIORITY = [
+    "Fire Alarm",
+    "Chiller",
+    "Electrical / PM2200",
+    "HVAC / AHU",
+    "Pompa & Tangki",
+    "MEP & Gas Medis",
+    "Lift / Elevator",
+    "Lainnya",
+]
+
+
+def select_balanced(points: list, max_points: int) -> list:
+    """Pilih point secara seimbang antar sistem.
+
+    Tanpa ini, register PM2200 yang jumlahnya sangat banyak bisa menghabiskan
+    kuota maxPoints lebih dulu sehingga Chiller, AHU/FCU, MEP, pompa, dan
+    sistem lain tidak ikut terkirim. Round-robin per sistem memastikan semua
+    sistem terwakili.
+    """
+    if max_points <= 0 or len(points) <= max_points:
+        return points
+    groups = {}
+    for pt in points:
+        groups.setdefault(pt.get("system") or "Lainnya", []).append(pt)
+    ordered = [g for g in SYSTEM_PRIORITY if g in groups] + [g for g in groups if g not in SYSTEM_PRIORITY]
+    selected = []
+    idx = 0
+    while len(selected) < max_points:
+        progressed = False
+        for sys_name in ordered:
+            bucket = groups[sys_name]
+            if idx < len(bucket):
+                selected.append(bucket[idx])
+                progressed = True
+                if len(selected) >= max_points:
+                    break
+        if not progressed:
+            break
+        idx += 1
+    return selected
+
 def classify_system(path: str, name: str) -> str:
     txt = f"{path} {name}".lower()
     if any(k in txt for k in ("fire", "facp", "smoke", "sprinkler", "hydrant", "jockey")):
@@ -379,7 +422,8 @@ class EwsClient:
         else:
             queue = [(rid, "", 0) for rid in root_ids]
 
-        while queue and (unlimited or len(discovered) < max_points):
+        collect_cap = 0 if unlimited else max_points * 3
+        while queue and (unlimited or len(discovered) < collect_cap):
             cid, parent_path, depth = queue.pop(0)
             if cid in visited or depth > max_depth:
                 continue
@@ -412,7 +456,7 @@ class EwsClient:
                     "system": classify_system(full_path, vi["name"]),
                     "floor": extract_floor(full_path, vi["name"]),
                 }
-                if not unlimited and len(discovered) >= max_points:
+                if not unlimited and len(discovered) >= collect_cap:
                     break
 
             for sc in sub_containers:
@@ -427,7 +471,7 @@ class EwsClient:
                         log(f"    [folder] {next_path} ({sc_id})")
                     queue.append((sc_id, next_path, depth + 1))
 
-        return list(discovered.values())
+        return select_balanced(list(discovered.values()), 0 if unlimited else max_points)
 
     def get_values(self, point_ids: list, batch_size: int = 80) -> dict:
         """Batch-read values via EWS GetValues (read-only). Returns {id: (value, state)}."""
@@ -597,7 +641,7 @@ def run_discover(cfg: dict, points_path: str) -> None:
             log(f"  [ERROR] [{srv['name']}]: {err}")
 
     if not unlimited:
-        all_points = all_points[:max_pts]
+        all_points = select_balanced(all_points, max_pts)
     with open(points_path, "w", encoding="utf-8") as f:
         json.dump(all_points, f, indent=2, ensure_ascii=False)
     by_sys = {}
@@ -665,10 +709,16 @@ def run_sync_once(cfg: dict, points_path: str) -> None:
         "alarms": all_alarms[:500],
     }
     res = push_to_fms_webapp(cfg["gasApiUrl"], payload)
+    by_sys = {}
+    for pt in enriched:
+        by_sys[pt["system"]] = by_sys.get(pt["system"], 0) + 1
     log(
         f"Terkirim ke Webapp FMS! {res.get('pointCount', len(enriched))} point, "
         f"{res.get('alarmCount', len(all_alarms))} alarm aktif."
     )
+    for sys_name in SYSTEM_PRIORITY:
+        if sys_name in by_sys:
+            log(f"  - {sys_name}: {by_sys[sys_name]} point")
 
 
 def main() -> None:

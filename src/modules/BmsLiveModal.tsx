@@ -734,7 +734,9 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
       const isOff = /^offline$/i.test(String(pt.status || ''));
       if (isOff) {
         offline++;
-        if (hideOffline) continue;
+        // Di tampilan Status Peralatan, peralatan offline tetap ditampilkan
+        // dengan indikasi OFFLINE agar semua peralatan terlihat.
+        if (hideOffline && viewMode !== 'status') continue;
       }
       const { device, label } = deriveDeviceAndLabel(pt);
       const unit = cleanUnit(pt.unit);
@@ -840,7 +842,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
         pct: Math.max(8, Math.min(100, (Math.abs(b.value) / maxVal) * 100)),
       })),
     };
-  }, [data, selectedSystem, query, essentialOnly, hideOffline]);
+  }, [data, selectedSystem, query, essentialOnly, hideOffline, viewMode]);
 
   const cards = useMemo<EquipmentCard[]>(() => {
     const map = new Map<string, EquipmentCard>();
