@@ -187,6 +187,7 @@ export interface BmsTelemetrySnapshot {
   staleMinutes: number | null;
   updatedAt: string;
   host: string;
+  eboWebUrl?: string;
   summary: {
     fireAlarm: string;
     totalPowerKw: number;
@@ -204,6 +205,7 @@ export interface BmsBridgeConfig {
   hasToken: boolean;
   tokenPreview: string;
   telegramAlerts: boolean;
+  eboWebUrl?: string;
   lastUpdatedAt: string;
   lastHost: string;
   pointCount: number;

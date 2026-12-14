@@ -696,7 +696,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         </div>
       )}
 
-      <BmsLiveModal open={bmsOpen} onClose={() => setBmsOpen(false)} />
+      <BmsLiveModal open={bmsOpen} loggedIn={loggedIn} onClose={() => setBmsOpen(false)} />
       <EnergyToolsModal open={energyToolsOpen} loggedIn={loggedIn} onClose={() => setEnergyToolsOpen(false)} />
     </>
   );

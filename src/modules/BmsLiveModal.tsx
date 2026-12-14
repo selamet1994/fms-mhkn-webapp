@@ -4,6 +4,7 @@ import type { BmsPoint, BmsTelemetrySnapshot } from '../types/fms';
 
 interface BmsLiveModalProps {
   open: boolean;
+  loggedIn?: boolean;
   onClose: () => void;
 }
 
@@ -599,7 +600,7 @@ function formatAge(staleMinutes: number | null, updatedAt: string): string {
   return `${hrs} jam ${mins} mnt lalu`;
 }
 
-export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => {
+export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = false, onClose }) => {
   const [data, setData] = useState<BmsTelemetrySnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -826,7 +827,19 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
               </span>
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            {loggedIn && data?.eboWebUrl && (
+              <a
+                href={data.eboWebUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="fms-btn-primary"
+                style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                title="Buka tampilan asli EcoStruxure EBO 2.0 WebStation di tab baru (login akun read-only)"
+              >
+                🖥️ Buka EBO 2.0
+              </a>
+            )}
             <button
               type="button"
               className="fms-btn-secondary"

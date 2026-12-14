@@ -11926,6 +11926,7 @@ function getBmsBridgeConfig(actorRole) {
   var props = PropertiesService.getScriptProperties();
   var token = String(props.getProperty(BMS_BRIDGE_TOKEN_PROP_) || '').trim();
   var tgAlerts = props.getProperty(BMS_BRIDGE_TG_PROP_) !== '0';
+  var eboWebUrl = String(props.getProperty('BMS_EBO_WEB_URL') || '').trim();
   var meta = {};
   try {
     meta = JSON.parse(props.getProperty(BMS_LAST_META_PROP_) || '{}') || {};
@@ -11935,6 +11936,7 @@ function getBmsBridgeConfig(actorRole) {
     hasToken: Boolean(token),
     tokenPreview: token ? token.slice(0, 11) + '••••' + token.slice(-4) : '',
     telegramAlerts: tgAlerts,
+    eboWebUrl: eboWebUrl,
     lastUpdatedAt: meta.updatedAt || '',
     lastHost: meta.host || '',
     pointCount: Number(meta.pointCount) || 0,
@@ -11955,6 +11957,13 @@ function saveBmsBridgeConfig(cfg, actorRole) {
   }
   if (typeof obj.telegramAlerts === 'boolean') {
     props.setProperty(BMS_BRIDGE_TG_PROP_, obj.telegramAlerts ? '1' : '0');
+  }
+  if (typeof obj.eboWebUrl === 'string') {
+    var cleanUrl = obj.eboWebUrl.trim();
+    if (cleanUrl && !/^https?:\/\/.+/i.test(cleanUrl)) {
+      throw new Error('Link EBO WebStation harus diawali http:// atau https://');
+    }
+    props.setProperty('BMS_EBO_WEB_URL', cleanUrl.slice(0, 300));
   }
   var res = getBmsBridgeConfig(actorRole);
   if (generatedToken) {
@@ -12082,6 +12091,7 @@ function pushBmsTelemetry(payload) {
 function getBmsTelemetry() {
   var props = PropertiesService.getScriptProperties();
   var configured = Boolean(String(props.getProperty(BMS_BRIDGE_TOKEN_PROP_) || '').trim());
+  var eboWebUrl = String(props.getProperty('BMS_EBO_WEB_URL') || '').trim();
   var snapshot = null;
   try {
     var cached = CacheService.getScriptCache().get(BMS_SNAPSHOT_CACHE_KEY_);
@@ -12098,6 +12108,7 @@ function getBmsTelemetry() {
       staleMinutes: null,
       updatedAt: '',
       host: '',
+      eboWebUrl: eboWebUrl,
       summary: { fireAlarm: 'NORMAL', totalPowerKw: 0, totalPoints: 0, systemsCount: 0, activeAlarms: 0 },
       systems: [],
       points: [],
@@ -12113,6 +12124,7 @@ function getBmsTelemetry() {
     staleMinutes: staleMinutes,
     updatedAt: snapshot.updatedAt || '',
     host: snapshot.host || '',
+    eboWebUrl: eboWebUrl,
     summary: snapshot.summary || { fireAlarm: 'NORMAL', totalPowerKw: 0, totalPoints: 0, systemsCount: 0, activeAlarms: 0 },
     systems: Array.isArray(snapshot.systems) ? snapshot.systems : [],
     points: Array.isArray(snapshot.points) ? snapshot.points : [],

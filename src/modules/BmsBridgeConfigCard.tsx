@@ -7,12 +7,16 @@ export const BmsBridgeConfigCard: React.FC = () => {
   const [cfg, setCfg] = useState<BmsBridgeConfig | null>(null);
   const [busy, setBusy] = useState(false);
   const [newToken, setNewToken] = useState('');
+  const [eboWebUrl, setEboWebUrl] = useState('');
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
       const res = await callGas<BmsBridgeConfig>('getBmsBridgeConfig', 'ADMIN');
-      if (res && res.ok) setCfg(res);
+      if (res && res.ok) {
+        setCfg(res);
+        setEboWebUrl(res.eboWebUrl || '');
+      }
     } catch {
       // ignore on initial load if backend not yet deployed
     }
@@ -59,6 +63,30 @@ export const BmsBridgeConfigCard: React.FC = () => {
     }
   };
 
+  const handleSaveEboUrl = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await callGas<BmsBridgeConfig>(
+        'saveBmsBridgeConfig',
+        { eboWebUrl: eboWebUrl.trim() },
+        'ADMIN'
+      );
+      setCfg(res);
+      setEboWebUrl(res.eboWebUrl || '');
+      setMsg({
+        kind: 'ok',
+        text: res.eboWebUrl
+          ? 'Link EBO 2.0 WebStation tersimpan. Tombol buka EBO kini aktif di menu Live BMS (khusus staf login).'
+          : 'Link EBO WebStation dihapus.',
+      });
+    } catch (e) {
+      setMsg({ kind: 'error', text: e instanceof Error ? e.message : 'Gagal menyimpan link EBO.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const gasUrl = getGasApiUrl() || 'https://script.google.com/macros/s/.../exec';
   const sampleConfig = JSON.stringify(
     {
@@ -69,7 +97,7 @@ export const BmsBridgeConfigCard: React.FC = () => {
       bmsToken: newToken || '<SALIN_TOKEN_BMS_DARI_TOMBOL_BUAT_TOKEN>',
       hostLabel: 'MHKN-EBO-localhost',
       intervalSeconds: 120,
-      maxPoints: 2000,
+      maxPoints: 20000,
     },
     null,
     2
@@ -82,7 +110,7 @@ export const BmsBridgeConfigCard: React.FC = () => {
           <div>
             <strong style={{ fontSize: 13 }}>Integrasi BMS EcoStruxure 2.0 (100% Read-Only)</strong>
             <p style={{ fontSize: 11.5, margin: '2px 0 0', opacity: 0.8 }}>
-              Terima data live semua sistem (PM2200, Chiller, AHU, Pompa, Fire Alarm) dari PC BMS via EWS API.
+              Terima data live semua sistem (PM2200, Chiller, Lift, AHU, Pompa, Fire Alarm) dari PC BMS via EWS API.
             </p>
           </div>
           <span className={`fms-ops-pill ${cfg?.hasToken ? 'on' : 'off'}`}>
@@ -112,6 +140,30 @@ export const BmsBridgeConfigCard: React.FC = () => {
             />
             <span>Kirim Alert Telegram saat ada Alarm BMS aktif</span>
           </label>
+        </div>
+
+        <div style={{ marginTop: 10 }}>
+          <label className="fms-setup-label" htmlFor="bms-ebo-web-url" style={{ marginBottom: 4 }}>
+            LINK EBO 2.0 WEBSTATION (CLOUDFLARE TUNNEL / VPN — KHUSUS STAF LOGIN)
+          </label>
+          <div className="fms-ops-url-row">
+            <input
+              id="bms-ebo-web-url"
+              type="url"
+              className="fms-setup-input"
+              placeholder="https://ebo-mhkn.domainanda.com atau http://100.x.x.x"
+              value={eboWebUrl}
+              onChange={(e) => setEboWebUrl(e.target.value)}
+            />
+            <button
+              type="button"
+              className="fms-btn-secondary"
+              disabled={busy}
+              onClick={() => void handleSaveEboUrl()}
+            >
+              Simpan Link
+            </button>
+          </div>
         </div>
 
         {cfg?.tokenPreview && !newToken && (
