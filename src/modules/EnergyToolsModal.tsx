@@ -14,6 +14,7 @@ interface IkeStandard {
   efisien: number;
   cukupEfisien: number;
   agakBoros: number;
+  boros: number;
   acNote: string;
 }
 
@@ -22,49 +23,55 @@ const IKE_STANDARDS: Record<string, IkeStandard> = {
     label: 'Rumah Sakit',
     sangatEfisien: 240,
     efisien: 380,
-    cukupEfisien: 450,
-    agakBoros: 550,
-    acNote: 'Standar Gedung RS Ber-AC (24 jam) · Permen ESDM 13/2012 & SNI 6196',
+    cukupEfisien: 420,
+    agakBoros: 480,
+    boros: 550,
+    acNote: 'RS Ber-AC 24 jam · Target Efisien 380 kWh/m²/thn (SNI 6196:2011 & ASEAN-USAID)',
   },
   kantor: {
     label: 'Kantor',
-    sangatEfisien: 100,
-    efisien: 150,
-    cukupEfisien: 200,
-    agakBoros: 250,
-    acNote: 'Standar Gedung Perkantoran Ber-AC · Permen ESDM 13/2012',
+    sangatEfisien: 95,
+    efisien: 145,
+    cukupEfisien: 175,
+    agakBoros: 230,
+    boros: 285,
+    acNote: 'Tabel Resmi Permen ESDM 13/2012 (Ber-AC): 7,92–23,75 kWh/m²/bln (95–285/thn)',
   },
   mall: {
     label: 'Pusat Belanja / Mall',
     sangatEfisien: 250,
     efisien: 330,
     cukupEfisien: 400,
-    agakBoros: 500,
-    acNote: 'Standar Pusat Perbelanjaan Ber-AC · Permen ESDM 13/2012',
+    agakBoros: 450,
+    boros: 500,
+    acNote: 'Pusat Belanja Ber-AC · Target Efisien 330 kWh/m²/thn (SNI 6196:2011 & ASEAN-USAID)',
   },
   apartemen: {
     label: 'Apartemen',
-    sangatEfisien: 120,
-    efisien: 180,
-    cukupEfisien: 240,
-    agakBoros: 300,
-    acNote: 'Standar Apartemen Ber-AC · Permen ESDM 13/2012',
+    sangatEfisien: 200,
+    efisien: 300,
+    cukupEfisien: 350,
+    agakBoros: 400,
+    boros: 450,
+    acNote: 'Apartemen Ber-AC · Target Efisien 300 kWh/m²/thn (SNI 6196:2011 & ASEAN-USAID)',
   },
   hotel: {
     label: 'Hotel',
     sangatEfisien: 200,
     efisien: 300,
-    cukupEfisien: 380,
-    agakBoros: 450,
-    acNote: 'Standar Hotel Ber-AC · Permen ESDM 13/2012',
+    cukupEfisien: 350,
+    agakBoros: 400,
+    boros: 450,
+    acNote: 'Hotel Ber-AC · Target Efisien 300 kWh/m²/thn (SNI 6196:2011 & ASEAN-USAID)',
   },
   sekolah: {
     label: 'Sekolah / Kampus',
-    sangatEfisien: 60,
-    efisien: 100,
-    cukupEfisien: 140,
-    agakBoros: 180,
-    acNote: 'Standar Gedung Pendidikan · Permen ESDM 13/2012',
+    sangatEfisien: 120,
+    efisien: 195,
+    cukupEfisien: 235,
+    agakBoros: 280,
+    boros: 330,
+    acNote: 'Gedung Pendidikan Ber-AC · Acuan 195–235 kWh/m²/thn (Pedoman Konservasi ESDM)',
   },
 };
 
@@ -157,13 +164,19 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
       efisien: std.efisien / 12,
       cukupEfisien: std.cukupEfisien / 12,
       agakBoros: std.agakBoros / 12,
+      boros: std.boros / 12,
     };
 
     let kategori = 'Sangat Efisien';
     let color = '#059669';
     let bg = 'rgba(5,150,105,0.12)';
     let properNote = 'Sangat siap untuk kandidat PROPER Hijau / Emas KLHK.';
-    if (ikeYear > std.agakBoros) {
+    if (ikeYear > std.boros) {
+      kategori = 'Sangat Boros';
+      color = '#991b1b';
+      bg = 'rgba(153,27,27,0.14)';
+      properNote = 'Kritis! Wajib audit energi rinci & perbaikan sistem HVAC/Chiller segera (PP 33/2023 & Permen ESDM 8/2025).';
+    } else if (ikeYear > std.agakBoros) {
       kategori = 'Boros';
       color = '#dc2626';
       bg = 'rgba(220,38,38,0.12)';
@@ -182,7 +195,7 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
       kategori = 'Efisien';
       color = '#0284c7';
       bg = 'rgba(2,132,199,0.12)';
-      properNote = 'Baik! Memenuhi kriteria Efisien Permen ESDM No. 13/2012 & PROPER Biru/Hijau.';
+      properNote = 'Baik! Memenuhi kriteria Efisien SNI 6196:2011 / Permen ESDM 13/2012 & PROPER Biru/Hijau.';
     }
 
     const annualCostRp = totalKwh * tarif;
@@ -194,7 +207,7 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
     const savingRpMonth = savingRpYear / 12;
     const toeYear = totalKwh / 11630;
     const wajibManajemenEnergi = toeYear >= 500;
-    const gaugePct = Math.max(4, Math.min(100, (ikeYear / (std.agakBoros * 1.2)) * 100));
+    const gaugePct = Math.max(4, Math.min(100, (ikeYear / (std.boros * 1.15)) * 100));
 
     return {
       std,
@@ -337,10 +350,12 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
           <tr><th>${ikeCalc.isMonthlyMode ? 'Proyeksi Konsumsi Tahunan (×12)' : 'Total Konsumsi Listrik Tahunan'}</th><td>${fmtNum(ikeCalc.totalKwh, 0)} kWh/tahun (${fmtNum(ikeCalc.toeYear, 1)} TOE/tahun)</td></tr>
           <tr><th>Nilai IKE Bulanan</th><td><strong>${fmtNum(ikeCalc.ikeMonth, 2)} kWh/m²/bulan</strong> (Batas Efisien: ≤ ${fmtNum(ikeCalc.stdMonth.efisien, 1)})</td></tr>
           <tr><th>${ikeCalc.isMonthlyMode ? 'Proyeksi IKE Tahunan' : 'Nilai IKE Tahunan'}</th><td><strong>${fmtNum(ikeCalc.ikeYear, 2)} kWh/m²/tahun</strong> (Batas Efisien: ≤ ${ikeCalc.std.efisien})</td></tr>
-          <tr><th>Kategori Efisiensi (Permen ESDM 13/2012)</th><td><strong>${ikeCalc.kategori}</strong></td></tr>
+          <tr><th>Kategori Efisiensi (SNI 6196:2011 / Permen ESDM 13/2012)</th><td><strong>${ikeCalc.kategori}</strong></td></tr>
+          <tr><th>Acuan Standar Gedung</th><td>${ikeCalc.std.acNote}</td></tr>
+          <tr><th>Rumus Perhitungan</th><td>IKE = Total kWh ÷ Luas Bangunan (m²) · Konversi: 1 TOE = 11.630 kWh</td></tr>
           <tr><th>Estimasi Biaya Listrik</th><td>${fmtRp(ikeCalc.monthlyCostRp)}/bulan (${fmtRp(ikeCalc.annualCostRp)}/tahun)</td></tr>
           <tr><th>Potensi Penghematan ke Batas Efisien</th><td>${fmtRp(ikeCalc.savingRpMonth)}/bulan (${fmtRp(ikeCalc.savingRp)}/tahun)</td></tr>
-          <tr><th>Status PP 33/2023 (Batas ≥ 500 TOE/thn)</th><td>${ikeCalc.wajibManajemenEnergi ? 'WAJIB Manajemen Energi & Audit Berkala' : 'Di bawah ambang wajib 500 TOE/thn (Disarankan sukarela)'}</td></tr>
+          <tr><th>Status PP 33/2023 &amp; Permen ESDM 8/2025 (≥ 500 TOE/thn)</th><td>${ikeCalc.wajibManajemenEnergi ? 'WAJIB Manajemen Energi, Audit Berkala & Lapor POME (maks. 30 Juni)' : 'Di bawah ambang wajib 500 TOE/thn (Disarankan sukarela)'}</td></tr>
           <tr><th>Catatan PROPER KLHK</th><td>${ikeCalc.properNote}</td></tr>
         </table>`
       );
@@ -752,20 +767,22 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
                     }}
                   />
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, opacity: 0.7, marginTop: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9.5, opacity: 0.72, marginTop: 4, gap: 4 }}>
                   {ikeCalc.isMonthlyMode ? (
                     <>
-                      <span>Sangat Efisien (&lt;{fmtNum(ikeCalc.stdMonth.sangatEfisien, 1)}/bln)</span>
-                      <span>Efisien ({fmtNum(ikeCalc.stdMonth.efisien, 1)})</span>
-                      <span>Cukup ({fmtNum(ikeCalc.stdMonth.cukupEfisien, 1)})</span>
-                      <span>Boros (&gt;{fmtNum(ikeCalc.stdMonth.agakBoros, 1)})</span>
+                      <span>S.Efisien (≤{fmtNum(ikeCalc.stdMonth.sangatEfisien, 2)})</span>
+                      <span>Efisien (≤{fmtNum(ikeCalc.stdMonth.efisien, 2)})</span>
+                      <span>Cukup (≤{fmtNum(ikeCalc.stdMonth.cukupEfisien, 2)})</span>
+                      <span>Boros (≤{fmtNum(ikeCalc.stdMonth.boros, 2)})</span>
+                      <span>S.Boros (&gt;{fmtNum(ikeCalc.stdMonth.boros, 2)})</span>
                     </>
                   ) : (
                     <>
-                      <span>Sangat Efisien (&lt;{ikeCalc.std.sangatEfisien})</span>
-                      <span>Efisien ({ikeCalc.std.efisien})</span>
-                      <span>Cukup ({ikeCalc.std.cukupEfisien})</span>
-                      <span>Boros (&gt;{ikeCalc.std.agakBoros})</span>
+                      <span>S.Efisien (≤{ikeCalc.std.sangatEfisien})</span>
+                      <span>Efisien (≤{ikeCalc.std.efisien})</span>
+                      <span>Cukup (≤{ikeCalc.std.cukupEfisien})</span>
+                      <span>Boros (≤{ikeCalc.std.boros})</span>
+                      <span>S.Boros (&gt;{ikeCalc.std.boros})</span>
                     </>
                   )}
                 </div>
@@ -798,25 +815,48 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
                         ? `Hemat ${fmtNum(ikeCalc.savingKwhMonth, 0)} kWh/bln (${fmtRp(ikeCalc.savingRp)}/thn)`
                         : `Hemat ${fmtNum(ikeCalc.savingKwh, 0)} kWh/thn`
                       : ikeCalc.isMonthlyMode
-                        ? `Target ≤ ${fmtNum(ikeCalc.stdMonth.efisien, 1)} kWh/m²/bln`
+                        ? `Target ≤ ${fmtNum(ikeCalc.stdMonth.efisien, 2)} kWh/m²/bln`
                         : `Target ≤ ${ikeCalc.std.efisien} kWh/m²/thn`}
                   </small>
                 </div>
                 <div className="fms-ops-box">
-                  <span className="fms-ops-kicker">Status PP 33/2023</span>
+                  <span className="fms-ops-kicker">PP 33/2023 &amp; Permen ESDM 8/2025</span>
                   <strong style={{ color: ikeCalc.wajibManajemenEnergi ? '#d97706' : '#059669' }}>
                     {fmtNum(ikeCalc.toeYear, 1)} TOE/thn
                   </strong>
                   <small>
                     {ikeCalc.wajibManajemenEnergi
-                      ? '≥ 500 TOE: Wajib Manajer & Audit Energi'
-                      : '< 500 TOE: Di bawah ambang wajib'}
+                      ? '≥ 500 TOE: Wajib Manajer, Audit & Lapor POME'
+                      : '< 500 TOE: Di bawah ambang wajib gedung'}
                   </small>
                 </div>
                 <div className="fms-ops-box">
                   <span className="fms-ops-kicker">Kesiapan PROPER KLHK</span>
                   <strong style={{ color: ikeCalc.color }}>{ikeCalc.kategori}</strong>
                   <small>{ikeCalc.properNote}</small>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  fontSize: 10.5,
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  background: 'rgba(148,163,184,0.09)',
+                  border: '1px solid rgba(148,163,184,0.22)',
+                  lineHeight: 1.45,
+                }}
+              >
+                <strong>📐 Rumus &amp; Standar Aktif ({ikeCalc.std.label}):</strong>{' '}
+                <code>IKE = Total kWh ÷ Luas (m²)</code> · <code>1 TOE = 11.630 kWh</code>
+                <div style={{ opacity: 0.82, marginTop: 2 }}>
+                  Ambang ({ikeCalc.isMonthlyMode ? 'kWh/m²/bln' : 'kWh/m²/thn'}): Sangat Efisien ≤{' '}
+                  {ikeCalc.isMonthlyMode ? fmtNum(ikeCalc.stdMonth.sangatEfisien, 2) : ikeCalc.std.sangatEfisien} ·
+                  Efisien ≤ {ikeCalc.isMonthlyMode ? fmtNum(ikeCalc.stdMonth.efisien, 2) : ikeCalc.std.efisien} · Cukup ≤{' '}
+                  {ikeCalc.isMonthlyMode ? fmtNum(ikeCalc.stdMonth.cukupEfisien, 2) : ikeCalc.std.cukupEfisien} · Agak
+                  Boros ≤ {ikeCalc.isMonthlyMode ? fmtNum(ikeCalc.stdMonth.agakBoros, 2) : ikeCalc.std.agakBoros} · Boros
+                  ≤ {ikeCalc.isMonthlyMode ? fmtNum(ikeCalc.stdMonth.boros, 2) : ikeCalc.std.boros} · Sangat Boros &gt;{' '}
+                  {ikeCalc.isMonthlyMode ? fmtNum(ikeCalc.stdMonth.boros, 2) : ikeCalc.std.boros}
                 </div>
               </div>
 
