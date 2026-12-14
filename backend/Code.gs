@@ -5675,7 +5675,11 @@ function getRpcAllowlist_() {
     backupAllDatabasesToDrive: backupAllDatabasesToDrive,
     archiveOldOperationalRows: archiveOldOperationalRows,
     setupWeeklyBackupTrigger: setupWeeklyBackupTrigger,
-    removeWeeklyBackupTrigger: removeWeeklyBackupTrigger
+    removeWeeklyBackupTrigger: removeWeeklyBackupTrigger,
+    pushBmsTelemetry: pushBmsTelemetry,
+    getBmsTelemetry: getBmsTelemetry,
+    getBmsBridgeConfig: getBmsBridgeConfig,
+    saveBmsBridgeConfig: saveBmsBridgeConfig
   };
 }
 
@@ -11871,5 +11875,250 @@ function removeWeeklyQuizAutoTrigger(actorRole) {
   }
   return { ok: true, message: 'Auto-generate soal Kuis Mingguan dimatikan.' };
 }
+
+/* ============================================================================
+ * INTEGRASI BMS ECOSTRUXURE (100% READ-ONLY TELEMETRY BRIDGE)
+ * ============================================================================ */
+var BMS_BRIDGE_TOKEN_PROP_ = 'BMS_BRIDGE_TOKEN';
+var BMS_BRIDGE_TG_PROP_ = 'BMS_BRIDGE_TELEGRAM_ALERTS';
+var BMS_SNAPSHOT_FILE_ID_PROP_ = 'BMS_SNAPSHOT_DRIVE_FILE_ID';
+var BMS_LAST_META_PROP_ = 'BMS_LAST_META_JSON';
+var BMS_SNAPSHOT_CACHE_KEY_ = 'fms_bms_live_snapshot_v1';
+var BMS_LAST_ALARM_SIG_KEY_ = 'fms_bms_last_alarm_sig_v1';
+
+function generateBmsBridgeToken_() {
+  var raw = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  return 'fmsbms_' + raw.slice(0, 32);
+}
+
+function saveBmsSnapshotToDrive_(jsonText) {
+  var props = PropertiesService.getScriptProperties();
+  var fileId = String(props.getProperty(BMS_SNAPSHOT_FILE_ID_PROP_) || '').trim();
+  if (fileId) {
+    try {
+      var existing = DriveApp.getFileById(fileId);
+      existing.setContent(jsonText);
+      return fileId;
+    } catch (e) {
+      // File deleted or inaccessible; recreate below
+    }
+  }
+  var file = DriveApp.createFile('fms_bms_live_snapshot.json', jsonText, MimeType.PLAIN_TEXT);
+  var newId = file.getId();
+  props.setProperty(BMS_SNAPSHOT_FILE_ID_PROP_, newId);
+  return newId;
+}
+
+function readBmsSnapshotFromDrive_() {
+  var props = PropertiesService.getScriptProperties();
+  var fileId = String(props.getProperty(BMS_SNAPSHOT_FILE_ID_PROP_) || '').trim();
+  if (!fileId) return null;
+  try {
+    var txt = DriveApp.getFileById(fileId).getBlob().getDataAsString('UTF-8');
+    return JSON.parse(txt);
+  } catch (e) {
+    return null;
+  }
+}
+
+function getBmsBridgeConfig(actorRole) {
+  assertAdminActorRole_(actorRole);
+  var props = PropertiesService.getScriptProperties();
+  var token = String(props.getProperty(BMS_BRIDGE_TOKEN_PROP_) || '').trim();
+  var tgAlerts = props.getProperty(BMS_BRIDGE_TG_PROP_) !== '0';
+  var meta = {};
+  try {
+    meta = JSON.parse(props.getProperty(BMS_LAST_META_PROP_) || '{}') || {};
+  } catch (e) {}
+  return {
+    ok: true,
+    hasToken: Boolean(token),
+    tokenPreview: token ? token.slice(0, 11) + '••••' + token.slice(-4) : '',
+    telegramAlerts: tgAlerts,
+    lastUpdatedAt: meta.updatedAt || '',
+    lastHost: meta.host || '',
+    pointCount: Number(meta.pointCount) || 0,
+    alarmCount: Number(meta.alarmCount) || 0
+  };
+}
+
+function saveBmsBridgeConfig(cfg, actorRole) {
+  assertAdminActorRole_(actorRole);
+  var props = PropertiesService.getScriptProperties();
+  var obj = cfg && typeof cfg === 'object' ? cfg : {};
+  var generatedToken = '';
+  if (obj.regenerateToken) {
+    generatedToken = generateBmsBridgeToken_();
+    props.setProperty(BMS_BRIDGE_TOKEN_PROP_, generatedToken);
+  } else if (typeof obj.token === 'string' && obj.token.trim().length >= 12) {
+    props.setProperty(BMS_BRIDGE_TOKEN_PROP_, obj.token.trim());
+  }
+  if (typeof obj.telegramAlerts === 'boolean') {
+    props.setProperty(BMS_BRIDGE_TG_PROP_, obj.telegramAlerts ? '1' : '0');
+  }
+  var res = getBmsBridgeConfig(actorRole);
+  if (generatedToken) {
+    res.generatedToken = generatedToken;
+    res.message = 'Token BMS Bridge baru berhasil dibuat. Salin ke config.json di PC BMS.';
+  } else {
+    res.message = 'Pengaturan BMS Bridge berhasil disimpan.';
+  }
+  return res;
+}
+
+function pushBmsTelemetry(payload) {
+  var obj = payload && typeof payload === 'object' ? payload : {};
+  var props = PropertiesService.getScriptProperties();
+  var expectedToken = String(props.getProperty(BMS_BRIDGE_TOKEN_PROP_) || '').trim();
+  if (!expectedToken) {
+    throw new Error('BMS_BRIDGE_TOKEN belum dibuat oleh Admin di panel Admin Ops -> Integrasi BMS.');
+  }
+  var incomingToken = String(obj.token || '').trim();
+  if (!incomingToken || incomingToken !== expectedToken) {
+    throw new Error('Akses Ditolak: Token BMS Bridge tidak valid.');
+  }
+
+  var nowIso = new Date().toISOString();
+  var host = String(obj.host || 'MHKN-EBO').trim().slice(0, 80);
+  var rawPoints = Array.isArray(obj.points) ? obj.points.slice(0, 2500) : [];
+  var rawAlarms = Array.isArray(obj.alarms) ? obj.alarms.slice(0, 100) : [];
+
+  var points = [];
+  var sysCounts = {};
+  for (var i = 0; i < rawPoints.length; i++) {
+    var pt = rawPoints[i];
+    if (!pt || typeof pt !== 'object') continue;
+    var sysName = String(pt.system || 'Lainnya').trim().slice(0, 40) || 'Lainnya';
+    sysCounts[sysName] = (sysCounts[sysName] || 0) + 1;
+    points.push({
+      id: String(pt.id || pt.path || ('pt_' + i)).slice(0, 180),
+      name: String(pt.name || pt.id || '-').slice(0, 120),
+      path: String(pt.path || '').slice(0, 220),
+      system: sysName,
+      floor: String(pt.floor || '').slice(0, 40),
+      value: pt.value === null || pt.value === undefined ? '' : String(pt.value).slice(0, 80),
+      unit: String(pt.unit || '').slice(0, 24),
+      status: String(pt.status || 'OK').slice(0, 24)
+    });
+  }
+
+  var alarms = [];
+  for (var j = 0; j < rawAlarms.length; j++) {
+    var al = rawAlarms[j];
+    if (!al || typeof al !== 'object') continue;
+    alarms.push({
+      id: String(al.id || ('al_' + j)).slice(0, 100),
+      source: String(al.source || al.name || '-').slice(0, 120),
+      message: String(al.message || al.state || 'Alarm aktif').slice(0, 220),
+      state: String(al.state || 'ALARM').slice(0, 32),
+      priority: Number(al.priority) || 0,
+      timestamp: String(al.timestamp || nowIso).slice(0, 40)
+    });
+  }
+
+  var systems = Object.keys(sysCounts).sort().map(function (k) {
+    return { name: k, count: sysCounts[k] };
+  });
+
+  var rawSum = obj.summary && typeof obj.summary === 'object' ? obj.summary : {};
+  var snapshot = {
+    updatedAt: nowIso,
+    host: host,
+    summary: {
+      fireAlarm: String(rawSum.fireAlarm || 'NORMAL').slice(0, 40),
+      totalPowerKw: Number(rawSum.totalPowerKw) || 0,
+      totalPoints: points.length,
+      systemsCount: systems.length,
+      activeAlarms: alarms.length
+    },
+    systems: systems,
+    points: points,
+    alarms: alarms
+  };
+
+  var jsonText = JSON.stringify(snapshot);
+  saveBmsSnapshotToDrive_(jsonText);
+  try {
+    if (jsonText.length < 95000) {
+      CacheService.getScriptCache().put(BMS_SNAPSHOT_CACHE_KEY_, jsonText, 21600);
+    } else {
+      CacheService.getScriptCache().remove(BMS_SNAPSHOT_CACHE_KEY_);
+    }
+  } catch (e) {}
+
+  props.setProperty(BMS_LAST_META_PROP_, JSON.stringify({
+    updatedAt: nowIso,
+    host: host,
+    pointCount: points.length,
+    alarmCount: alarms.length
+  }));
+
+  // Kirim alert Telegram otomatis jika ada alarm baru (anti-spam 10 menit)
+  var tgEnabled = props.getProperty(BMS_BRIDGE_TG_PROP_) !== '0';
+  if (tgEnabled && alarms.length > 0) {
+    try {
+      var cache = CacheService.getScriptCache();
+      var sig = alarms.slice(0, 5).map(function (a) { return a.source + ':' + a.state; }).join('|');
+      if (cache.get(BMS_LAST_ALARM_SIG_KEY_) !== sig) {
+        cache.put(BMS_LAST_ALARM_SIG_KEY_, sig, 600);
+        var lines = ['🚨 <b>ALARM BMS ECOSTRUXURE MHKN</b> (' + alarms.length + ' aktif)'];
+        for (var k = 0; k < Math.min(5, alarms.length); k++) {
+          lines.push('• <b>' + escapeEmailHtml_(alarms[k].source) + '</b>: ' + escapeEmailHtml_(alarms[k].message));
+        }
+        lines.push('<i>Sumber: ' + escapeEmailHtml_(host) + '</i>');
+        broadcastTelegramAlert_(lines.join('\n'));
+      }
+    } catch (e) {}
+  }
+
+  return {
+    ok: true,
+    updatedAt: nowIso,
+    pointCount: points.length,
+    alarmCount: alarms.length
+  };
+}
+
+function getBmsTelemetry() {
+  var props = PropertiesService.getScriptProperties();
+  var configured = Boolean(String(props.getProperty(BMS_BRIDGE_TOKEN_PROP_) || '').trim());
+  var snapshot = null;
+  try {
+    var cached = CacheService.getScriptCache().get(BMS_SNAPSHOT_CACHE_KEY_);
+    if (cached) snapshot = JSON.parse(cached);
+  } catch (e) {}
+  if (!snapshot) {
+    snapshot = readBmsSnapshotFromDrive_();
+  }
+  if (!snapshot) {
+    return {
+      ok: true,
+      configured: configured,
+      online: false,
+      staleMinutes: null,
+      updatedAt: '',
+      host: '',
+      summary: { fireAlarm: 'NORMAL', totalPowerKw: 0, totalPoints: 0, systemsCount: 0, activeAlarms: 0 },
+      systems: [],
+      points: [],
+      alarms: []
+    };
+  }
+  var diffMs = Date.now() - Date.parse(snapshot.updatedAt || '');
+  var staleMinutes = isFinite(diffMs) ? Math.max(0, Math.round(diffMs / 60000)) : null;
+  return {
+    ok: true,
+    configured: configured,
+    online: staleMinutes !== null && staleMinutes <= 15,
+    staleMinutes: staleMinutes,
+    updatedAt: snapshot.updatedAt || '',
+    host: snapshot.host || '',
+    summary: snapshot.summary || { fireAlarm: 'NORMAL', totalPowerKw: 0, totalPoints: 0, systemsCount: 0, activeAlarms: 0 },
+    systems: Array.isArray(snapshot.systems) ? snapshot.systems : [],
+    points: Array.isArray(snapshot.points) ? snapshot.points : [],
+    alarms: Array.isArray(snapshot.alarms) ? snapshot.alarms : []
+  };
+}
+
 
 

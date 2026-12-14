@@ -1,0 +1,12 @@
+{
+  "ewsUrl": "http://localhost/EcoStruxure/DataExchange",
+  "ewsUsername": "fms_readonly",
+  "ewsPassword": "GANTI_DENGAN_PASSWORD_EBO_READONLY",
+  "verifySsl": false,
+  "gasApiUrl": "https://script.google.com/macros/s/GANTI_DENGAN_URL_APPS_SCRIPT_ANDA/exec",
+  "bmsToken": "GANTI_DENGAN_TOKEN_DARI_ADMIN_OPS",
+  "hostLabel": "MHKN-EBO-localhost",
+  "rootIds": ["/"],
+  "intervalSeconds": 120,
+  "maxPoints": 2000
+}

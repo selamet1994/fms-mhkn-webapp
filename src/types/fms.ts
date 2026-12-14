@@ -159,3 +159,56 @@ export interface ArchiveOperationalResult {
   totalArchived: number;
   archiveUrl: string;
 }
+
+export interface BmsPoint {
+  id: string;
+  name: string;
+  path: string;
+  system: string;
+  floor: string;
+  value: string;
+  unit: string;
+  status: string;
+}
+
+export interface BmsAlarm {
+  id: string;
+  source: string;
+  message: string;
+  state: string;
+  priority: number;
+  timestamp: string;
+}
+
+export interface BmsTelemetrySnapshot {
+  ok: boolean;
+  configured: boolean;
+  online: boolean;
+  staleMinutes: number | null;
+  updatedAt: string;
+  host: string;
+  summary: {
+    fireAlarm: string;
+    totalPowerKw: number;
+    totalPoints: number;
+    systemsCount: number;
+    activeAlarms: number;
+  };
+  systems: Array<{ name: string; count: number }>;
+  points: BmsPoint[];
+  alarms: BmsAlarm[];
+}
+
+export interface BmsBridgeConfig {
+  ok: boolean;
+  hasToken: boolean;
+  tokenPreview: string;
+  telegramAlerts: boolean;
+  lastUpdatedAt: string;
+  lastHost: string;
+  pointCount: number;
+  alarmCount: number;
+  generatedToken?: string;
+  message?: string;
+}
+

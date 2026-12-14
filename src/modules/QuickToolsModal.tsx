@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { BmsLiveModal } from './BmsLiveModal';
 
 interface FmsSnapshot {
   month?: string;
@@ -93,6 +94,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
 }) => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [bmsOpen, setBmsOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [snap, setSnap] = useState<FmsSnapshot>({});
@@ -382,6 +384,24 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         >
           Cari Cepat
         </button>
+        <button
+          type="button"
+          onClick={() => setBmsOpen(true)}
+          title="Pantau Live BMS EcoStruxure — Semua Sistem (Read-Only)"
+          style={{
+            border: '1px solid rgba(14,165,233,0.5)',
+            background: 'rgba(12,74,110,0.88)',
+            color: '#e0f2fe',
+            borderRadius: 999,
+            padding: '5px 11px',
+            fontSize: 11.5,
+            fontWeight: 700,
+            cursor: 'pointer',
+            backdropFilter: 'blur(8px)',
+          }}
+        >
+          ● Live BMS
+        </button>
         {loggedIn && (
           <button
             type="button"
@@ -655,6 +675,8 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
           </div>
         </div>
       )}
+
+      <BmsLiveModal open={bmsOpen} onClose={() => setBmsOpen(false)} />
     </>
   );
 };
