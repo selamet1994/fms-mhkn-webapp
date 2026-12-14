@@ -537,7 +537,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
             <div className="fms-ops-actions-row">
               <button
                 type="button"
-                className="fms-btn-secondary"
+                className="fms-word-btn"
                 onClick={() => {
                   const html = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>Ringkasan Eksekutif FMS ${summary.month}</title><!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]--><style>@page WordSection1{size:21.0cm 29.7cm;margin:1.5cm;}div.WordSection1{page:WordSection1;}body{font-family:Calibri,Arial,sans-serif;font-size:10pt;color:#0f172a;}h1{font-size:14pt;margin:0 0 4px;}p{margin:0 0 10px;color:#475569;}table{width:100%;border-collapse:collapse;}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;}th{background:#f1f5f9;width:36%;}</style></head><body><div class="WordSection1"><h1>RINGKASAN EKSEKUTIF FMS — MAYAPADA HOSPITAL KUNINGAN</h1><p>Periode: ${summary.month} · Dicetak: ${new Date().toLocaleDateString('id-ID')}</p><table><tr><th>Laporan Harian</th><td><strong>${summary.repDone} / ${summary.repTotal} Selesai</strong></td></tr><tr><th>Tiket Portal Aktif</th><td><strong>${summary.openPortal} Open</strong> (Total tercatat: ${summary.totalPortal})</td></tr><tr><th>Ceklis 20 Sistem</th><td><strong>${summary.chkTotal} Catatan</strong> (${summary.chkAbn} temuan abnormal)</td></tr><tr><th>Listrik Chiller</th><td><strong>${summary.chillerKwh.toLocaleString('id-ID')} kWh</strong> (Est. Rp ${summary.chillerRp.toLocaleString('id-ID')})</td></tr><tr><th>Tangki Solar</th><td><strong>${summary.solarPct}% (${summary.solarLit.toLocaleString('id-ID')} L)</strong> · Est. backup ± ${(summary.solarLit / 210).toFixed(1)} jam</td></tr><tr><th>PPM Gedung (YTD)</th><td><strong>HVAC ${summary.ppmHvac.pct}% · MEP ${summary.ppmMep.pct}% · Panel ${summary.ppmPanel.pct}%</strong></td></tr><tr><th>Biomedis &amp; Gudang</th><td><strong>${summary.bioAssets} Alat Medis</strong> · ${summary.lowStock} sparepart menipis</td></tr></table></div></body></html>`;
                   const blob = new Blob(['\ufeff' + html], { type: 'application/msword;charset=utf-8' });
@@ -551,7 +551,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
                   window.setTimeout(() => URL.revokeObjectURL(url), 2000);
                 }}
               >
-                Download Word (.doc)
+                📄 Download Word (.doc)
               </button>
               <button type="button" className="fms-btn-primary" onClick={() => window.print()}>
                 Cetak / Simpan PDF

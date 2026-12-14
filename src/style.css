@@ -2044,3 +2044,81 @@ html.dark .fms-ai-input:focus {
     font-size: 9.5px !important;
   }
 }
+
+/* Word (.doc) export buttons — guaranteed colors independent of legacy CSS bundle */
+.fms-word-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #ffffff !important;
+  background-color: #1d4ed8 !important;
+  border: 1px solid #1d4ed8 !important;
+  border-radius: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.fms-word-btn:hover {
+  background-color: #1e40af !important;
+  border-color: #1e40af !important;
+}
+.fms-word-btn-soft {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #1d4ed8 !important;
+  background-color: #eff6ff !important;
+  border: 1px solid #93c5fd !important;
+  border-radius: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease;
+}
+.fms-word-btn-soft:hover {
+  background-color: #dbeafe !important;
+}
+html.dark .fms-word-btn-soft {
+  color: #93c5fd !important;
+  background-color: rgba(29, 78, 216, 0.22) !important;
+  border-color: rgba(96, 165, 250, 0.5) !important;
+}
+html.dark .fms-word-btn-soft:hover {
+  background-color: rgba(29, 78, 216, 0.36) !important;
+}
+.fms-word-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #1d4ed8 !important;
+  background-color: #eff6ff !important;
+  border: 1px solid #93c5fd !important;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.fms-word-btn-icon:hover {
+  background-color: #dbeafe !important;
+}
+html.dark .fms-word-btn-icon {
+  color: #93c5fd !important;
+  background-color: rgba(29, 78, 216, 0.25) !important;
+  border-color: rgba(96, 165, 250, 0.5) !important;
+}
+
