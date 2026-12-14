@@ -259,6 +259,8 @@ class EwsClient:
                 if code == 401 and www and attempt == 0:
                     self._parse_www_auth(www)
                     continue
+                if code == 401:
+                    return self._soap_call_curl(action, envelope)
                 if code < 200 or code >= 300:
                     txt = raw.decode("utf-8", errors="ignore")[:300]
                     raise RuntimeError(f"EWS HTTP {code} pada {action}: {txt}")
