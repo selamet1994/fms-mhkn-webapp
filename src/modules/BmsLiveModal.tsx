@@ -32,15 +32,15 @@ interface EquipmentCard {
   items: EquipmentItem[];
 }
 
-const SYSTEM_META: Record<string, { color: string; bg: string; icon: string; priority: number }> = {
-  'Fire Alarm': { color: '#dc2626', bg: 'rgba(220,38,38,0.10)', icon: '🔥', priority: 1 },
-  'Lift / Elevator': { color: '#0369a1', bg: 'rgba(3,105,161,0.10)', icon: '🛗', priority: 2 },
-  'Electrical / PM2200': { color: '#0284c7', bg: 'rgba(2,132,199,0.10)', icon: '⚡', priority: 3 },
-  Chiller: { color: '#0d9488', bg: 'rgba(13,148,136,0.10)', icon: '❄️', priority: 4 },
-  'Pompa & Tangki': { color: '#059669', bg: 'rgba(5,150,105,0.10)', icon: '💧', priority: 5 },
-  'HVAC / AHU': { color: '#4f46e5', bg: 'rgba(79,70,229,0.10)', icon: '🌀', priority: 6 },
-  'MEP & Gas Medis': { color: '#7c3aed', bg: 'rgba(124,58,237,0.10)', icon: '🏥', priority: 7 },
-  Lainnya: { color: '#475569', bg: 'rgba(71,85,105,0.10)', icon: '📟', priority: 8 },
+const SYSTEM_META: Record<string, { label: string; color: string; bg: string; icon: string; priority: number }> = {
+  'Fire Alarm': { label: 'Fire Alarm', color: '#dc2626', bg: 'rgba(220,38,38,0.10)', icon: '🔥', priority: 1 },
+  'Lift / Elevator': { label: 'Lift / Elevator', color: '#0369a1', bg: 'rgba(3,105,161,0.10)', icon: '🛗', priority: 7 },
+  'Electrical / PM2200': { label: 'Elektrikal', color: '#0284c7', bg: 'rgba(2,132,199,0.10)', icon: '⚡', priority: 3 },
+  Chiller: { label: 'Chiller', color: '#0d9488', bg: 'rgba(13,148,136,0.10)', icon: '❄️', priority: 2 },
+  'Pompa & Tangki': { label: 'Pompa & Tangki', color: '#059669', bg: 'rgba(5,150,105,0.10)', icon: '💧', priority: 5 },
+  'HVAC / AHU': { label: 'AHU / FCU', color: '#4f46e5', bg: 'rgba(79,70,229,0.10)', icon: '🌀', priority: 4 },
+  'MEP & Gas Medis': { label: 'MEP & Gas Medis', color: '#7c3aed', bg: 'rgba(124,58,237,0.10)', icon: '🏥', priority: 6 },
+  Lainnya: { label: 'Lainnya', color: '#475569', bg: 'rgba(71,85,105,0.10)', icon: '📟', priority: 8 },
 };
 
 const LIFT_DETECT_RE = /(\blift\b|lift[\s_-]*\d|elevator|\belev[\s_-]*\d|eskalator|escalator|dumbwaiter|passenger\s*lift|service\s*lift|bed\s*lift)/i;
@@ -321,7 +321,16 @@ function deriveDeviceAndLabel(pt: BmsPoint): { device: string; label: string } {
 function resolveSystem(pt: BmsPoint): string {
   const txt = `${pt.path || ''} ${pt.name || ''}`;
   if (LIFT_DETECT_RE.test(txt)) return 'Lift / Elevator';
-  return pt.system || 'Lainnya';
+  const sys = String(pt.system || '').trim();
+  if (sys && !/^lainnya$/i.test(sys)) return sys;
+  const low = txt.toLowerCase();
+  if (/(fire|facp|smoke|sprinkler|hydrant|jockey)/.test(low)) return 'Fire Alarm';
+  if (/(chiller|chwp|cwp|cooling tower|chw)/.test(low)) return 'Chiller';
+  if (/(pm2200|pm22|kwh|mwh|gwh|e del|electrical|panel|putm|putr|lvmdp|mdp|ups|genset|power meter|vavg|iavg|ptot)/.test(low)) return 'Electrical / PM2200';
+  if (/(ahu|fcu|hvac|vrv|vrf|exhaust|fresh air|faf)/.test(low)) return 'HVAC / AHU';
+  if (/(pump|pompa|gwt|rooftank|roof tank|tank|tangki|solar|bbm|ipal|sumpit|water|pdam)/.test(low)) return 'Pompa & Tangki';
+  if (/(medgas|gas medis|oksigen|oxygen|vacuum|boiler|heat pump|mep)/.test(low)) return 'MEP & Gas Medis';
+  return 'Lainnya';
 }
 
 interface LiftIndicator {
@@ -1099,7 +1108,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
                     }}
                     style={{ padding: '5px 10px', fontSize: 11.5 }}
                   >
-                    {meta.icon} {sysName} ({cnt})
+                    {meta.icon} {meta.label} ({cnt})
                   </button>
                 );
               })}
@@ -1202,6 +1211,14 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
                   });
                 const count = (o: EquipmentOverall) => rows.filter((r) => r.st.overall === o).length;
                 const runningCnt = count('running') + count('normal');
+                const groups = Object.keys(SYSTEM_META)
+                  .map((sys) => ({ sys, rows: rows.filter((r) => r.card.system === sys) }))
+                  .filter((g) => g.rows.length > 0)
+                  .sort(
+                    (a, b) =>
+                      (SYSTEM_META[a.sys] || SYSTEM_META.Lainnya).priority -
+                      (SYSTEM_META[b.sys] || SYSTEM_META.Lainnya).priority
+                  );
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 11.5, fontWeight: 700 }}>
@@ -1217,17 +1234,45 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
                         Tidak ada peralatan yang cocok. Coba pilih kategori <strong>Semua</strong> atau hapus kata pencarian.
                       </div>
                     ) : (
-                      <div
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
-                          gap: 8,
-                          maxHeight: 420,
-                          overflowY: 'auto',
-                          paddingRight: 2,
-                        }}
-                      >
-                        {rows.map(({ card, st }) => {
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxHeight: 440, overflowY: 'auto', paddingRight: 2 }}>
+                        {groups.map((group) => {
+                          const gMeta = SYSTEM_META[group.sys] || SYSTEM_META.Lainnya;
+                          const gDanger = group.rows.filter((r) => r.st.overall === 'danger').length;
+                          const gRunning = group.rows.filter(
+                            (r) => r.st.overall === 'running' || r.st.overall === 'normal'
+                          ).length;
+                          return (
+                            <section key={group.sys}>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  flexWrap: 'wrap',
+                                  gap: 6,
+                                  padding: '6px 10px',
+                                  marginBottom: 8,
+                                  borderRadius: 10,
+                                  background: gMeta.bg,
+                                  borderLeft: `4px solid ${gMeta.color}`,
+                                }}
+                              >
+                                <strong style={{ fontSize: 13, color: gMeta.color }}>
+                                  {gMeta.icon} {gMeta.label} ({group.rows.length} peralatan)
+                                </strong>
+                                <span style={{ fontSize: 11, fontWeight: 700 }}>
+                                  <span style={{ color: '#059669' }}>🟢 {gRunning} normal</span>
+                                  {gDanger > 0 && <span style={{ color: '#dc2626', marginLeft: 10 }}>🔴 {gDanger} gangguan</span>}
+                                </span>
+                              </div>
+                              <div
+                                style={{
+                                  display: 'grid',
+                                  gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+                                  gap: 8,
+                                }}
+                              >
+                                {group.rows.map(({ card, st }) => {
                           const meta = SYSTEM_META[card.system] || SYSTEM_META.Lainnya;
                           const expanded = expandedKey === card.key;
                           return (
@@ -1260,7 +1305,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
                                       {meta.icon} {card.title}
                                     </div>
                                     <div style={{ fontSize: 11, opacity: 0.7, marginTop: 2 }}>
-                                      {card.system}
+                                      {meta.label}
                                       {card.floor ? ` · ${card.floor}` : ''}
                                     </div>
                                   </div>
@@ -1349,6 +1394,10 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
                                 </div>
                               )}
                             </div>
+                                  );
+                                })}
+                              </div>
+                            </section>
                           );
                         })}
                       </div>
@@ -1588,7 +1637,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
                               {meta.icon} {card.title}
                             </div>
                             <div style={{ fontSize: 11, opacity: 0.7, marginTop: 2 }}>
-                              {card.system}
+                              {meta.label}
                               {card.floor ? ` · ${card.floor}` : ''}
                             </div>
                           </div>
@@ -1720,7 +1769,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
                       const fmt = formatValueAndGauge(label, pt.value, unit, meta.color);
                       return (
                         <tr key={pt.id} style={{ borderTop: '1px solid rgba(148,163,184,0.18)' }}>
-                          <td style={{ padding: '6px 8px', fontWeight: 600, whiteSpace: 'nowrap' }}>{sysName}</td>
+                          <td style={{ padding: '6px 8px', fontWeight: 600, whiteSpace: 'nowrap' }}>{meta.label}</td>
                           <td style={{ padding: '6px 8px' }}>
                             <div style={{ fontWeight: 700 }}>{translateDeviceId(device)}</div>
                             <div style={{ fontSize: 11, opacity: 0.75 }}>{translateLabelId(label)}</div>
