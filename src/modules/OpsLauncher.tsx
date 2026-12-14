@@ -377,9 +377,11 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
               >
                 {retryingFailed ? 'Mengirim ulang...' : 'Kirim Ulang Semua'}
               </button>
-              <button type="button" className="fms-btn-secondary" onClick={handleDownloadFailed}>
-                Unduh Cadangan (.json)
-              </button>
+              {sessionInfo.loggedIn && (
+                <button type="button" className="fms-btn-secondary" onClick={handleDownloadFailed}>
+                  Unduh Cadangan (.json)
+                </button>
+              )}
               <button type="button" className="fms-btn-secondary" onClick={handleClearFailed}>
                 Hapus Daftar
               </button>

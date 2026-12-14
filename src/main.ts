@@ -237,6 +237,96 @@ function installMenuTransitionEffects(): void {
   });
 }
 
+function isVisitorSession(): boolean {
+  try {
+    const keys = ['laporanTim_session', 'fms_mhkn_session_v1'];
+    for (const key of keys) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as { username?: string; role?: string } | null;
+      const role = String(parsed?.role || '').trim().toLowerCase();
+      if (parsed?.username && (role === 'admin' || role === 'user')) {
+        return false;
+      }
+    }
+  } catch {
+    // treat unreadable session as visitor
+  }
+  return true;
+}
+
+const VISITOR_FORBIDDEN_RE =
+  /(unduh|download|export|ekspor|excel\b|\.xlsx|\.csv|\.doc\b|\bword\b|cetak\s*(pdf|data|laporan|rekap|jadwal|mom|berita|form|spo|stiker|qr|\/|lembar|semua|terpilih)|simpan\s*pdf|stiker\s*qr|laporan\s*pdf)/i;
+const VISITOR_IMPORT_RE = /\b(impor|import)\b/i;
+
+function tagVisitorDownloadControls(root: ParentNode): void {
+  const nodes = root.querySelectorAll<HTMLElement>('button, a');
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    if (el.getAttribute('role') === 'tab' || el.closest('nav')) continue;
+    if (
+      el.hasAttribute('download') ||
+      el.classList.contains('fms-word-btn') ||
+      el.classList.contains('fms-word-btn-soft') ||
+      el.classList.contains('fms-word-btn-icon')
+    ) {
+      el.setAttribute('data-fms-no-visitor', '1');
+      continue;
+    }
+    const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    const title = (el.getAttribute('title') || '').trim();
+    const aria = (el.getAttribute('aria-label') || '').trim();
+    // Skip long multi-line nav/card descriptions; match action controls
+    const candidate = `${text.length <= 55 ? text : ''} ${title} ${aria}`.trim();
+    if (!candidate) continue;
+    if (VISITOR_IMPORT_RE.test(candidate) && !/template/i.test(candidate)) continue;
+    if (VISITOR_FORBIDDEN_RE.test(candidate)) {
+      el.setAttribute('data-fms-no-visitor', '1');
+    }
+  }
+}
+
+function installVisitorDownloadGuard(): void {
+  const syncState = () => {
+    const visitor = isVisitorSession();
+    document.documentElement.setAttribute('data-fms-visitor', visitor ? '1' : '0');
+    if (visitor && document.body) {
+      tagVisitorDownloadControls(document.body);
+    }
+  };
+
+  syncState();
+
+  // Block programmatic <a download>.click() for visitors/guests
+  const origAnchorClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function patchedClick(this: HTMLAnchorElement) {
+    if (isVisitorSession() && this.hasAttribute('download')) {
+      return;
+    }
+    return origAnchorClick.call(this);
+  };
+
+  // Observe DOM updates so any newly rendered download/export/print button is immediately hidden for visitors
+  let rafId = 0;
+  const scheduleTag = () => {
+    if (rafId || !isVisitorSession()) return;
+    rafId = window.requestAnimationFrame(() => {
+      rafId = 0;
+      if (isVisitorSession() && document.body) {
+        tagVisitorDownloadControls(document.body);
+      }
+    });
+  };
+
+  const observer = new MutationObserver(scheduleTag);
+  if (document.body) {
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  window.addEventListener('storage', syncState);
+  window.setInterval(syncState, 800);
+}
+
 async function bootLegacyApp(): Promise<void> {
   const root = document.getElementById('root');
   if (root) {
@@ -245,6 +335,7 @@ async function bootLegacyApp(): Promise<void> {
     root.innerHTML = '<div style="padding: 24px; text-align: center">Memuat FMS MHKN...</div>';
   }
 
+  installVisitorDownloadGuard();
   installGasBridge();
   await hydrateBootstrapGlobals();
   mountOpsOverlay();
@@ -254,7 +345,7 @@ async function bootLegacyApp(): Promise<void> {
 
   await new Promise<void>((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = './legacy/app.js?v=20261213-r15';
+    script.src = './legacy/app.js?v=20261213-r16';
     script.async = false;
     script.onload = () => resolve();
     script.onerror = () => reject(new Error('Gagal memuat ./legacy/app.js'));

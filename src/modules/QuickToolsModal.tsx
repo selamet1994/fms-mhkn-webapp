@@ -382,24 +382,26 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         >
           Cari Cepat
         </button>
-        <button
-          type="button"
-          onClick={openReport}
-          title="Ringkasan Laporan Bulanan Manajemen (Siap Cetak / PDF)"
-          style={{
-            border: '1px solid rgba(16,185,129,0.45)',
-            background: 'rgba(6,78,59,0.85)',
-            color: '#ecfdf5',
-            borderRadius: 999,
-            padding: '5px 11px',
-            fontSize: 11.5,
-            fontWeight: 700,
-            cursor: 'pointer',
-            backdropFilter: 'blur(8px)',
-          }}
-        >
-          Laporan PDF
-        </button>
+        {loggedIn && (
+          <button
+            type="button"
+            onClick={openReport}
+            title="Ringkasan Laporan Bulanan Manajemen (Siap Cetak / PDF)"
+            style={{
+              border: '1px solid rgba(16,185,129,0.45)',
+              background: 'rgba(6,78,59,0.85)',
+              color: '#ecfdf5',
+              borderRadius: 999,
+              padding: '5px 11px',
+              fontSize: 11.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+              backdropFilter: 'blur(8px)',
+            }}
+          >
+            Laporan PDF
+          </button>
+        )}
       </div>
 
       {searchOpen && (
@@ -480,7 +482,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         </div>
       )}
 
-      {reportOpen && (
+      {loggedIn && reportOpen && (
         <div
           className="fms-ops-backdrop fms-exec-report-backdrop"
           role="dialog"
