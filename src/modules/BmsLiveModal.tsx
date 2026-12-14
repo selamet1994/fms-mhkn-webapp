@@ -10,6 +10,7 @@ interface BmsLiveModalProps {
 interface EquipmentItem {
   id: string;
   label: string;
+  rawLabel: string;
   rawValue: string;
   numValue: number | null;
   valueText: string;
@@ -26,22 +27,28 @@ interface EquipmentCard {
   floor: string;
   hasAlarm: boolean;
   allOffline: boolean;
+  priority: number;
   items: EquipmentItem[];
 }
 
-const SYSTEM_META: Record<string, { color: string; bg: string; icon: string }> = {
-  'Electrical / PM2200': { color: '#0284c7', bg: 'rgba(2,132,199,0.10)', icon: '⚡' },
-  Chiller: { color: '#0d9488', bg: 'rgba(13,148,136,0.10)', icon: '❄️' },
-  'HVAC / AHU': { color: '#4f46e5', bg: 'rgba(79,70,229,0.10)', icon: '🌀' },
-  'Pompa & Tangki': { color: '#059669', bg: 'rgba(5,150,105,0.10)', icon: '💧' },
-  'Fire Alarm': { color: '#dc2626', bg: 'rgba(220,38,38,0.10)', icon: '🔥' },
-  'MEP & Gas Medis': { color: '#7c3aed', bg: 'rgba(124,58,237,0.10)', icon: '🏥' },
-  Lainnya: { color: '#475569', bg: 'rgba(71,85,105,0.10)', icon: '📟' },
+const SYSTEM_META: Record<string, { color: string; bg: string; icon: string; priority: number }> = {
+  'Fire Alarm': { color: '#dc2626', bg: 'rgba(220,38,38,0.10)', icon: '🔥', priority: 1 },
+  'Electrical / PM2200': { color: '#0284c7', bg: 'rgba(2,132,199,0.10)', icon: '⚡', priority: 2 },
+  Chiller: { color: '#0d9488', bg: 'rgba(13,148,136,0.10)', icon: '❄️', priority: 3 },
+  'Pompa & Tangki': { color: '#059669', bg: 'rgba(5,150,105,0.10)', icon: '💧', priority: 4 },
+  'HVAC / AHU': { color: '#4f46e5', bg: 'rgba(79,70,229,0.10)', icon: '🌀', priority: 5 },
+  'MEP & Gas Medis': { color: '#7c3aed', bg: 'rgba(124,58,237,0.10)', icon: '🏥', priority: 6 },
+  Lainnya: { color: '#475569', bg: 'rgba(71,85,105,0.10)', icon: '📟', priority: 7 },
 };
 
-// Filter out EBO internal server & BACnet/Modbus protocol metadata (not operational readings)
+// Filter out EBO internal server, IO bus, Modbus comm stats, & BACnet protocol metadata
 const INTERNAL_NOISE_RE =
-  /(configdbsize|filedbsize|fbpengine|ipdnsaddress|ipaddress|ipgateway|ipsubnet|hostname|macaddress|datetime|localtime|localdate|utctime|utcoffset|daylightsavings|timezone|uptime|cpu|memory|ram|disk|flash|license|buildnumber|serialnumber|watchdog|dayofweek|weekday|polling|pollrate|heartbeat|commstatus|scanrate|archive|trendlog|maxapdulength|applicationrevision|applicationversion|databaserevision|devicechanged|firmwarerevision|protocolversion|protocolrevision|protocolservices|objectlist|vendoridentifier|vendorname|modelname|segmentationsupported|apdutimeout|numberofapduretries|maxsegments|reliability$|eventstate|outofservice|statusflags|covincrement|notifytype|timedelay|notificationclass|activecovsubscriptions|restartnotification|lastrestartreason|systemstatus|backupfailure|configurationfiles|structuredobjectlist|modbusaddress|slaveid|baudrate|parity|stopbits|ip network-online|-online$|hour$|minute$|second$|day$|month$|year$)/i;
+  /(configdbsize|filedbsize|fbpengine|ipdnsaddress|ipaddress|ipgateway|ipsubnet|hostname|macaddress|datetime|localtime|localdate|utctime|utcoffset|daylightsavings|timezone|uptime|cpuusage|memusage|memory|ram|disk|flash|license|snmp|buildnumber|serialnumber|watchdog|dayofweek|weekday|polling|pollrate|heartbeat|commstatus|scanrate|archive|trendlog|maxapdulength|applicationrevision|applicationversion|databaserevision|devicechanged|firmwarerevision|protocolversion|protocolrevision|protocolservices|objectlist|vendoridentifier|vendorname|modelname|segmentationsupported|apdutimeout|numberofapduretries|maxsegments|reliability$|eventstate|outofservice|statusflags|covincrement|notifytype|timedelay|notificationclass|activecovsubscriptions|restartnotification|lastrestartreason|systemstatus|backupfailure|configurationfiles|structuredobjectlist|modbusaddress|slaveid|baudrate|parity|stopbits|asbackplaneaddr|backplane|insfail|outsfail|customcommand|networkstatus|commfail|ip network-online|-online$|hour$|minute$|second$|day$|month$|year$)/i;
+
+const NOISE_DEVICE_RE = /^(ddc\d|io\s*bus|modbus\s*port|bacnet|ip\s*network|mhkn|server\s*\d|system|mp-io)/i;
+
+const ESSENTIAL_KEYWORD_RE =
+  /(temp|suhu|chws|chwr|entering|leaving|ambient|kwh|mwh|gwh|e\s*del|power|daya|volt|vavg|curr|iavg|amp|pf|cosf|freq|hz|press|tekanan|bar|level|tangki|tank|gwt|roof|flow|aliran|humid|rh|speed|vsd|valve|load|beban|setpoint|run|status|trip|fault|alarm|fire|hydrant|sumpit|sewage|pump|pompa|chiller|ahu|fcu|genset|ups|solar|oksigen|oxygen|vacuum|gas|heat\s*pump|boiler|hot\s*water)/i;
 
 function isInternalNoise(pt: BmsPoint): boolean {
   const txt = `${pt.name} ${pt.path}`.trim();
@@ -65,6 +72,87 @@ function cleanUnit(raw: string): string {
   return u;
 }
 
+function isEssentialPoint(pt: BmsPoint, device: string, label: string, unit: string): boolean {
+  if (isInternalNoise(pt)) return false;
+  if (NOISE_DEVICE_RE.test(device)) return false;
+  // Keep points with meaningful engineering units
+  if (unit && /^(°C|°F|kW|kWh|MWh|GWh|V|A|Hz|%|bar|kPa|psi|GPM|L\/s|m3\/h|RPM)$/i.test(unit)) {
+    return true;
+  }
+  // Keep operational keywords (status, alarm, trip, pump, chiller, level, etc.)
+  return ESSENTIAL_KEYWORD_RE.test(`${device} ${label} ${pt.path}`);
+}
+
+function translateDeviceId(raw: string): string {
+  let s = String(raw || '').replace(/_/g, ' ').trim();
+  if (/^as-b-36\s*onboard\s*io$/i.test(s)) return 'Header Pipa Chiller';
+  s = s.replace(/\bonboard\s*io\b/gi, 'Sensor Header');
+  s = s.replace(/\bchw\s*pump\b/gi, 'Pompa Air Dingin');
+  s = s.replace(/\bcw\s*pump\b/gi, 'Pompa Kondensor');
+  s = s.replace(/\bcooling\s*tower\b/gi, 'Menara Pendingin (CT)');
+  s = s.replace(/\bdomestic\s*water\b/gi, 'Air Bersih');
+  s = s.replace(/\bhot\s*water\b/gi, 'Air Panas');
+  s = s.replace(/\broof\s*water\s*tank\b/gi, 'Tangki Atas (Roof Tank)');
+  s = s.replace(/\bpower\s*meter\b/gi, 'Meter Listrik');
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+function translateLabelId(raw: string): string {
+  const s = String(raw || '').replace(/_/g, ' ').trim();
+  const low = s.toLowerCase();
+
+  // Exact/common BMS Chiller & HVAC translations
+  if (/entering\s*chiller\s*liquid\s*temp/i.test(low) || /^chwr\b/i.test(low)) return 'Suhu Air Masuk (Balik)';
+  if (/leaving\s*chiller\s*liquid\s*temp/i.test(low) || /^chws\b/i.test(low)) return 'Suhu Air Keluar (Dingin)';
+  if (/ambient\s*air\s*temp/i.test(low)) return 'Suhu Udara Luar';
+  if (/condenser.*entering/i.test(low)) return 'Suhu Masuk Kondensor';
+  if (/condenser.*leaving/i.test(low)) return 'Suhu Keluar Kondensor';
+  if (/evaporator.*temp/i.test(low)) return 'Suhu Evaporator';
+  if (/discharge.*temp/i.test(low)) return 'Suhu Discharge';
+  if (/suction.*temp/i.test(low)) return 'Suhu Suction';
+  if (/oil.*temp/i.test(low)) return 'Suhu Oli';
+  if (/oil.*press/i.test(low)) return 'Tekanan Oli';
+  if (/supply\s*air\s*temp/i.test(low)) return 'Suhu Udara Suplai';
+  if (/return\s*air\s*temp/i.test(low)) return 'Suhu Udara Balik';
+  if (/room\s*temp|space\s*temp/i.test(low)) return 'Suhu Ruangan';
+  if (/active\s*energy\s*delivered|^e\s*del$/i.test(low)) return 'Energi Total (E Del)';
+  if (/active\s*power\s*total|^ptot$/i.test(low)) return 'Daya Aktif Total';
+  if (/voltage.*avg|^vavg$/i.test(low)) return 'Tegangan Rata-rata';
+  if (/current.*avg|^iavg$/i.test(low)) return 'Arus Rata-rata';
+  if (/power\s*factor|cosf/i.test(low)) return 'Faktor Daya (PF)';
+  if (/frequency/i.test(low)) return 'Frekuensi';
+  if (/high\s*level/i.test(low)) return 'Level Air Tinggi';
+  if (/low\s*level/i.test(low)) return 'Level Air Rendah';
+  if (/water\s*level|tank\s*level/i.test(low)) return 'Level Air Tangki';
+  if (/differential\s*press/i.test(low)) return 'Beda Tekanan';
+  if (/flow\s*switch/i.test(low)) return 'Sensor Aliran Air';
+
+  // General phrase replacements
+  let out = s
+    .replace(/\bTemperature\b/gi, 'Suhu')
+    .replace(/\bTemp\b/gi, 'Suhu')
+    .replace(/\bPressure\b/gi, 'Tekanan')
+    .replace(/\bHumidity\b/gi, 'Kelembapan')
+    .replace(/\bCurrent\b/gi, 'Arus')
+    .replace(/\bVoltage\b/gi, 'Tegangan')
+    .replace(/\bPower\b/gi, 'Daya')
+    .replace(/\bRun\s*Status\b/gi, 'Status Jalan')
+    .replace(/\bRunning\b/gi, 'Jalan')
+    .replace(/\bTrip\s*Status\b/gi, 'Status Trip')
+    .replace(/\bFault\b/gi, 'Gangguan')
+    .replace(/\bAlarm\b/gi, 'Alarm')
+    .replace(/\bSetpoint\b/gi, 'Target')
+    .replace(/\bSpeed\b/gi, 'Kecepatan')
+    .replace(/\bLoad\b/gi, 'Beban')
+    .replace(/\bDemand\b/gi, 'Beban')
+    .replace(/\bPump\b/gi, 'Pompa')
+    .replace(/\bFlow\b/gi, 'Aliran')
+    .replace(/\bValve\b/gi, 'Katup')
+    .replace(/\bCommand\b/gi, 'Perintah')
+    .replace(/\bStatus\b/gi, 'Status');
+  return out.replace(/\s+/g, ' ').trim();
+}
+
 function parseNum(raw: string): number | null {
   const v = String(raw ?? '').trim();
   if (!v || !/^-?\d+([.,]\d+)?$/.test(v)) return null;
@@ -73,11 +161,11 @@ function parseNum(raw: string): number | null {
 }
 
 function normalizeTempToC(
-  label: string,
+  rawLabel: string,
   num: number,
   unit: string
 ): { value: number; unit: string; convertedFromF: number | null } {
-  const lowLbl = label.toLowerCase();
+  const lowLbl = rawLabel.toLowerCase();
   if (unit === '°F') {
     return { value: ((num - 32) * 5) / 9, unit: '°C', convertedFromF: num };
   }
@@ -92,7 +180,7 @@ function normalizeTempToC(
 }
 
 function formatValueAndGauge(
-  label: string,
+  rawLabel: string,
   raw: string,
   unit: string,
   accentColor: string
@@ -109,7 +197,6 @@ function formatValueAndGauge(
     return { valueText: '-', numValue: null, unitOut: unit, convertedFromF: null, barPct: null, barColor: accentColor };
   }
 
-  // ISO timestamp -> readable local time
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v)) {
     const d = new Date(v);
     if (!Number.isNaN(d.getTime())) {
@@ -130,14 +217,14 @@ function formatValueAndGauge(
   }
 
   const rawNum = parseNum(v);
-  const lowLbl = label.toLowerCase();
+  const lowLbl = rawLabel.toLowerCase();
 
-  // Humanize binary 0/1 status points (no unit)
+  // Humanize binary 0/1 status points into simple Indonesian
   if (!unit && (v === '0' || v === '1' || /^(true|false)$/i.test(v))) {
     const on = v === '1' || /^true$/i.test(v);
-    if (/trip|fault|alarm|error/i.test(lowLbl)) {
+    if (/trip|fault|alarm|error|gangguan/i.test(lowLbl)) {
       return {
-        valueText: on ? '⚠ ALARM' : 'NORMAL',
+        valueText: on ? '⚠ GANGGUAN' : 'NORMAL',
         numValue: rawNum,
         unitOut: '',
         convertedFromF: null,
@@ -145,9 +232,9 @@ function formatValueAndGauge(
         barColor: on ? '#dc2626' : '#059669',
       };
     }
-    if (/run|status|pump|chiller|fan|ahu|fcu|start|cmd|enable|open|on/i.test(lowLbl)) {
+    if (/run|status|pump|pompa|chiller|fan|ahu|fcu|start|cmd|enable|open|on|flow|level/i.test(lowLbl)) {
       return {
-        valueText: on ? '● ON / RUN' : '○ OFF / STOP',
+        valueText: on ? '● AKTIF / NYALA' : '○ MATI / STANDBY',
         numValue: rawNum,
         unitOut: '',
         convertedFromF: null,
@@ -158,7 +245,7 @@ function formatValueAndGauge(
   }
 
   if (rawNum !== null) {
-    const norm = normalizeTempToC(label, rawNum, unit);
+    const norm = normalizeTempToC(rawLabel, rawNum, unit);
     const num = norm.value;
     const unitOut = norm.unit;
     const isEnergy = /^(mwh|gwh|kwh)$/i.test(unitOut);
@@ -233,7 +320,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
   const [selectedSystem, setSelectedSystem] = useState('ALL');
   const [query, setQuery] = useState('');
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
-  const [showSystemNoise, setShowSystemNoise] = useState(false);
+  const [essentialOnly, setEssentialOnly] = useState(true);
   const [hideOffline, setHideOffline] = useState(true);
 
   const fetchLive = useCallback(async () => {
@@ -258,21 +345,23 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
     return () => window.clearInterval(timer);
   }, [open, fetchLive]);
 
-  const { visiblePoints, noiseCount, offlineCount, systemCounts, healthStats, chartBars } = useMemo(() => {
+  const { visiblePoints, hiddenCount, offlineCount, systemCounts, healthStats, chartBars } = useMemo(() => {
     const all = data?.points || [];
-    let noise = 0;
+    let hidden = 0;
     let offline = 0;
     const base: BmsPoint[] = [];
 
     for (const pt of all) {
-      if (isInternalNoise(pt)) {
-        noise++;
-        if (!showSystemNoise) continue;
-      }
       const isOff = /^offline$/i.test(String(pt.status || ''));
       if (isOff) {
         offline++;
         if (hideOffline) continue;
+      }
+      const { device, label } = deriveDeviceAndLabel(pt);
+      const unit = cleanUnit(pt.unit);
+      if (essentialOnly && !isEssentialPoint(pt, device, label, unit)) {
+        hidden++;
+        continue;
       }
       base.push(pt);
     }
@@ -294,7 +383,12 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
     const filtered = base.filter((pt) => {
       if (selectedSystem !== 'ALL' && pt.system !== selectedSystem) return false;
       if (!q) return true;
+      const { device, label } = deriveDeviceAndLabel(pt);
+      const devId = translateDeviceId(device).toLowerCase();
+      const lblId = translateLabelId(label).toLowerCase();
       return (
+        devId.includes(q) ||
+        lblId.includes(q) ||
         pt.name.toLowerCase().includes(q) ||
         pt.path.toLowerCase().includes(q) ||
         pt.system.toLowerCase().includes(q) ||
@@ -304,7 +398,6 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
       );
     });
 
-    // Build top live numeric chart bars (preferring kW, °C, %, bar, A, V, MWh/kWh)
     const numericCandidates: Array<{
       id: string;
       label: string;
@@ -321,7 +414,9 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
       const norm = normalizeTempToC(label, rawNum, rawUnit);
       const num = norm.value;
       const unit = norm.unit;
-      const shortLbl = `${device} · ${label}`.slice(0, 38);
+      // Skip obviously broken negative chilled-water sensor values from top bar chart scale
+      if (unit === '°C' && num < -5) continue;
+      const shortLbl = `${translateDeviceId(device)} · ${translateLabelId(label)}`.slice(0, 42);
       let priority = 0;
       let color = '#0284c7';
       if (unit === 'kW') {
@@ -336,9 +431,6 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
       } else if (/^(kWh|MWh|GWh|bar|A|V|Hz)$/i.test(unit)) {
         priority = 2;
         color = '#059669';
-      } else if (Math.abs(num) > 0 && Math.abs(num) < 100000) {
-        priority = 1;
-        color = '#64748b';
       }
       if (priority > 0) {
         numericCandidates.push({ id: pt.id, label: shortLbl, value: num, unit, color, priority });
@@ -348,18 +440,24 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
     const topBars = numericCandidates.slice(0, 8);
     const maxVal = topBars.reduce((m, x) => Math.max(m, Math.abs(x.value)), 1);
 
+    const orderedSystems = Object.entries(sc).sort((a, b) => {
+      const pa = (SYSTEM_META[a[0]] || SYSTEM_META.Lainnya).priority;
+      const pb = (SYSTEM_META[b[0]] || SYSTEM_META.Lainnya).priority;
+      return pa - pb || b[1] - a[1];
+    });
+
     return {
       visiblePoints: filtered,
-      noiseCount: noise,
+      hiddenCount: hidden,
       offlineCount: offline,
-      systemCounts: Object.entries(sc).sort((a, b) => b[1] - a[1]),
+      systemCounts: orderedSystems,
       healthStats: { ok: okCount, check: checkCount, alarm: alarmPts, total: base.length },
       chartBars: topBars.map((b) => ({
         ...b,
-        pct: Math.max(6, Math.min(100, (Math.abs(b.value) / maxVal) * 100)),
+        pct: Math.max(8, Math.min(100, (Math.abs(b.value) / maxVal) * 100)),
       })),
     };
-  }, [data, selectedSystem, query, showSystemNoise, hideOffline]);
+  }, [data, selectedSystem, query, essentialOnly, hideOffline]);
 
   const cards = useMemo<EquipmentCard[]>(() => {
     const map = new Map<string, EquipmentCard>();
@@ -367,16 +465,19 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
       const { device, label } = deriveDeviceAndLabel(pt);
       const sys = pt.system || 'Lainnya';
       const meta = SYSTEM_META[sys] || SYSTEM_META.Lainnya;
-      const key = `${sys}::${device}::${pt.floor || ''}`;
+      const devId = translateDeviceId(device);
+      const lblId = translateLabelId(label);
+      const key = `${sys}::${devId}::${pt.floor || ''}`;
       let card = map.get(key);
       if (!card) {
         card = {
           key,
-          title: device,
+          title: devId,
           system: sys,
           floor: pt.floor || '',
           hasAlarm: false,
           allOffline: true,
+          priority: meta.priority,
           items: [],
         };
         map.set(key, card);
@@ -389,7 +490,8 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
       const fmt = formatValueAndGauge(label, pt.value, unit, meta.color);
       card.items.push({
         id: pt.id,
-        label,
+        label: lblId,
+        rawLabel: label,
         rawValue: pt.value,
         numValue: fmt.numValue,
         valueText: fmt.valueText,
@@ -399,7 +501,9 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
         barColor: fmt.barColor,
       });
     }
-    return Array.from(map.values()).slice(0, 120);
+    return Array.from(map.values())
+      .sort((a, b) => Number(b.hasAlarm) - Number(a.hasAlarm) || a.priority - b.priority || a.title.localeCompare(b.title))
+      .slice(0, 120);
   }, [visiblePoints]);
 
   if (!open) return null;
@@ -414,7 +518,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
       className="fms-ops-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Live BMS EcoStruxure Monitor (Read-Only)"
+      aria-label="Pantauan Live BMS Gedung (Read-Only)"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -422,13 +526,12 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
       <div className="fms-ops-modal" style={{ maxWidth: 1040, width: '96vw' }}>
         <div className="fms-ops-header">
           <div>
-            <h2>Live BMS EcoStruxure — Semua Sistem (Read-Only)</h2>
+            <h2>Pantauan Live BMS Gedung — Hanya Lihat (Read-Only)</h2>
             <p>
-              {data?.host ? `${data.host} · ` : ''}
-              Update: <strong>{formatAge(data?.staleMinutes ?? null, data?.updatedAt || '')}</strong>
+              Update terakhir: <strong>{formatAge(data?.staleMinutes ?? null, data?.updatedAt || '')}</strong>
               {' · '}
               <span style={{ color: online ? '#059669' : '#d97706', fontWeight: 700 }}>
-                {online ? '● LIVE' : data?.updatedAt ? '● STALE (>15 mnt)' : '● MENUNGGU BRIDGE'}
+                {online ? '● AKTIF (LIVE)' : data?.updatedAt ? '● BELUM UPDATE (>15 mnt)' : '● MENUNGGU KONEKSI'}
               </span>
             </p>
           </div>
@@ -439,7 +542,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
               disabled={loading}
               onClick={() => void fetchLive()}
             >
-              {loading ? 'Memuat...' : 'Refresh'}
+              {loading ? 'Memuat...' : 'Muat Ulang'}
             </button>
             <button type="button" className="fms-ops-close" onClick={onClose} aria-label="Tutup">
               ✕
@@ -449,37 +552,37 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
 
         {err && <div className="fms-setup-status error" style={{ marginBottom: 10 }}>{err}</div>}
 
-        {/* KPI Summary Row */}
+        {/* Ringkasan Utama */}
         <div className="fms-ops-grid" style={{ marginBottom: 12 }}>
           <div className="fms-ops-box">
-            <span className="fms-ops-kicker">Fire Alarm</span>
+            <span className="fms-ops-kicker">Alarm Kebakaran</span>
             <strong style={{ color: fireNorm ? '#059669' : '#dc2626' }}>
-              {data?.summary?.fireAlarm || 'NORMAL'}
+              {fireNorm ? 'AMAN / NORMAL' : data?.summary?.fireAlarm}
             </strong>
-            <small>Pantauan 100% Read-Only</small>
+            <small>Status proteksi kebakaran</small>
           </div>
           <div className="fms-ops-box">
             <span className="fms-ops-kicker">Alarm BMS Aktif</span>
             <strong style={{ color: alarmCount > 0 ? '#dc2626' : '#059669' }}>
-              {alarmCount} Alarm
+              {alarmCount === 0 ? 'Tidak Ada' : `${alarmCount} Alarm`}
             </strong>
-            <small>{alarmCount > 0 ? 'Perlu pengecekan teknisi' : 'Semua sistem normal'}</small>
+            <small>{alarmCount > 0 ? 'Perlu dicek teknisi' : 'Semua peralatan aman'}</small>
           </div>
           <div className="fms-ops-box">
-            <span className="fms-ops-kicker">Kesehatan Point Aktif</span>
+            <span className="fms-ops-kicker">Kondisi Peralatan</span>
             <strong style={{ color: okPct >= 90 ? '#059669' : '#d97706' }}>
               {okPct}% Normal
             </strong>
-            <small>{cards.length} perangkat · {visiblePoints.length} sensor aktif</small>
+            <small>{cards.length} perangkat · {visiblePoints.length} data penting</small>
           </div>
           <div className="fms-ops-box">
-            <span className="fms-ops-kicker">Total Daya Terukur</span>
+            <span className="fms-ops-kicker">Total Beban Listrik</span>
             <strong>{(data?.summary?.totalPowerKw || 0).toLocaleString('id-ID')} kW</strong>
             <small>Akumulasi meter kW aktif</small>
           </div>
         </div>
 
-        {/* Visual Live Chart Strip */}
+        {/* Grafik Parameter Penting */}
         {Boolean(data?.updatedAt) && chartBars.length > 0 && (
           <div
             style={{
@@ -491,10 +594,10 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <span style={{ fontSize: 12, fontWeight: 700 }}>📊 Grafik Parameter Utama (Live)</span>
-              <span style={{ fontSize: 11, opacity: 0.7 }}>{chartBars.length} pembacaan tertinggi</span>
+              <span style={{ fontSize: 12, fontWeight: 700 }}>📊 Ringkasan Grafik Suhu &amp; Beban Utama</span>
+              <span style={{ fontSize: 11, opacity: 0.7 }}>Otomatis dikonversi ke °C</span>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))', gap: 8 }}>
               {chartBars.map((b) => (
                 <div key={b.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, fontSize: 11 }}>
@@ -503,14 +606,14 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
-                        opacity: 0.85,
+                        opacity: 0.88,
                       }}
                       title={b.label}
                     >
                       {b.label}
                     </span>
                     <strong style={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-                      {b.value.toLocaleString('id-ID', { maximumFractionDigits: 2 })}
+                      {b.value.toLocaleString('id-ID', { maximumFractionDigits: b.unit === '°C' ? 1 : 2 })}
                       {b.unit ? ` ${b.unit}` : ''}
                     </strong>
                   </div>
@@ -575,7 +678,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
           >
             <strong>Bridge BMS PC EcoStruxure belum mengirim data.</strong>
             <p style={{ marginTop: 6, opacity: 0.8 }}>
-              Jalankan <code>1-scan-semua-point.bat</code> lalu <code>3-jalankan-bridge.bat</code> di PC BMS.
+              Jalankan <code>3-jalankan-bridge.bat</code> atau pasang autostart di PC BMS.
             </p>
           </div>
         ) : (
@@ -614,7 +717,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
               <input
                 type="search"
                 className="fms-setup-input"
-                placeholder="Cari panel, PM2200, Chiller, suhu..."
+                placeholder="Cari Chiller, Pompa, Suhu, Panel..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 style={{ flex: '1 1 180px', marginBottom: 0, padding: '6px 10px', fontSize: 12 }}
@@ -649,6 +752,16 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                 opacity: 0.85,
               }}
             >
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={essentialOnly}
+                  onChange={(e) => setEssentialOnly(e.target.checked)}
+                />
+                <span>
+                  Hanya Parameter Penting (Mode Mudah Dibaca{hiddenCount > 0 ? ` · ${hiddenCount} teknis disembunyikan` : ''})
+                </span>
+              </label>
               {offlineCount > 0 && (
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
                   <input
@@ -656,17 +769,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                     checked={hideOffline}
                     onChange={(e) => setHideOffline(e.target.checked)}
                   />
-                  <span>Sembunyikan point OFFLINE ({offlineCount})</span>
-                </label>
-              )}
-              {noiseCount > 0 && (
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={showSystemNoise}
-                    onChange={(e) => setShowSystemNoise(e.target.checked)}
-                  />
-                  <span>Tampilkan metadata controller/BACnet ({noiseCount})</span>
+                  <span>Sembunyikan sensor mati/offline ({offlineCount})</span>
                 </label>
               )}
             </div>
@@ -684,7 +787,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
               >
                 {cards.length === 0 ? (
                   <div style={{ gridColumn: '1 / -1', padding: 20, textAlign: 'center', opacity: 0.75, fontSize: 12.5 }}>
-                    Tidak ada sensor aktif yang cocok. Coba matikan centang <em>Sembunyikan point OFFLINE</em> atau pilih kategori lain.
+                    Tidak ada perangkat yang cocok. Coba pilih kategori <strong>Semua</strong> atau hapus kata pencarian.
                   </div>
                 ) : (
                   cards.map((card) => {
@@ -728,7 +831,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                               color: card.hasAlarm ? '#dc2626' : card.allOffline ? '#64748b' : meta.color,
                             }}
                           >
-                            {card.hasAlarm ? 'ALARM' : card.allOffline ? 'OFFLINE' : 'LIVE'}
+                            {card.hasAlarm ? 'PERLU CEK' : card.allOffline ? 'OFFLINE' : 'NORMAL'}
                           </span>
                         </div>
 
@@ -739,11 +842,12 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                             gap: 6,
                           }}
                         >
-                          {card.items.slice(0, 12).map((it) => {
+                          {card.items.slice(0, 10).map((it) => {
                             const isAl = /alarm|fault|trip|error/i.test(it.status);
                             return (
                               <div
                                 key={it.id}
+                                title={`Tag BMS: ${it.rawLabel}`}
                                 style={{
                                   padding: '6px 8px',
                                   borderRadius: 8,
@@ -754,12 +858,11 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                                 <div
                                   style={{
                                     fontSize: 10.5,
-                                    opacity: 0.78,
+                                    opacity: 0.8,
                                     whiteSpace: 'nowrap',
                                     overflow: 'hidden',
                                     textOverflow: 'ellipsis',
                                   }}
-                                  title={it.label}
                                 >
                                   {it.label}
                                 </div>
@@ -769,7 +872,12 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                                     fontWeight: 800,
                                     fontFamily: 'monospace',
                                     marginTop: 2,
-                                    color: isAl ? '#dc2626' : it.barColor === '#059669' || it.barColor === '#dc2626' ? it.barColor : 'inherit',
+                                    color:
+                                      isAl || it.barColor === '#dc2626'
+                                        ? '#dc2626'
+                                        : it.barColor === '#059669'
+                                          ? '#059669'
+                                          : 'inherit',
                                     wordBreak: 'break-word',
                                   }}
                                 >
@@ -804,9 +912,9 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                             );
                           })}
                         </div>
-                        {card.items.length > 12 && (
+                        {card.items.length > 10 && (
                           <div style={{ fontSize: 10.5, opacity: 0.65 }}>
-                            +{card.items.length - 12} parameter lainnya (klik Tabel untuk lihat semua)
+                            +{card.items.length - 10} parameter lainnya (klik Tabel untuk lihat semua)
                           </div>
                         )}
                       </div>
@@ -837,8 +945,8 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                         <tr key={pt.id} style={{ borderTop: '1px solid rgba(148,163,184,0.18)' }}>
                           <td style={{ padding: '6px 8px', fontWeight: 600, whiteSpace: 'nowrap' }}>{pt.system}</td>
                           <td style={{ padding: '6px 8px' }}>
-                            <div style={{ fontWeight: 700 }}>{device}</div>
-                            <div style={{ fontSize: 11, opacity: 0.72 }}>{label}</div>
+                            <div style={{ fontWeight: 700 }}>{translateDeviceId(device)}</div>
+                            <div style={{ fontSize: 11, opacity: 0.75 }}>{translateLabelId(label)}</div>
                           </td>
                           <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{pt.floor || '-'}</td>
                           <td
@@ -865,7 +973,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                                 color: isAl ? '#dc2626' : '#059669',
                               }}
                             >
-                              {pt.status || 'OK'}
+                              {isAl ? 'PERLU CEK' : 'NORMAL'}
                             </span>
                           </td>
                         </tr>
