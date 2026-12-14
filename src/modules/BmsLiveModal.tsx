@@ -43,7 +43,7 @@ const SYSTEM_META: Record<string, { color: string; bg: string; icon: string; pri
 
 // Filter out EBO internal server, IO bus, Modbus comm stats, & BACnet protocol metadata
 const INTERNAL_NOISE_RE =
-  /(configdbsize|filedbsize|fbpengine|ipdnsaddress|ipaddress|ipgateway|ipsubnet|hostname|macaddress|datetime|localtime|localdate|utctime|utcoffset|daylightsavings|timezone|uptime|cpuusage|memusage|memory|ram|disk|flash|license|snmp|buildnumber|serialnumber|watchdog|dayofweek|weekday|polling|pollrate|heartbeat|commstatus|scanrate|archive|trendlog|maxapdulength|applicationrevision|applicationversion|databaserevision|devicechanged|firmwarerevision|protocolversion|protocolrevision|protocolservices|objectlist|vendoridentifier|vendorname|modelname|segmentationsupported|apdutimeout|numberofapduretries|maxsegments|reliability$|eventstate|outofservice|statusflags|covincrement|notifytype|timedelay|notificationclass|activecovsubscriptions|restartnotification|lastrestartreason|systemstatus|backupfailure|configurationfiles|structuredobjectlist|modbusaddress|slaveid|baudrate|parity|stopbits|asbackplaneaddr|backplane|insfail|outsfail|customcommand|networkstatus|commfail|ip network-online|-online$|hour$|minute$|second$|day$|month$|year$)/i;
+  /(configdbsize|filedbsize|fbpengine|ipdnsaddress|ipaddress|ipgateway|ipsubnet|hostname|macaddress|datetime|devicetime|deviceproduct|timepoll|localtime|localdate|utctime|utcoffset|daylightsavings|timezone|uptime|cpuusage|memusage|memory|ram|disk|flash|license|snmp|buildnumber|serialnumber|watchdog|dayofweek|weekday|polling|pollrate|heartbeat|commstatus|scanrate|archive|trendlog|maxapdulength|applicationrevision|applicationversion|databaserevision|devicechanged|firmwarerevision|protocolversion|protocolrevision|protocolservices|objectlist|vendoridentifier|vendorname|modelname|segmentationsupported|apdutimeout|numberofapduretries|maxsegments|reliability$|eventstate|outofservice|statusflags|covincrement|notifytype|timedelay|notificationclass|activecovsubscriptions|restartnotification|lastrestartreason|systemstatus|backupfailure|configurationfiles|structuredobjectlist|modbusaddress|slaveid|baudrate|parity|stopbits|asbackplaneaddr|backplane|insfail|outsfail|customcommand|networkstatus|commfail|ip network-online|-online$|onboard\s*io-(m|u|st)|hour$|minute$|second$|day$|month$|year$)/i;
 
 const NOISE_DEVICE_RE = /^(ddc\d|io\s*bus|modbus\s*port|bacnet|ip\s*network|mhkn|server\s*\d|system|mp-io)/i;
 
@@ -101,9 +101,14 @@ function translateLabelId(raw: string): string {
   const s = String(raw || '').replace(/_/g, ' ').trim();
   const low = s.toLowerCase();
 
-  // Exact/common BMS Chiller & HVAC translations
-  if (/entering\s*chiller\s*liquid\s*temp/i.test(low) || /^chwr\b/i.test(low)) return 'Suhu Air Masuk (Balik)';
-  if (/leaving\s*chiller\s*liquid\s*temp/i.test(low) || /^chws\b/i.test(low)) return 'Suhu Air Keluar (Dingin)';
+  // Exact/common BMS Chiller & HVAC translations (do NOT mislabel CHWR/CHWS valve/status as temperature)
+  const isValveOrStatus = /(valve|katup|status|cmd|open|close|fb|feedback|alarm|trip|fault|pump|pompa|ss\b)/i.test(low);
+  if (/entering\s*chiller\s*liquid\s*temp/i.test(low) || (!isValveOrStatus && /^chwr\b/i.test(low) && /(temp|suhu|^chwr$)/i.test(low))) {
+    return 'Suhu Air Masuk (Balik)';
+  }
+  if (/leaving\s*chiller\s*liquid\s*temp/i.test(low) || (!isValveOrStatus && /^chws\b/i.test(low) && /(temp|suhu|^chws$)/i.test(low))) {
+    return 'Suhu Air Keluar (Dingin)';
+  }
   if (/ambient\s*air\s*temp/i.test(low)) return 'Suhu Udara Luar';
   if (/condenser.*entering/i.test(low)) return 'Suhu Masuk Kondensor';
   if (/condenser.*leaving/i.test(low)) return 'Suhu Keluar Kondensor';
@@ -167,6 +172,12 @@ function normalizeTempToC(
 ): { value: number; unit: string; convertedFromF: number | null } {
   const lowLbl = rawLabel.toLowerCase();
   if (unit === '°F') {
+    // Guard: Some chillers (e.g. Chiller 3 & 4) transmit actual °C values (0..35) while EBO object unit is tagged °F.
+    // In tropical HVAC/chiller systems, real Fahrenheit readings for ambient/chilled water are always > 35°F (> 1.7°C).
+    if (num <= 35) {
+      const isZeroTarget = num === 0 && /target|setpoint/i.test(lowLbl);
+      return { value: num, unit: isZeroTarget ? '' : '°C', convertedFromF: null };
+    }
     return { value: ((num - 32) * 5) / 9, unit: '°C', convertedFromF: num };
   }
   if (unit === '°C') {
