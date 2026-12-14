@@ -382,9 +382,9 @@ class EwsClient:
                 if vid in discovered:
                     continue
                 full_path = f"{parent_path}/{vi['name']}".strip("/") if parent_path else vid
-                # Skip EBO internal server diagnostics (keep real field equipment)
+                # Skip EBO internal server & BACnet/Modbus controller metadata (keep real field sensors & meters)
                 if "/system/" in f"/{full_path.lower()}/" or re.search(
-                    r"(configdbsize|filedbsize|fbpengine|ipdnsaddress|ipaddress|ipgateway|ipsubnet|hostname|macaddress|datetime|localtime|utctime|timezone|uptime|buildnumber|watchdog|dayofweek)$",
+                    r"(configdbsize|filedbsize|fbpengine|ipdnsaddress|ipaddress|ipgateway|ipsubnet|hostname|macaddress|datetime|localtime|localdate|utctime|utcoffset|daylightsavings|timezone|uptime|buildnumber|watchdog|dayofweek|maxapdulength|applicationrevision|applicationversion|databaserevision|devicechanged|firmwarerevision|protocolversion|protocolrevision|protocolservices|objectlist|vendoridentifier|vendorname|modelname|segmentationsupported|apdutimeout|numberofapduretries|maxsegments|reliability|eventstate|outofservice|statusflags|covincrement|notifytype|timedelay|notificationclass|activecovsubscriptions|restartnotification|lastrestartreason|systemstatus|backupfailure|configurationfiles|structuredobjectlist|modbusaddress|slaveid|baudrate|parity|stopbits|-online)$",
                     vi["name"],
                     re.IGNORECASE,
                 ):
