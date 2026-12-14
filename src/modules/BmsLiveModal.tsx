@@ -590,6 +590,87 @@ function buildLiftUnits(points: BmsPoint[]): LiftUnitVisual[] {
     });
 }
 
+
+type EquipmentOverall = 'danger' | 'warn' | 'running' | 'normal' | 'standby' | 'offline';
+
+interface EquipmentStatus {
+  overall: EquipmentOverall;
+  label: string;
+  icon: string;
+  color: string;
+  bg: string;
+  keyMetrics: EquipmentItem[];
+  alarmItems: EquipmentItem[];
+}
+
+// Ringkas satu peralatan menjadi satu indikasi status + maks. 2 metrik kunci,
+// supaya teknisi cukup melihat status tiap peralatan tanpa dibanjiri parameter.
+function deriveEquipmentStatus(card: EquipmentCard): EquipmentStatus {
+  const items = card.items;
+  const alarmItems = items.filter(
+    (it) => /alarm|fault|trip|error/i.test(it.status) || /GANGGUAN/.test(it.valueText)
+  );
+  const runItems = items.filter((it) => /AKTIF|NYALA|MATI|STANDBY/.test(it.valueText));
+  const isRunning =
+    runItems.some((it) => /AKTIF|NYALA/.test(it.valueText)) ||
+    items.some((it) => it.unit === 'kW' && (it.numValue ?? 0) > 1) ||
+    items.some((it) => it.unit === 'Hz' && (it.numValue ?? 0) > 1);
+  const lowLevel = items.some(
+    (it) => /level/i.test(it.rawLabel) && it.unit === '%' && it.numValue !== null && it.numValue < 25
+  );
+
+  let overall: EquipmentOverall = 'normal';
+  let label = 'NORMAL';
+  if (alarmItems.length > 0 || card.hasAlarm) {
+    overall = 'danger';
+    label = 'GANGGUAN';
+  } else if (card.allOffline) {
+    overall = 'offline';
+    label = 'OFFLINE';
+  } else if (lowLevel) {
+    overall = 'warn';
+    label = 'LEVEL RENDAH';
+  } else if (isRunning) {
+    overall = 'running';
+    label = 'RUNNING';
+  } else if (runItems.length > 0) {
+    overall = 'standby';
+    label = 'STANDBY';
+  }
+
+  const style: Record<EquipmentOverall, { icon: string; color: string; bg: string }> = {
+    danger: { icon: '🔴', color: '#dc2626', bg: 'rgba(220,38,38,0.12)' },
+    warn: { icon: '🟡', color: '#b45309', bg: 'rgba(217,119,6,0.14)' },
+    running: { icon: '🟢', color: '#059669', bg: 'rgba(5,150,105,0.12)' },
+    normal: { icon: '🟢', color: '#059669', bg: 'rgba(5,150,105,0.12)' },
+    standby: { icon: '⚪', color: '#64748b', bg: 'rgba(100,116,139,0.14)' },
+    offline: { icon: '🟠', color: '#c2410c', bg: 'rgba(234,88,12,0.12)' },
+  };
+
+  const metricScore = (it: EquipmentItem): number => {
+    if (it.numValue === null) return -1;
+    const lbl = `${it.rawLabel} ${it.label}`.toLowerCase();
+    if (it.unit === '°C' && /leaving|keluar|chws|supply|suplai/.test(lbl)) return 100;
+    if (it.unit === 'kW') return 95;
+    if (it.unit === '%' && /level/.test(lbl)) return 90;
+    if (it.unit === 'bar') return 85;
+    if (it.unit === '°C') return 80;
+    if (it.unit === '%') return 70;
+    if (it.unit === 'Hz') return 60;
+    if (it.unit === 'V') return 50;
+    if (it.unit === 'A') return 40;
+    return -1;
+  };
+  const keyMetrics = items
+    .map((it) => ({ it, score: metricScore(it) }))
+    .filter((x) => x.score >= 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 2)
+    .map((x) => x.it);
+
+  return { overall, label, ...style[overall], keyMetrics, alarmItems };
+}
+
 function formatAge(staleMinutes: number | null, updatedAt: string): string {
   if (!updatedAt) return 'Belum ada data dari PC BMS';
   if (staleMinutes === null) return updatedAt;
@@ -606,7 +687,8 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
   const [err, setErr] = useState('');
   const [selectedSystem, setSelectedSystem] = useState('ALL');
   const [query, setQuery] = useState('');
-  const [viewMode, setViewMode] = useState<'cards' | 'lift' | 'table'>('cards');
+  const [viewMode, setViewMode] = useState<'status' | 'cards' | 'lift' | 'table'>('status');
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [essentialOnly, setEssentialOnly] = useState(true);
   const [hideOffline, setHideOffline] = useState(true);
   const [showAllTable, setShowAllTable] = useState(false);
@@ -1013,8 +1095,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
                     className={selectedSystem === sysName ? 'fms-btn-primary' : 'fms-btn-secondary'}
                     onClick={() => {
                       setSelectedSystem(sysName);
-                      if (sysName === 'Lift / Elevator') setViewMode('lift');
-                      else if (viewMode === 'lift') setViewMode('cards');
+                      if (viewMode === 'lift' && sysName !== 'Lift / Elevator') setViewMode('status');
                     }}
                     style={{ padding: '5px 10px', fontSize: 11.5 }}
                   >
@@ -1033,11 +1114,20 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
               <div style={{ display: 'inline-flex', gap: 4 }}>
                 <button
                   type="button"
+                  className={viewMode === 'status' ? 'fms-btn-primary' : 'fms-btn-secondary'}
+                  onClick={() => setViewMode('status')}
+                  style={{ padding: '5px 10px', fontSize: 11.5 }}
+                  title="Satu indikasi status untuk setiap peralatan"
+                >
+                  ● Status Peralatan
+                </button>
+                <button
+                  type="button"
                   className={viewMode === 'cards' ? 'fms-btn-primary' : 'fms-btn-secondary'}
                   onClick={() => setViewMode('cards')}
                   style={{ padding: '5px 10px', fontSize: 11.5 }}
                 >
-                  Kartu
+                  Kartu Detail
                 </button>
                 <button
                   type="button"
@@ -1091,7 +1181,182 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, loggedIn = fal
               )}
             </div>
 
-            {viewMode === 'lift' ? (
+                        {viewMode === 'status' ? (
+              (() => {
+                const rows = cards
+                  .map((card) => ({ card, st: deriveEquipmentStatus(card) }))
+                  .sort((a, b) => {
+                    const rank: Record<EquipmentOverall, number> = {
+                      danger: 0,
+                      offline: 1,
+                      warn: 2,
+                      running: 3,
+                      normal: 4,
+                      standby: 5,
+                    };
+                    return (
+                      rank[a.st.overall] - rank[b.st.overall] ||
+                      a.card.priority - b.card.priority ||
+                      a.card.title.localeCompare(b.card.title, 'id', { numeric: true })
+                    );
+                  });
+                const count = (o: EquipmentOverall) => rows.filter((r) => r.st.overall === o).length;
+                const runningCnt = count('running') + count('normal');
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 11.5, fontWeight: 700 }}>
+                      <span>{rows.length} peralatan</span>
+                      <span style={{ color: '#059669' }}>🟢 Running/Normal: {runningCnt}</span>
+                      <span style={{ color: '#64748b' }}>⚪ Standby: {count('standby')}</span>
+                      <span style={{ color: '#b45309' }}>🟡 Perhatian: {count('warn')}</span>
+                      <span style={{ color: '#c2410c' }}>🟠 Offline: {count('offline')}</span>
+                      <span style={{ color: '#dc2626' }}>🔴 Gangguan: {count('danger')}</span>
+                    </div>
+                    {rows.length === 0 ? (
+                      <div style={{ padding: 20, textAlign: 'center', opacity: 0.75, fontSize: 12.5 }}>
+                        Tidak ada peralatan yang cocok. Coba pilih kategori <strong>Semua</strong> atau hapus kata pencarian.
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+                          gap: 8,
+                          maxHeight: 420,
+                          overflowY: 'auto',
+                          paddingRight: 2,
+                        }}
+                      >
+                        {rows.map(({ card, st }) => {
+                          const meta = SYSTEM_META[card.system] || SYSTEM_META.Lainnya;
+                          const expanded = expandedKey === card.key;
+                          return (
+                            <div
+                              key={card.key}
+                              style={{
+                                border: `1px solid ${st.overall === 'danger' ? 'rgba(220,38,38,0.5)' : 'rgba(148,163,184,0.32)'}`,
+                                borderLeft: `4px solid ${st.color}`,
+                                borderRadius: 12,
+                                padding: '9px 11px',
+                                background: 'rgba(255,255,255,0.03)',
+                              }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setExpandedKey(expanded ? null : card.key)}
+                                aria-expanded={expanded}
+                                style={{
+                                  all: 'unset',
+                                  cursor: 'pointer',
+                                  display: 'block',
+                                  width: '100%',
+                                  boxSizing: 'border-box',
+                                }}
+                                title="Ketuk untuk detail parameter"
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontWeight: 700, fontSize: 13, lineHeight: 1.25, wordBreak: 'break-word' }}>
+                                      {meta.icon} {card.title}
+                                    </div>
+                                    <div style={{ fontSize: 11, opacity: 0.7, marginTop: 2 }}>
+                                      {card.system}
+                                      {card.floor ? ` · ${card.floor}` : ''}
+                                    </div>
+                                  </div>
+                                  <span
+                                    style={{
+                                      padding: '2px 8px',
+                                      borderRadius: 999,
+                                      fontSize: 10.5,
+                                      fontWeight: 800,
+                                      flexShrink: 0,
+                                      background: st.bg,
+                                      color: st.color,
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {st.icon} {st.label}
+                                  </span>
+                                </div>
+                                {st.keyMetrics.length > 0 && (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 14px', marginTop: 7 }}>
+                                    {st.keyMetrics.map((it) => (
+                                      <span key={it.id} style={{ fontSize: 11.5 }}>
+                                        <span style={{ opacity: 0.75 }}>{it.label}: </span>
+                                        <strong style={{ fontFamily: 'monospace' }}>
+                                          {it.valueText}
+                                          {it.unit ? ` ${it.unit}` : ''}
+                                        </strong>
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {st.alarmItems.length > 0 && (
+                                  <div style={{ fontSize: 11, color: '#dc2626', fontWeight: 700, marginTop: 6 }}>
+                                    ⚠ {st.alarmItems.map((it) => it.label).slice(0, 3).join(', ')}
+                                  </div>
+                                )}
+                                <div style={{ fontSize: 10.5, opacity: 0.6, marginTop: 6 }}>
+                                  {expanded ? '▾ Sembunyikan detail' : `▸ Detail ${card.items.length} parameter`}
+                                </div>
+                              </button>
+                              {expanded && (
+                                <div
+                                  style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                                    gap: 6,
+                                    marginTop: 8,
+                                  }}
+                                >
+                                  {card.items.slice(0, 10).map((it) => (
+                                    <div
+                                      key={it.id}
+                                      title={`Tag BMS: ${it.rawLabel}`}
+                                      style={{
+                                        padding: '6px 8px',
+                                        borderRadius: 8,
+                                        background: 'rgba(148,163,184,0.09)',
+                                      }}
+                                    >
+                                      <div
+                                        style={{
+                                          fontSize: 10.5,
+                                          opacity: 0.8,
+                                          whiteSpace: 'nowrap',
+                                          overflow: 'hidden',
+                                          textOverflow: 'ellipsis',
+                                        }}
+                                      >
+                                        {it.label}
+                                      </div>
+                                      <div style={{ fontSize: 12.5, fontWeight: 800, fontFamily: 'monospace', marginTop: 2 }}>
+                                        {it.valueText}
+                                        {it.unit ? (
+                                          <span style={{ fontSize: 10.5, fontWeight: 600, opacity: 0.8, marginLeft: 3 }}>
+                                            {it.unit}
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    </div>
+                                  ))}
+                                  {card.items.length > 10 && (
+                                    <div style={{ fontSize: 10.5, opacity: 0.65, gridColumn: '1 / -1' }}>
+                                      +{card.items.length - 10} parameter lainnya (lihat Kartu Detail / Tabel)
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
+            ) : viewMode === 'lift' ? (
               (() => {
                 const totalLifts = liftUnits.length;
                 const dangerCnt = liftUnits.filter((u) => u.overall === 'danger').length;
