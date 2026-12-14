@@ -163,6 +163,8 @@ class EwsClient:
             ]
         if opaque:
             parts.append(f'opaque="{opaque}"')
+        if algo and algo != "MD5":
+            parts.append(f"algorithm={algo}")
         return "Digest " + ", ".join(parts)
 
     def _prime_auth(self, parsed, path: str) -> None:
@@ -177,14 +179,49 @@ class EwsClient:
         finally:
             conn.close()
 
+    def _soap_call_curl(self, action: str, envelope: bytes) -> ET.Element:
+        import subprocess
+        cmd = [
+            "curl",
+            "-sS",
+            "-k",
+            "--digest",
+            "-u",
+            f"{self.username}:{self.password}",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: text/xml; charset=utf-8",
+            "-H",
+            f'SOAPAction: "{EWS_NS}/{action}"',
+            "--data-binary",
+            "@-",
+            "-w",
+            "\n__HTTP_CODE__:%{http_code}",
+            self.url,
+        ]
+        proc = subprocess.run(cmd, input=envelope, capture_output=True, timeout=self.timeout)
+        out = proc.stdout.decode("utf-8", errors="ignore")
+        code = 0
+        if "__HTTP_CODE__:" in out:
+            body_part, code_part = out.rsplit("__HTTP_CODE__:", 1)
+            out = body_part.strip()
+            try:
+                code = int(code_part.strip())
+            except ValueError:
+                code = 0
+        if proc.returncode != 0:
+            err = proc.stderr.decode("utf-8", errors="ignore").strip()
+            raise RuntimeError(f"EWS curl error pada {action}: {err or out[:200]}")
+        if code < 200 or code >= 300:
+            raise RuntimeError(f"EWS HTTP {code} pada {action}: {out[:300]}")
+        return ET.fromstring(out.encode("utf-8"))
+
     def _soap_call(self, action: str, inner_xml: str) -> ET.Element:
         parsed = self._urlparse.urlparse(self.url)
         path = parsed.path or "/EcoStruxure/DataExchange"
         if parsed.query:
             path += "?" + parsed.query
-
-        if not self._digest and not self._basic:
-            self._prime_auth(parsed, path)
 
         envelope = (
             '<?xml version="1.0" encoding="utf-8"?>'
@@ -193,37 +230,43 @@ class EwsClient:
             "</s:Envelope>"
         ).encode("utf-8")
 
-        for attempt in range(2):
-            headers = {
-                "Host": parsed.netloc,
-                "Content-Type": "text/xml; charset=utf-8",
-                "Content-Length": str(len(envelope)),
-                "SOAPAction": f'"{EWS_NS}/{action}"',
-                "Connection": "close",
-            }
-            auth_val = self._build_auth_header("POST", path)
-            if auth_val:
-                headers["Authorization"] = auth_val
+        try:
+            if not self._digest and not self._basic:
+                self._prime_auth(parsed, path)
 
-            conn = self._open_conn(parsed)
-            try:
-                conn.request("POST", path, body=envelope, headers=headers)
-                resp = conn.getresponse()
-                raw = resp.read()
-                code = resp.status
-                www = resp.getheader("WWW-Authenticate") or ""
-            finally:
-                conn.close()
+            for attempt in range(2):
+                headers = {
+                    "Host": parsed.netloc,
+                    "Content-Type": "text/xml; charset=utf-8",
+                    "Content-Length": str(len(envelope)),
+                    "SOAPAction": f'"{EWS_NS}/{action}"',
+                    "Connection": "close",
+                }
+                auth_val = self._build_auth_header("POST", path)
+                if auth_val:
+                    headers["Authorization"] = auth_val
 
-            if code == 401 and www and attempt == 0:
-                self._parse_www_auth(www)
-                continue
-            if code < 200 or code >= 300:
-                txt = raw.decode("utf-8", errors="ignore")[:300]
-                raise RuntimeError(f"EWS HTTP {code} pada {action}: {txt}")
-            return ET.fromstring(raw)
+                conn = self._open_conn(parsed)
+                try:
+                    conn.request("POST", path, body=envelope, headers=headers)
+                    resp = conn.getresponse()
+                    raw = resp.read()
+                    code = resp.status
+                    www = resp.getheader("WWW-Authenticate") or ""
+                finally:
+                    conn.close()
 
-        raise RuntimeError(f"EWS autentikasi gagal pada {action} (401). Cek username/password fms_readonly di config.json.")
+                if code == 401 and www and attempt == 0:
+                    self._parse_www_auth(www)
+                    continue
+                if code < 200 or code >= 300:
+                    txt = raw.decode("utf-8", errors="ignore")[:300]
+                    raise RuntimeError(f"EWS HTTP {code} pada {action}: {txt}")
+                return ET.fromstring(raw)
+        except (ConnectionResetError, OSError):
+            return self._soap_call_curl(action, envelope)
+
+        return self._soap_call_curl(action, envelope)
 
     @staticmethod
     def _local(tag: str) -> str:
