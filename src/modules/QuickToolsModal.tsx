@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BmsLiveModal } from './BmsLiveModal';
+import { EnergyToolsModal } from './EnergyToolsModal';
 
 interface FmsSnapshot {
   month?: string;
@@ -95,6 +96,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   const [searchOpen, setSearchOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [bmsOpen, setBmsOpen] = useState(false);
+  const [energyToolsOpen, setEnergyToolsOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [snap, setSnap] = useState<FmsSnapshot>({});
@@ -402,6 +404,24 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         >
           ● Live BMS
         </button>
+        <button
+          type="button"
+          onClick={() => setEnergyToolsOpen(true)}
+          title="Kalkulator IKE Gedung (SNI / Permen ESDM 13/2012 & PP 33/2023), ROI PLTS Atap & Emisi Karbon PROPER"
+          style={{
+            border: '1px solid rgba(245,158,11,0.55)',
+            background: 'rgba(120,53,15,0.88)',
+            color: '#fef3c7',
+            borderRadius: 999,
+            padding: '5px 11px',
+            fontSize: 11.5,
+            fontWeight: 700,
+            cursor: 'pointer',
+            backdropFilter: 'blur(8px)',
+          }}
+        >
+          ⚡ Tools IKE • SNI
+        </button>
         {loggedIn && (
           <button
             type="button"
@@ -677,6 +697,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
       )}
 
       <BmsLiveModal open={bmsOpen} onClose={() => setBmsOpen(false)} />
+      <EnergyToolsModal open={energyToolsOpen} loggedIn={loggedIn} onClose={() => setEnergyToolsOpen(false)} />
     </>
   );
 };
