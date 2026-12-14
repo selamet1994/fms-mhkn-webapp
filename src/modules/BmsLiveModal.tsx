@@ -1,10 +1,96 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { callGas } from '../services/gasBridge';
-import type { BmsTelemetrySnapshot } from '../types/fms';
+import type { BmsPoint, BmsTelemetrySnapshot } from '../types/fms';
 
 interface BmsLiveModalProps {
   open: boolean;
   onClose: () => void;
+}
+
+interface EquipmentCard {
+  key: string;
+  title: string;
+  system: string;
+  floor: string;
+  hasAlarm: boolean;
+  items: Array<{
+    id: string;
+    label: string;
+    value: string;
+    unit: string;
+    status: string;
+  }>;
+}
+
+const SYSTEM_META: Record<string, { color: string; bg: string; icon: string }> = {
+  'Electrical / PM2200': { color: '#0284c7', bg: 'rgba(2,132,199,0.10)', icon: '⚡' },
+  Chiller: { color: '#0d9488', bg: 'rgba(13,148,136,0.10)', icon: '❄️' },
+  'HVAC / AHU': { color: '#4f46e5', bg: 'rgba(79,70,229,0.10)', icon: '🌀' },
+  'Pompa & Tangki': { color: '#059669', bg: 'rgba(5,150,105,0.10)', icon: '💧' },
+  'Fire Alarm': { color: '#dc2626', bg: 'rgba(220,38,38,0.10)', icon: '🔥' },
+  'MEP & Gas Medis': { color: '#7c3aed', bg: 'rgba(124,58,237,0.10)', icon: '🏥' },
+  Lainnya: { color: '#475569', bg: 'rgba(71,85,105,0.10)', icon: '📟' },
+};
+
+const INTERNAL_NOISE_RE =
+  /(configdbsize|filedbsize|fbpengine|ipdnsaddress|ipaddress|ipgateway|ipsubnet|hostname|macaddress|datetime|localtime|utctime|timezone|dst|uptime|cpu|memory|ram|disk|flash|license|version|buildnumber|serialnumber|watchdog|hour$|minute$|second$|day$|month$|year$|dayofweek|weekday|polling|heartbeat|commstatus|scanrate|archive|trendlog)/i;
+
+function isInternalNoise(pt: BmsPoint): boolean {
+  const txt = `${pt.name} ${pt.path}`.trim();
+  return INTERNAL_NOISE_RE.test(txt) || /\/system\//i.test(pt.path);
+}
+
+function cleanUnit(raw: string): string {
+  const u = String(raw || '').trim();
+  if (!u || /^(none|no-units|null|n\/a|-)$/i.test(u)) return '';
+  return u;
+}
+
+function formatValue(raw: string, unit: string): string {
+  const v = String(raw ?? '').trim();
+  if (!v) return '-';
+  // ISO timestamp -> readable local time
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v)) {
+    const d = new Date(v);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    }
+  }
+  const num = Number(v.replace(',', '.'));
+  if (Number.isFinite(num) && /^-?\d+([.,]\d+)?$/.test(v)) {
+    const isEnergy = /^(mwh|gwh|kwh)$/i.test(unit);
+    const maxFrac = isEnergy ? 3 : Math.abs(num) >= 100 ? 1 : 2;
+    return num.toLocaleString('id-ID', { maximumFractionDigits: maxFrac });
+  }
+  return v;
+}
+
+function deriveDeviceAndLabel(pt: BmsPoint): { device: string; label: string } {
+  const parts = String(pt.path || '')
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length >= 2) {
+    const leaf = parts[parts.length - 1];
+    const parent = parts[parts.length - 2];
+    if (!/^(mhkn|servers|graphic|system|application|modbus|bacnet)$/i.test(parent)) {
+      return { device: parent.replace(/_/g, ' '), label: leaf.replace(/_/g, ' ') };
+    }
+  }
+  const name = String(pt.name || pt.id || '-').trim();
+  const dashIdx = name.indexOf('-');
+  if (dashIdx > 1 && dashIdx < name.length - 2) {
+    return {
+      device: name.slice(0, dashIdx).replace(/_/g, ' ').trim(),
+      label: name.slice(dashIdx + 1).replace(/_/g, ' ').trim(),
+    };
+  }
+  return { device: pt.system || 'Perangkat BMS', label: name.replace(/_/g, ' ') };
 }
 
 function formatAge(staleMinutes: number | null, updatedAt: string): string {
@@ -23,6 +109,8 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
   const [err, setErr] = useState('');
   const [selectedSystem, setSelectedSystem] = useState('ALL');
   const [query, setQuery] = useState('');
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const [showSystemNoise, setShowSystemNoise] = useState(false);
 
   const fetchLive = useCallback(async () => {
     setLoading(true);
@@ -46,30 +134,79 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
     return () => window.clearInterval(timer);
   }, [open, fetchLive]);
 
-  const filteredPoints = useMemo(() => {
-    const pts = data?.points || [];
+  const { visiblePoints, noiseCount, systemCounts } = useMemo(() => {
+    const all = data?.points || [];
+    let noise = 0;
+    const base: BmsPoint[] = [];
+    for (const pt of all) {
+      if (isInternalNoise(pt)) {
+        noise++;
+        if (!showSystemNoise) continue;
+      }
+      base.push(pt);
+    }
+    const sc: Record<string, number> = {};
+    for (const pt of base) {
+      const k = pt.system || 'Lainnya';
+      sc[k] = (sc[k] || 0) + 1;
+    }
     const q = query.trim().toLowerCase();
-    return pts
-      .filter((pt) => {
-        if (selectedSystem !== 'ALL' && pt.system !== selectedSystem) return false;
-        if (!q) return true;
-        return (
-          pt.name.toLowerCase().includes(q) ||
-          pt.path.toLowerCase().includes(q) ||
-          pt.system.toLowerCase().includes(q) ||
-          pt.floor.toLowerCase().includes(q) ||
-          pt.value.toLowerCase().includes(q) ||
-          pt.unit.toLowerCase().includes(q)
-        );
-      })
-      .slice(0, 300);
-  }, [data, selectedSystem, query]);
+    const filtered = base.filter((pt) => {
+      if (selectedSystem !== 'ALL' && pt.system !== selectedSystem) return false;
+      if (!q) return true;
+      return (
+        pt.name.toLowerCase().includes(q) ||
+        pt.path.toLowerCase().includes(q) ||
+        pt.system.toLowerCase().includes(q) ||
+        pt.floor.toLowerCase().includes(q) ||
+        pt.value.toLowerCase().includes(q) ||
+        pt.unit.toLowerCase().includes(q)
+      );
+    });
+    return {
+      visiblePoints: filtered,
+      noiseCount: noise,
+      systemCounts: Object.entries(sc).sort((a, b) => b[1] - a[1]),
+    };
+  }, [data, selectedSystem, query, showSystemNoise]);
+
+  const cards = useMemo<EquipmentCard[]>(() => {
+    const map = new Map<string, EquipmentCard>();
+    for (const pt of visiblePoints) {
+      const { device, label } = deriveDeviceAndLabel(pt);
+      const key = `${pt.system}::${device}::${pt.floor || ''}`;
+      let card = map.get(key);
+      if (!card) {
+        card = {
+          key,
+          title: device,
+          system: pt.system || 'Lainnya',
+          floor: pt.floor || '',
+          hasAlarm: false,
+          items: [],
+        };
+        map.set(key, card);
+      }
+      const isAl = /alarm|fault|trip|error|offline/i.test(pt.status);
+      if (isAl) card.hasAlarm = true;
+      const unit = cleanUnit(pt.unit);
+      card.items.push({
+        id: pt.id,
+        label,
+        value: formatValue(pt.value, unit),
+        unit,
+        status: pt.status || 'OK',
+      });
+    }
+    return Array.from(map.values()).slice(0, 120);
+  }, [visiblePoints]);
 
   if (!open) return null;
 
   const online = Boolean(data?.online);
   const fireNorm = !data?.summary?.fireAlarm || /normal|ok|off|0/i.test(data.summary.fireAlarm);
   const alarmCount = data?.summary?.activeAlarms || 0;
+  const onlyServerDiagnostics = Boolean(data?.updatedAt) && visiblePoints.length === 0 && noiseCount > 0 && !showSystemNoise;
 
   return (
     <div
@@ -81,7 +218,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="fms-ops-modal" style={{ maxWidth: 960, width: '96vw' }}>
+      <div className="fms-ops-modal" style={{ maxWidth: 1020, width: '96vw' }}>
         <div className="fms-ops-header">
           <div>
             <h2>Live BMS EcoStruxure — Semua Sistem (Read-Only)</h2>
@@ -127,9 +264,9 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
             <small>{alarmCount > 0 ? 'Perlu pengecekan teknisi' : 'Semua sistem normal'}</small>
           </div>
           <div className="fms-ops-box">
-            <span className="fms-ops-kicker">Total Point Terpantau</span>
-            <strong>{(data?.summary?.totalPoints || 0).toLocaleString('id-ID')} Point</strong>
-            <small>{data?.summary?.systemsCount || 0} kategori sistem</small>
+            <span className="fms-ops-kicker">Kartu Peralatan</span>
+            <strong>{cards.length} Perangkat</strong>
+            <small>{visiblePoints.length} parameter ditampilkan</small>
           </div>
           <div className="fms-ops-box">
             <span className="fms-ops-kicker">Total Daya Terukur</span>
@@ -149,9 +286,9 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
             }}
           >
             <div style={{ fontWeight: 700, fontSize: 12, color: '#dc2626', marginBottom: 6 }}>
-              Daftar Alarm Aktif ({alarmCount})
+              🚨 Daftar Alarm Aktif ({alarmCount})
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 120, overflowY: 'auto' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 110, overflowY: 'auto' }}>
               {(data?.alarms || []).map((al) => (
                 <div key={al.id} style={{ fontSize: 12 }}>
                   <strong>{al.source}</strong> — {al.message}{' '}
@@ -175,72 +312,255 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
           >
             <strong>Bridge BMS PC EcoStruxure belum mengirim data.</strong>
             <p style={{ marginTop: 6, opacity: 0.8 }}>
-              1. Login sebagai <strong>Admin</strong> → buka <strong>Admin Ops → Integrasi BMS EcoStruxure</strong> lalu klik <em>Buat Token Baru</em>.<br />
-              2. Jalankan folder <code>bms-bridge/</code> di PC EcoStruxure Building Operation (<code>1-scan-semua-point.bat</code> → <code>3-jalankan-bridge.bat</code>).<br />
-              3. Data seluruh sistem akan otomatis muncul di sini setiap 1–5 menit.
+              Jalankan <code>1-scan-semua-point.bat</code> lalu <code>3-jalankan-bridge.bat</code> di PC BMS.
             </p>
           </div>
         ) : (
           <>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10, alignItems: 'center' }}>
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 6,
+                marginBottom: 10,
+                alignItems: 'center',
+              }}
+            >
               <button
                 type="button"
                 className={selectedSystem === 'ALL' ? 'fms-btn-primary' : 'fms-btn-secondary'}
                 onClick={() => setSelectedSystem('ALL')}
                 style={{ padding: '5px 10px', fontSize: 11.5 }}
               >
-                Semua ({data.points.length})
+                Semua ({visiblePoints.length})
               </button>
-              {(data.systems || []).map((sys) => (
-                <button
-                  key={sys.name}
-                  type="button"
-                  className={selectedSystem === sys.name ? 'fms-btn-primary' : 'fms-btn-secondary'}
-                  onClick={() => setSelectedSystem(sys.name)}
-                  style={{ padding: '5px 10px', fontSize: 11.5 }}
-                >
-                  {sys.name} ({sys.count})
-                </button>
-              ))}
+              {systemCounts.map(([sysName, cnt]) => {
+                const meta = SYSTEM_META[sysName] || SYSTEM_META.Lainnya;
+                return (
+                  <button
+                    key={sysName}
+                    type="button"
+                    className={selectedSystem === sysName ? 'fms-btn-primary' : 'fms-btn-secondary'}
+                    onClick={() => setSelectedSystem(sysName)}
+                    style={{ padding: '5px 10px', fontSize: 11.5 }}
+                  >
+                    {meta.icon} {sysName} ({cnt})
+                  </button>
+                );
+              })}
               <input
                 type="search"
                 className="fms-setup-input"
-                placeholder="Cari panel, lantai, E Del, Chiller, suhu..."
+                placeholder="Cari panel, PM2200, Chiller, lantai..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                style={{ flex: '1 1 200px', marginBottom: 0, padding: '6px 10px', fontSize: 12 }}
+                style={{ flex: '1 1 180px', marginBottom: 0, padding: '6px 10px', fontSize: 12 }}
               />
+              <div style={{ display: 'inline-flex', gap: 4 }}>
+                <button
+                  type="button"
+                  className={viewMode === 'cards' ? 'fms-btn-primary' : 'fms-btn-secondary'}
+                  onClick={() => setViewMode('cards')}
+                  style={{ padding: '5px 10px', fontSize: 11.5 }}
+                >
+                  Kartu
+                </button>
+                <button
+                  type="button"
+                  className={viewMode === 'table' ? 'fms-btn-primary' : 'fms-btn-secondary'}
+                  onClick={() => setViewMode('table')}
+                  style={{ padding: '5px 10px', fontSize: 11.5 }}
+                >
+                  Tabel
+                </button>
+              </div>
             </div>
 
-            <div style={{ maxHeight: 360, overflowY: 'auto', border: '1px solid rgba(148,163,184,0.28)', borderRadius: 10 }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-                <thead>
-                  <tr style={{ background: 'rgba(148,163,184,0.12)', textAlign: 'left' }}>
-                    <th style={{ padding: '7px 8px' }}>Sistem</th>
-                    <th style={{ padding: '7px 8px' }}>Point / Peralatan</th>
-                    <th style={{ padding: '7px 8px' }}>Lokasi / Lantai</th>
-                    <th style={{ padding: '7px 8px', textAlign: 'right' }}>Nilai Live</th>
-                    <th style={{ padding: '7px 8px', textAlign: 'center' }}>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredPoints.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} style={{ padding: 16, textAlign: 'center', opacity: 0.7 }}>
-                        Tidak ada point yang cocok dengan filter.
-                      </td>
+            {noiseCount > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  marginBottom: 10,
+                  fontSize: 11.5,
+                  opacity: 0.85,
+                }}
+              >
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={showSystemNoise}
+                    onChange={(e) => setShowSystemNoise(e.target.checked)}
+                  />
+                  <span>Tampilkan {noiseCount} parameter diagnostik internal server EBO</span>
+                </label>
+              </div>
+            )}
+
+            {onlyServerDiagnostics ? (
+              <div
+                style={{
+                  padding: '18px 16px',
+                  borderRadius: 12,
+                  border: '1px solid rgba(217,119,6,0.35)',
+                  background: 'rgba(217,119,6,0.08)',
+                  fontSize: 12.5,
+                  lineHeight: 1.55,
+                }}
+              >
+                <strong>Data yang masuk saat ini baru parameter internal server EBO ({noiseCount} item).</strong>
+                <p style={{ margin: '6px 0 0' }}>
+                  Agar kartu peralatan nyata (<strong>PM2200, Chiller, AHU, Pompa, Fire Alarm</strong>) tampil,
+                  pastikan folder hardware/DDC sudah terbuka di <strong>EWS Server Configuration → Filter Hardware Folder</strong>,
+                  lalu jalankan ulang <code>1-scan-semua-point.bat</code> dan <code>2-tes-kirim-sekali.bat</code>.
+                  Anda juga bisa mencentang opsi <em>Tampilkan parameter diagnostik</em> di atas untuk melihat data server sementara.
+                </p>
+              </div>
+            ) : viewMode === 'cards' ? (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(275px, 1fr))',
+                  gap: 10,
+                  maxHeight: 410,
+                  overflowY: 'auto',
+                  paddingRight: 2,
+                }}
+              >
+                {cards.length === 0 ? (
+                  <div style={{ gridColumn: '1 / -1', padding: 20, textAlign: 'center', opacity: 0.7, fontSize: 12.5 }}>
+                    Tidak ada perangkat yang cocok dengan filter.
+                  </div>
+                ) : (
+                  cards.map((card) => {
+                    const meta = SYSTEM_META[card.system] || SYSTEM_META.Lainnya;
+                    return (
+                      <div
+                        key={card.key}
+                        style={{
+                          border: `1px solid ${card.hasAlarm ? 'rgba(220,38,38,0.45)' : 'rgba(148,163,184,0.32)'}`,
+                          borderTop: `3px solid ${card.hasAlarm ? '#dc2626' : meta.color}`,
+                          borderRadius: 12,
+                          padding: '10px 12px',
+                          background: 'rgba(255,255,255,0.03)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 700, fontSize: 13, lineHeight: 1.25, wordBreak: 'break-word' }}>
+                              {meta.icon} {card.title}
+                            </div>
+                            <div style={{ fontSize: 11, opacity: 0.7, marginTop: 2 }}>
+                              {card.system}
+                              {card.floor ? ` · ${card.floor}` : ''}
+                            </div>
+                          </div>
+                          <span
+                            style={{
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              fontSize: 10,
+                              fontWeight: 700,
+                              flexShrink: 0,
+                              background: card.hasAlarm ? 'rgba(220,38,38,0.14)' : meta.bg,
+                              color: card.hasAlarm ? '#dc2626' : meta.color,
+                            }}
+                          >
+                            {card.hasAlarm ? 'PERLU CEK' : 'NORMAL'}
+                          </span>
+                        </div>
+
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: card.items.length === 1 ? '1fr' : 'repeat(2, minmax(0, 1fr))',
+                            gap: 6,
+                          }}
+                        >
+                          {card.items.slice(0, 12).map((it) => {
+                            const isAl = /alarm|fault|trip|error|offline/i.test(it.status);
+                            return (
+                              <div
+                                key={it.id}
+                                style={{
+                                  padding: '6px 8px',
+                                  borderRadius: 8,
+                                  background: isAl ? 'rgba(220,38,38,0.08)' : 'rgba(148,163,184,0.09)',
+                                  border: isAl ? '1px solid rgba(220,38,38,0.28)' : '1px solid transparent',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    fontSize: 10.5,
+                                    opacity: 0.75,
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                  }}
+                                  title={it.label}
+                                >
+                                  {it.label}
+                                </div>
+                                <div
+                                  style={{
+                                    fontSize: 13,
+                                    fontWeight: 800,
+                                    fontFamily: 'monospace',
+                                    marginTop: 2,
+                                    color: isAl ? '#dc2626' : 'inherit',
+                                    wordBreak: 'break-word',
+                                  }}
+                                >
+                                  {it.value}
+                                  {it.unit ? (
+                                    <span style={{ fontSize: 10.5, fontWeight: 600, opacity: 0.8, marginLeft: 3 }}>
+                                      {it.unit}
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {card.items.length > 12 && (
+                          <div style={{ fontSize: 10.5, opacity: 0.65 }}>
+                            +{card.items.length - 12} parameter lainnya (buka tampilan Tabel untuk lihat semua)
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
+              <div style={{ maxHeight: 380, overflowY: 'auto', border: '1px solid rgba(148,163,184,0.28)', borderRadius: 10 }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                  <thead>
+                    <tr style={{ background: 'rgba(148,163,184,0.12)', textAlign: 'left' }}>
+                      <th style={{ padding: '7px 8px' }}>Sistem</th>
+                      <th style={{ padding: '7px 8px' }}>Perangkat &amp; Parameter</th>
+                      <th style={{ padding: '7px 8px' }}>Lokasi</th>
+                      <th style={{ padding: '7px 8px', textAlign: 'right' }}>Nilai Live</th>
+                      <th style={{ padding: '7px 8px', textAlign: 'center' }}>Status</th>
                     </tr>
-                  ) : (
-                    filteredPoints.map((pt) => {
-                      const isAl = /alarm|fault|trip|error/i.test(pt.status);
+                  </thead>
+                  <tbody>
+                    {visiblePoints.slice(0, 300).map((pt) => {
+                      const isAl = /alarm|fault|trip|error|offline/i.test(pt.status);
+                      const unit = cleanUnit(pt.unit);
+                      const { device, label } = deriveDeviceAndLabel(pt);
                       return (
                         <tr key={pt.id} style={{ borderTop: '1px solid rgba(148,163,184,0.18)' }}>
                           <td style={{ padding: '6px 8px', fontWeight: 600, whiteSpace: 'nowrap' }}>{pt.system}</td>
                           <td style={{ padding: '6px 8px' }}>
-                            <div style={{ fontWeight: 600 }}>{pt.name}</div>
-                            {pt.path && (
-                              <div style={{ fontSize: 10.5, opacity: 0.65, wordBreak: 'break-all' }}>{pt.path}</div>
-                            )}
+                            <div style={{ fontWeight: 700 }}>{device}</div>
+                            <div style={{ fontSize: 11, opacity: 0.72 }}>{label}</div>
                           </td>
                           <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{pt.floor || '-'}</td>
                           <td
@@ -252,7 +572,8 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                               whiteSpace: 'nowrap',
                             }}
                           >
-                            {pt.value !== '' ? `${pt.value}${pt.unit ? ` ${pt.unit}` : ''}` : '-'}
+                            {formatValue(pt.value, unit)}
+                            {unit ? ` ${unit}` : ''}
                           </td>
                           <td style={{ padding: '6px 8px', textAlign: 'center' }}>
                             <span
@@ -271,14 +592,9 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                           </td>
                         </tr>
                       );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-            {(data.points.length > 300 && filteredPoints.length === 300) && (
-              <div style={{ fontSize: 11, opacity: 0.7, marginTop: 6 }}>
-                Menampilkan 300 point pertama — gunakan filter sistem atau kotak pencarian untuk menyaring lebih spesifik.
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </>

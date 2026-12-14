@@ -382,11 +382,13 @@ class EwsClient:
                 if vid in discovered:
                     continue
                 full_path = f"{parent_path}/{vi['name']}".strip("/") if parent_path else vid
+                raw_unit = str(vi.get("unit", "") or "").strip()
+                clean_u = "" if raw_unit.lower() in ("none", "no-units", "null") else raw_unit
                 discovered[vid] = {
                     "id": vid,
                     "name": vi["name"],
                     "path": full_path,
-                    "unit": vi.get("unit", ""),
+                    "unit": clean_u,
                     "system": classify_system(full_path, vi["name"]),
                     "floor": extract_floor(full_path, vi["name"]),
                 }
@@ -397,6 +399,8 @@ class EwsClient:
                 sc_id = sc["id"]
                 if sc_id not in visited:
                     next_path = f"{parent_path}/{sc['name']}".strip("/") if parent_path else sc["name"]
+                    if depth <= 2:
+                        log(f"    [folder] {next_path} ({sc_id})")
                     queue.append((sc_id, next_path, depth + 1))
 
         return list(discovered.values())
