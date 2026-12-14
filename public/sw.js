@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fms-mhkn-shell-v50';
+const CACHE_NAME = 'fms-mhkn-shell-v51';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -81,18 +81,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Core app bundle: network-first (no-cache) so updates apply immediately on reload, with offline cache fallback
-  if (url.pathname.endsWith('/legacy/app.js') || url.pathname.endsWith('/legacy/app.css')) {
+  // Legacy bundle ber-hash (legacy/app.[hash].js|css): cache-first.
+  // Nama file berubah hanya bila isinya berubah, jadi cache tidak pernah basi
+  // dan reload tidak lagi mengunduh ulang ±590 kB. Update terdeteksi lewat
+  // index.html (network-first di atas) yang menunjuk nama hash baru.
+  // Nama tanpa hash hanya muncul saat dev / transisi dari versi lama.
+  if (/\/legacy\/app(\.[a-f0-9]{8})?\.(js|css)$/.test(url.pathname)) {
     event.respondWith(
-      fetch(req, { cache: 'no-cache' })
-        .then((networkRes) => {
-          if (networkRes && networkRes.status === 200) {
-            const copy = networkRes.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return networkRes;
-        })
-        .catch(() => caches.match(req).then((m) => m || caches.match(req, { ignoreSearch: true })))
+      caches.match(req, { ignoreSearch: true }).then(
+        (cached) =>
+          cached ||
+          fetch(req).then((networkRes) => {
+            if (networkRes && networkRes.status === 200) {
+              const copy = networkRes.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+            }
+            return networkRes;
+          })
+      )
     );
     return;
   }
