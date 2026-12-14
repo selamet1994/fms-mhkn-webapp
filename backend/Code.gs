@@ -1198,7 +1198,7 @@ function doGet(e) {
       : injectTag + rawHtml;
     output = HtmlService.createHtmlOutput(patchedHtml);
     return output
-      .setTitle('FMS Mayapada Hospital Kuningan — Sistem Pelaporan Harian Tim')
+      .setTitle('Sistem Pelaporan Terpadu FMS MHKN')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1')
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   } catch (err) {

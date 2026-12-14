@@ -1,7 +1,7 @@
 {
-  "name": "FMS Mayapada Hospital Kuningan",
+  "name": "Sistem Pelaporan Terpadu FMS MHKN",
   "short_name": "FMS MHKN",
-  "description": "Sistem Pelaporan Harian, Utilitas, PPM, Inventory & Biomedis FMS MHKN",
+  "description": "Sistem Pelaporan Terpadu FMS MHKN — Mayapada Hospital Kuningan",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0b1220",
