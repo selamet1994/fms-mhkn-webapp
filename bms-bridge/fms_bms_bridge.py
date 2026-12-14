@@ -290,36 +290,48 @@ class EwsClient:
                 return f"EWS v{maj}.{minv}"
         return "EWS OK"
 
-    def get_container_items(self, container_ids: list) -> tuple:
+    def _find_text_ci(self, elem: ET.Element, local_names: tuple, default: str = "") -> str:
+        targets = tuple(n.lower() for n in local_names)
+        for child in elem:
+            if self._local(child.tag).lower() in targets and child.text is not None:
+                return child.text.strip()
+        return default
+
+    def get_container_items(self, container_ids: list, debug_if_empty: bool = False) -> tuple:
         """Returns (sub_containers, value_items) from EWS GetContainerItems."""
-        clean_ids = [str(cid) for cid in container_ids if cid is not None and str(cid) != ""]
-        if clean_ids:
-            id_xml = "".join(f"<Id>{escape(cid)}</Id>" for cid in clean_ids)
-            ids_block = f"<GetContainerItemsIds>{id_xml}</GetContainerItemsIds>"
+        if container_ids:
+            id_xml = "".join(f"<Id>{escape(str(cid))}</Id>" for cid in container_ids)
         else:
-            # EWS v1.2 standard: empty GetContainerItemsIds returns root containers
-            ids_block = "<GetContainerItemsIds />"
-        body = f'<GetContainerItemsRequest xmlns="{EWS_NS}">{ids_block}</GetContainerItemsRequest>'
+            # EWS v1.2 standard: empty <Id></Id> returns the root container(s)
+            id_xml = "<Id></Id>"
+        body = (
+            f'<GetContainerItemsRequest xmlns="{EWS_NS}">'
+            f"<GetContainerItemsIds>{id_xml}</GetContainerItemsIds>"
+            "</GetContainerItemsRequest>"
+        )
         root = self._soap_call("GetContainerItems", body)
         containers = []
         value_items = []
         seen_c = set()
         seen_v = set()
         for el in root.iter():
-            tag = self._local(el.tag)
-            if tag == "ContainerItem":
-                cid = self._find_text(el, "Id")
-                cname = self._find_text(el, "Name") or cid
+            tag_low = self._local(el.tag).lower()
+            if "containeritem" in tag_low and not tag_low.endswith("items") and not tag_low.endswith("ids") and not tag_low.endswith("request") and not tag_low.endswith("response"):
+                cid = self._find_text_ci(el, ("Id",))
+                cname = self._find_text_ci(el, ("Name",)) or cid
                 if cid and cid not in seen_c:
                     seen_c.add(cid)
                     containers.append({"id": cid, "name": cname})
-            elif tag == "ValueItem":
-                vid = self._find_text(el, "Id")
-                vname = self._find_text(el, "Name") or vid
-                vunit = self._find_text(el, "Unit")
+            elif "valueitem" in tag_low and not tag_low.endswith("items"):
+                vid = self._find_text_ci(el, ("Id",))
+                vname = self._find_text_ci(el, ("Name",)) or vid
+                vunit = self._find_text_ci(el, ("Unit",))
                 if vid and vid not in seen_v:
                     seen_v.add(vid)
                     value_items.append({"id": vid, "name": vname, "unit": vunit})
+        if debug_if_empty and not containers and not value_items:
+            raw_xml = ET.tostring(root, encoding="unicode")
+            log(f"  [DEBUG XML] {raw_xml[:900]}")
         return containers, value_items
 
     def discover_all_points(self, root_ids: list, max_points: int = 2000, max_depth: int = 10) -> list:
@@ -328,10 +340,10 @@ class EwsClient:
         queue = []
         discovered = {}
 
-        # If default ["/"] or empty, query EWS v1.2 root first (empty Ids)
+        # If default ["/"] or empty, query EWS v1.2 root first (<Id></Id>)
         if not root_ids or root_ids == ["/"]:
             try:
-                root_c, root_v = self.get_container_items([])
+                root_c, root_v = self.get_container_items([], debug_if_empty=True)
                 log(f"  Root EWS ditemukan: {len(root_c)} folder, {len(root_v)} point langsung")
                 for rc in root_c:
                     log(f"    -> Folder root: {rc['name']} ({rc['id']})")
@@ -347,9 +359,9 @@ class EwsClient:
                         "floor": extract_floor(vi["name"], vi["name"]),
                     }
             except Exception as err:
-                log(f"  [info] Root kosong gagal ({err}), mencoba fallback '/'...")
+                log(f"  [info] Root kosong gagal ({err}), mencoba fallback...")
             if not queue and not discovered:
-                for fb in ("/", "01/", "/MHKN"):
+                for fb in ("01/", "/MHKN", "00/"):
                     queue.append((fb, "", 0))
         else:
             queue = [(rid, "", 0) for rid in root_ids]
