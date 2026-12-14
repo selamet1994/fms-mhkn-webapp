@@ -465,7 +465,7 @@ class EwsClient:
 
 
 def push_to_fms_webapp(gas_api_url: str, payload: dict, timeout: int = 30) -> dict:
-    rpc_body = json.dumps({"fn": "pushBmsTelemetry", "args": [payload]}).encode("utf-8")
+    rpc_body = json.dumps({"rpc": True, "fn": "pushBmsTelemetry", "args": [payload]}).encode("utf-8")
     req = urllib.request.Request(
         gas_api_url,
         data=rpc_body,
