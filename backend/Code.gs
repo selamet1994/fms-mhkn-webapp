@@ -12,7 +12,7 @@ const ARCHIVE_DRIVE_ROOT_NAME = 'Arsip_FMS_MHKN';
 const BMKG_ADM4_KUNINGAN_TIMUR = '31.74.02.1006';
 // Set ke true jika ingin mewajibkan login bahkan untuk tampilan baca (Mode TV/Dashboard).
 // Saat false, tampilan baca publik tetap menyamarkan PII (NIK, No HP/Email pelapor) dan menyembunyikan Audit_Log.
-const REQUIRE_LOGIN_FOR_READ = false;
+const REQUIRE_LOGIN_FOR_READ = true;
 var __currentRpcSession_ = null;
 var __isHttpCall_ = false;
 function isAutomatedBackgroundTrigger_() {
@@ -1126,7 +1126,7 @@ function filterQuizSubmissionsForSession_(list, verifiedSession) {
       team: item.team,
       username: item.username,
       nama: item.nama,
-      nik: item.nik || '',
+      nik: '',
       timUnit: item.timUnit || '',
       submittedAt: item.submittedAt,
       createdAt: item.createdAt
