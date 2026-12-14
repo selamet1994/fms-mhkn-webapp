@@ -88,9 +88,10 @@ function navigateToView(view: string): void {
   }
 }
 
-export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; userName?: string }> = ({
+export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; isAdmin?: boolean; userName?: string }> = ({
   tvMode,
   loggedIn = false,
+  isAdmin = false,
   userName = '',
 }) => {
   const [searchOpen, setSearchOpen] = useState(false);
@@ -110,7 +111,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (isAdmin && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         const cur = getSnapshot();
         setSnap(cur);
@@ -128,7 +129,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [isAdmin]);
 
   const openSearch = () => {
     const cur = getSnapshot();
@@ -337,6 +338,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
 
   return (
     <>
+      {(loggedIn || isAdmin) && (
       <div
         style={{
           position: 'fixed',
@@ -368,81 +370,86 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
             Tugas Saya
           </button>
         )}
-        <button
-          type="button"
-          onClick={openSearch}
-          title="Pencarian Cepat Lintas Modul (Ctrl+K)"
-          style={{
-            border: '1px solid rgba(148,163,184,0.38)',
-            background: 'rgba(15,23,42,0.78)',
-            color: '#f8fafc',
-            borderRadius: 999,
-            padding: '5px 11px',
-            fontSize: 11.5,
-            fontWeight: 700,
-            cursor: 'pointer',
-            backdropFilter: 'blur(8px)',
-          }}
-        >
-          Cari Cepat
-        </button>
-        <button
-          type="button"
-          onClick={() => setBmsOpen(true)}
-          title="Pantau Live BMS EcoStruxure — Semua Sistem (Read-Only)"
-          style={{
-            border: '1px solid rgba(14,165,233,0.5)',
-            background: 'rgba(12,74,110,0.88)',
-            color: '#e0f2fe',
-            borderRadius: 999,
-            padding: '5px 11px',
-            fontSize: 11.5,
-            fontWeight: 700,
-            cursor: 'pointer',
-            backdropFilter: 'blur(8px)',
-          }}
-        >
-          ● Live BMS
-        </button>
-        <button
-          type="button"
-          onClick={() => setEnergyToolsOpen(true)}
-          title="Kalkulator IKE Gedung (SNI / Permen ESDM 13/2012 & PP 33/2023), ROI PLTS Atap & Emisi Karbon PROPER"
-          style={{
-            border: '1px solid rgba(245,158,11,0.55)',
-            background: 'rgba(120,53,15,0.88)',
-            color: '#fef3c7',
-            borderRadius: 999,
-            padding: '5px 11px',
-            fontSize: 11.5,
-            fontWeight: 700,
-            cursor: 'pointer',
-            backdropFilter: 'blur(8px)',
-          }}
-        >
-          ⚡ Tools IKE • SNI
-        </button>
-        {loggedIn && (
-          <button
-            type="button"
-            onClick={openReport}
-            title="Ringkasan Laporan Bulanan Manajemen (Siap Cetak / PDF)"
-            style={{
-              border: '1px solid rgba(16,185,129,0.45)',
-              background: 'rgba(6,78,59,0.85)',
-              color: '#ecfdf5',
-              borderRadius: 999,
-              padding: '5px 11px',
-              fontSize: 11.5,
-              fontWeight: 700,
-              cursor: 'pointer',
-              backdropFilter: 'blur(8px)',
-            }}
-          >
-            Laporan PDF
-          </button>
+        {isAdmin && (
+          <>
+            <button
+              type="button"
+              onClick={openSearch}
+              title="Pencarian Cepat Lintas Modul (Ctrl+K)"
+              style={{
+                border: '1px solid rgba(148,163,184,0.38)',
+                background: 'rgba(15,23,42,0.78)',
+                color: '#f8fafc',
+                borderRadius: 999,
+                padding: '5px 11px',
+                fontSize: 11.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+                backdropFilter: 'blur(8px)',
+              }}
+            >
+              Cari Cepat
+            </button>
+            <button
+              type="button"
+              onClick={() => setBmsOpen(true)}
+              title="Pantau Live BMS EcoStruxure — Semua Sistem (Read-Only)"
+              style={{
+                border: '1px solid rgba(14,165,233,0.5)',
+                background: 'rgba(12,74,110,0.88)',
+                color: '#e0f2fe',
+                borderRadius: 999,
+                padding: '5px 11px',
+                fontSize: 11.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+                backdropFilter: 'blur(8px)',
+              }}
+            >
+              ● Live BMS
+            </button>
+            <button
+              type="button"
+              onClick={() => setEnergyToolsOpen(true)}
+              title="Kalkulator IKE Gedung (SNI / Permen ESDM 13/2012 & PP 33/2023), ROI PLTS Atap & Emisi Karbon PROPER"
+              style={{
+                border: '1px solid rgba(245,158,11,0.55)',
+                background: 'rgba(120,53,15,0.88)',
+                color: '#fef3c7',
+                borderRadius: 999,
+                padding: '5px 11px',
+                fontSize: 11.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+                backdropFilter: 'blur(8px)',
+              }}
+            >
+              ⚡ Tools IKE • SNI
+            </button>
+            {loggedIn && (
+              <button
+                type="button"
+                onClick={openReport}
+                title="Ringkasan Laporan Bulanan Manajemen (Siap Cetak / PDF)"
+                style={{
+                  border: '1px solid rgba(16,185,129,0.45)',
+                  background: 'rgba(6,78,59,0.85)',
+                  color: '#ecfdf5',
+                  borderRadius: 999,
+                  padding: '5px 11px',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  backdropFilter: 'blur(8px)',
+                }}
+              >
+                Laporan PDF
+              </button>
+            )}
+          </>
         )}
       </div>
+      )}
 
       {searchOpen && (
         <div className="fms-ops-backdrop" role="dialog" aria-modal="true" aria-label="Pencarian Cepat FMS">

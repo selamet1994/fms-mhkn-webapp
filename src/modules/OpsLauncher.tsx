@@ -440,6 +440,7 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
       <QuickToolsOverlay
         tvMode={tvMode}
         loggedIn={sessionInfo.loggedIn}
+        isAdmin={visible}
         userName={sessionInfo.displayName}
       />
     </>
