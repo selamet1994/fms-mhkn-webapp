@@ -115,7 +115,9 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
   // --- Tab 1: IKE GEDUNG (SNI) ---
   const [buildingType, setBuildingType] = useState<string>('rumah_sakit');
   const [areaM2, setAreaM2] = useState<string>('12000');
-  const [useMonthly, setUseMonthly] = useState<boolean>(false);
+  const [ikePeriodMode, setIkePeriodMode] = useState<'monthly' | 'annual' | 'twelve'>('monthly');
+  const [selectedMonthIdx, setSelectedMonthIdx] = useState<number>(() => new Date().getMonth());
+  const [singleMonthKwh, setSingleMonthKwh] = useState<string>('250000');
   const [monthlyKwh, setMonthlyKwh] = useState<string[]>(Array(12).fill('250000'));
   const [annualKwh, setAnnualKwh] = useState<string>('3000000');
   const [ikeTarif, setIkeTarif] = useState<string>('1444.7');
@@ -138,12 +140,24 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
   const ikeCalc = useMemo(() => {
     const std = IKE_STANDARDS[buildingType] || IKE_STANDARDS.rumah_sakit;
     const luas = Math.max(0, Number(areaM2.replace(',', '.')) || 0);
-    const totalKwh = useMonthly
-      ? monthlyKwh.reduce((acc, v) => acc + Math.max(0, Number(v.replace(',', '.')) || 0), 0)
-      : Math.max(0, Number(annualKwh.replace(',', '.')) || 0);
+    const isMonthlyMode = ikePeriodMode === 'monthly';
+    const monthKwhVal = Math.max(0, Number(singleMonthKwh.replace(',', '.')) || 0);
+    const totalKwh = isMonthlyMode
+      ? monthKwhVal * 12
+      : ikePeriodMode === 'twelve'
+        ? monthlyKwh.reduce((acc, v) => acc + Math.max(0, Number(v.replace(',', '.')) || 0), 0)
+        : Math.max(0, Number(annualKwh.replace(',', '.')) || 0);
+    const displayKwh = isMonthlyMode ? monthKwhVal : totalKwh;
     const tarif = Math.max(0, Number(ikeTarif.replace(',', '.')) || 1444.7);
     const ikeYear = luas > 0 ? totalKwh / luas : 0;
     const ikeMonth = ikeYear / 12;
+
+    const stdMonth = {
+      sangatEfisien: std.sangatEfisien / 12,
+      efisien: std.efisien / 12,
+      cukupEfisien: std.cukupEfisien / 12,
+      agakBoros: std.agakBoros / 12,
+    };
 
     let kategori = 'Sangat Efisien';
     let color = '#059669';
@@ -172,18 +186,24 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
     }
 
     const annualCostRp = totalKwh * tarif;
-    const targetKwh = luas * std.efisien;
-    const savingKwh = Math.max(0, totalKwh - targetKwh);
-    const savingRp = savingKwh * tarif;
-    // 1 TOE ≈ 11.630 kWh; PP 33/2023 mandatory energy management threshold for buildings = 500 TOE/year
+    const monthlyCostRp = annualCostRp / 12;
+    const targetKwhYear = luas * std.efisien;
+    const savingKwhYear = Math.max(0, totalKwh - targetKwhYear);
+    const savingRpYear = savingKwhYear * tarif;
+    const savingKwhMonth = savingKwhYear / 12;
+    const savingRpMonth = savingRpYear / 12;
     const toeYear = totalKwh / 11630;
     const wajibManajemenEnergi = toeYear >= 500;
     const gaugePct = Math.max(4, Math.min(100, (ikeYear / (std.agakBoros * 1.2)) * 100));
 
     return {
       std,
+      stdMonth,
+      isMonthlyMode,
+      monthLabel: MONTHS_ID[selectedMonthIdx] || 'Bulan Ini',
       luas,
       totalKwh,
+      displayKwh,
       tarif,
       ikeYear,
       ikeMonth,
@@ -192,13 +212,16 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
       bg,
       properNote,
       annualCostRp,
-      savingKwh,
-      savingRp,
+      monthlyCostRp,
+      savingKwh: savingKwhYear,
+      savingRp: savingRpYear,
+      savingKwhMonth,
+      savingRpMonth,
       toeYear,
       wajibManajemenEnergi,
       gaugePct,
     };
-  }, [buildingType, areaM2, useMonthly, monthlyKwh, annualKwh, ikeTarif]);
+  }, [buildingType, areaM2, ikePeriodMode, selectedMonthIdx, singleMonthKwh, monthlyKwh, annualKwh, ikeTarif]);
 
   // === PLTS ROI Calculation ===
   const pltsCalc = useMemo(() => {
@@ -284,8 +307,12 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
       const logs = Array.isArray(snap?.kwhLogs) ? snap.kwhLogs : [];
       const sum = logs.reduce((acc, r) => acc + (Number(r.pemakaian ?? r.selisih ?? 0) || 0), 0);
       if (sum > 0) {
-        setUseMonthly(false);
-        setAnnualKwh(String(Math.round(sum * 12)));
+        if (ikePeriodMode === 'monthly') {
+          setSingleMonthKwh(String(Math.round(sum)));
+        } else {
+          setIkePeriodMode('annual');
+          setAnnualKwh(String(Math.round(sum * 12)));
+        }
       }
     } catch {
       // ignore
@@ -294,17 +321,25 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
 
   const handleExportWord = () => {
     if (tab === 'ike') {
+      const periodeTxt = ikeCalc.isMonthlyMode
+        ? `Bulanan (${ikeCalc.monthLabel} ${new Date().getFullYear()})`
+        : ikePeriodMode === 'twelve'
+          ? 'Tahunan (Rincian 12 Bulan)'
+          : 'Tahunan';
       downloadWordReport(
-        'LAPORAN AUDIT IKE GEDUNG (SNI / PERMEN ESDM 13/2012 & PP 33/2023)',
-        `Audit_IKE_Gedung_${new Date().toISOString().slice(0, 10)}.doc`,
+        `LAPORAN AUDIT IKE GEDUNG ${ikeCalc.isMonthlyMode ? 'BULANAN' : 'TAHUNAN'} (SNI / PERMEN ESDM 13/2012 & PP 33/2023)`,
+        `Audit_IKE_${ikeCalc.isMonthlyMode ? `Bulan_${ikeCalc.monthLabel}` : 'Tahunan'}_${new Date().toISOString().slice(0, 10)}.doc`,
         `<table>
-          <tr><th width="42%">Jenis Gedung (SNI)</th><td>${ikeCalc.std.label}</td></tr>
+          <tr><th width="42%">Periode Perhitungan</th><td><strong>${periodeTxt}</strong></td></tr>
+          <tr><th>Jenis Gedung (SNI)</th><td>${ikeCalc.std.label}</td></tr>
           <tr><th>Luas Bangunan</th><td>${fmtNum(ikeCalc.luas, 0)} m²</td></tr>
-          <tr><th>Total Konsumsi Listrik Tahunan</th><td>${fmtNum(ikeCalc.totalKwh, 0)} kWh/tahun (${fmtNum(ikeCalc.toeYear, 1)} TOE/tahun)</td></tr>
-          <tr><th>Nilai IKE Tahunan</th><td><strong>${fmtNum(ikeCalc.ikeYear, 2)} kWh/m²/tahun</strong> (${fmtNum(ikeCalc.ikeMonth, 2)} kWh/m²/bulan)</td></tr>
+          ${ikeCalc.isMonthlyMode ? `<tr><th>Konsumsi Listrik Bulan ${ikeCalc.monthLabel}</th><td>${fmtNum(ikeCalc.displayKwh, 0)} kWh/bulan</td></tr>` : ''}
+          <tr><th>${ikeCalc.isMonthlyMode ? 'Proyeksi Konsumsi Tahunan (×12)' : 'Total Konsumsi Listrik Tahunan'}</th><td>${fmtNum(ikeCalc.totalKwh, 0)} kWh/tahun (${fmtNum(ikeCalc.toeYear, 1)} TOE/tahun)</td></tr>
+          <tr><th>Nilai IKE Bulanan</th><td><strong>${fmtNum(ikeCalc.ikeMonth, 2)} kWh/m²/bulan</strong> (Batas Efisien: ≤ ${fmtNum(ikeCalc.stdMonth.efisien, 1)})</td></tr>
+          <tr><th>${ikeCalc.isMonthlyMode ? 'Proyeksi IKE Tahunan' : 'Nilai IKE Tahunan'}</th><td><strong>${fmtNum(ikeCalc.ikeYear, 2)} kWh/m²/tahun</strong> (Batas Efisien: ≤ ${ikeCalc.std.efisien})</td></tr>
           <tr><th>Kategori Efisiensi (Permen ESDM 13/2012)</th><td><strong>${ikeCalc.kategori}</strong></td></tr>
-          <tr><th>Estimasi Biaya Listrik Tahunan</th><td>${fmtRp(ikeCalc.annualCostRp)}</td></tr>
-          <tr><th>Potensi Penghematan ke Batas Efisien (${ikeCalc.std.efisien} kWh/m²/thn)</th><td>${fmtNum(ikeCalc.savingKwh, 0)} kWh/thn (${fmtRp(ikeCalc.savingRp)}/thn)</td></tr>
+          <tr><th>Estimasi Biaya Listrik</th><td>${fmtRp(ikeCalc.monthlyCostRp)}/bulan (${fmtRp(ikeCalc.annualCostRp)}/tahun)</td></tr>
+          <tr><th>Potensi Penghematan ke Batas Efisien</th><td>${fmtRp(ikeCalc.savingRpMonth)}/bulan (${fmtRp(ikeCalc.savingRp)}/tahun)</td></tr>
           <tr><th>Status PP 33/2023 (Batas ≥ 500 TOE/thn)</th><td>${ikeCalc.wajibManajemenEnergi ? 'WAJIB Manajemen Energi & Audit Berkala' : 'Di bawah ambang wajib 500 TOE/thn (Disarankan sukarela)'}</td></tr>
           <tr><th>Catatan PROPER KLHK</th><td>${ikeCalc.properNote}</td></tr>
         </table>`
@@ -343,7 +378,9 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
   const handleShareWa = () => {
     let text = '';
     if (tab === 'ike') {
-      text = `*AUDIT IKE GEDUNG (SNI) — FMS MHKN*\n• Jenis Gedung: ${ikeCalc.std.label}\n• Luas: ${fmtNum(ikeCalc.luas, 0)} m²\n• Total kWh/thn: ${fmtNum(ikeCalc.totalKwh, 0)} kWh (${fmtNum(ikeCalc.toeYear, 1)} TOE)\n• *IKE: ${fmtNum(ikeCalc.ikeYear, 2)} kWh/m²/tahun*\n• *Kategori: ${ikeCalc.kategori}*\n• Est. Biaya/thn: ${fmtRp(ikeCalc.annualCostRp)}\n• Potensi Hemat: ${fmtRp(ikeCalc.savingRp)}/thn`;
+      text = ikeCalc.isMonthlyMode
+        ? `*AUDIT IKE GEDUNG BULANAN (${ikeCalc.monthLabel}) — FMS MHKN*\n• Jenis Gedung: ${ikeCalc.std.label}\n• Luas: ${fmtNum(ikeCalc.luas, 0)} m²\n• Pemakaian ${ikeCalc.monthLabel}: ${fmtNum(ikeCalc.displayKwh, 0)} kWh\n• *IKE Bulanan: ${fmtNum(ikeCalc.ikeMonth, 2)} kWh/m²/bulan*\n• Proyeksi Tahunan: ${fmtNum(ikeCalc.ikeYear, 2)} kWh/m²/tahun\n• *Kategori: ${ikeCalc.kategori}*\n• Est. Biaya ${ikeCalc.monthLabel}: ${fmtRp(ikeCalc.monthlyCostRp)}\n• Potensi Hemat: ${fmtRp(ikeCalc.savingRpMonth)}/bulan`
+        : `*AUDIT IKE GEDUNG TAHUNAN (SNI) — FMS MHKN*\n• Jenis Gedung: ${ikeCalc.std.label}\n• Luas: ${fmtNum(ikeCalc.luas, 0)} m²\n• Total kWh/thn: ${fmtNum(ikeCalc.totalKwh, 0)} kWh (${fmtNum(ikeCalc.toeYear, 1)} TOE)\n• *IKE: ${fmtNum(ikeCalc.ikeYear, 2)} kWh/m²/tahun* (${fmtNum(ikeCalc.ikeMonth, 2)}/bln)\n• *Kategori: ${ikeCalc.kategori}*\n• Est. Biaya/thn: ${fmtRp(ikeCalc.annualCostRp)}\n• Potensi Hemat: ${fmtRp(ikeCalc.savingRp)}/thn`;
     } else if (tab === 'plts') {
       text = `*ANALISIS ROI PLTS ATAP — FMS MHKN*\n• Lokasi: ${pltsCalc.city.label}\n• Rekomendasi: *${fmtNum(pltsCalc.rekomendasiKwp, 2)} kWp*\n• Produksi: ${fmtNum(pltsCalc.annualProdKwh, 0)} kWh/thn\n• Hemat: ${fmtRp(pltsCalc.annualSavingRp)}/thn\n• Payback: *${fmtNum(pltsCalc.paybackYears, 1)} tahun*\n• CO₂ Avoided: ${fmtNum(pltsCalc.co2TonYear, 2)} ton/thn`;
     } else {
@@ -519,27 +556,79 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={useMonthly}
-                    onChange={(e) => setUseMonthly(e.target.checked)}
-                  />
-                  <span>Input 12 bulan (kWh/bulan)</span>
-                </label>
-                <button
-                  type="button"
-                  className="fms-btn-secondary"
-                  onClick={handlePullWebappKwh}
-                  style={{ padding: '3px 8px', fontSize: 11 }}
-                  title="Ambil estimasi tahunan dari catatan kWh di webapp"
-                >
-                  Tarik Data kWh Webapp
-                </button>
+              {/* Mode Periode: Bulanan / Tahunan / 12 Bulan */}
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <span className="fms-setup-label" style={{ marginBottom: 0 }}>
+                    PERIODE HITUNG
+                  </span>
+                  <button
+                    type="button"
+                    className="fms-btn-secondary"
+                    onClick={handlePullWebappKwh}
+                    style={{ padding: '2px 8px', fontSize: 10.5 }}
+                    title="Tarik total pemakaian kWh dari catatan webapp"
+                  >
+                    Tarik kWh Webapp
+                  </button>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>
+                  {(
+                    [
+                      { id: 'monthly', label: 'Bulanan' },
+                      { id: 'annual', label: 'Tahunan' },
+                      { id: 'twelve', label: '12 Bulan' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className={ikePeriodMode === m.id ? 'fms-btn-primary' : 'fms-btn-secondary'}
+                      onClick={() => setIkePeriodMode(m.id)}
+                      style={{ padding: '6px 8px', fontSize: 11.5 }}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {useMonthly ? (
+              {ikePeriodMode === 'monthly' ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: 8 }}>
+                  <div>
+                    <label className="fms-setup-label" htmlFor="ike-month-sel">
+                      BULAN
+                    </label>
+                    <select
+                      id="ike-month-sel"
+                      className="fms-setup-input"
+                      value={selectedMonthIdx}
+                      onChange={(e) => setSelectedMonthIdx(Number(e.target.value))}
+                      style={{ marginBottom: 0 }}
+                    >
+                      {MONTHS_ID.map((m, idx) => (
+                        <option key={m} value={idx}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="fms-setup-label" htmlFor="ike-kwh-month">
+                      TOTAL KWH BULAN {ikeCalc.monthLabel.toUpperCase()}
+                    </label>
+                    <input
+                      id="ike-kwh-month"
+                      type="number"
+                      min="0"
+                      className="fms-setup-input"
+                      value={singleMonthKwh}
+                      onChange={(e) => setSingleMonthKwh(e.target.value)}
+                      style={{ marginBottom: 0 }}
+                    />
+                  </div>
+                </div>
+              ) : ikePeriodMode === 'twelve' ? (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
                   {MONTHS_ID.map((m, idx) => (
                     <div key={m}>
@@ -601,13 +690,27 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <div>
-                  <div style={{ fontSize: 11, opacity: 0.7, fontWeight: 700 }}>INTENSITAS KONSUMSI ENERGI (IKE)</div>
+                  <div style={{ fontSize: 11, opacity: 0.7, fontWeight: 700 }}>
+                    {ikeCalc.isMonthlyMode
+                      ? `IKE BULAN ${ikeCalc.monthLabel.toUpperCase()} (PER BULAN)`
+                      : 'INTENSITAS KONSUMSI ENERGI (IKE TAHUNAN)'}
+                  </div>
                   <div style={{ fontSize: 28, fontWeight: 900, fontFamily: 'monospace', color: ikeCalc.color }}>
-                    {fmtNum(ikeCalc.ikeYear, 2)}{' '}
-                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>kWh/m²/tahun</span>
+                    {ikeCalc.isMonthlyMode ? fmtNum(ikeCalc.ikeMonth, 2) : fmtNum(ikeCalc.ikeYear, 2)}{' '}
+                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                      {ikeCalc.isMonthlyMode ? 'kWh/m²/bulan' : 'kWh/m²/tahun'}
+                    </span>
                   </div>
                   <div style={{ fontSize: 11.5, opacity: 0.75 }}>
-                    Rata-rata bulanan: <strong>{fmtNum(ikeCalc.ikeMonth, 2)} kWh/m²/bulan</strong>
+                    {ikeCalc.isMonthlyMode ? (
+                      <>
+                        Proyeksi tahunan (×12): <strong>{fmtNum(ikeCalc.ikeYear, 2)} kWh/m²/tahun</strong>
+                      </>
+                    ) : (
+                      <>
+                        Rata-rata bulanan: <strong>{fmtNum(ikeCalc.ikeMonth, 2)} kWh/m²/bulan</strong>
+                      </>
+                    )}
                   </div>
                 </div>
                 <span
@@ -650,28 +753,53 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
                   />
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, opacity: 0.7, marginTop: 4 }}>
-                  <span>Sangat Efisien (&lt;{ikeCalc.std.sangatEfisien})</span>
-                  <span>Efisien ({ikeCalc.std.efisien})</span>
-                  <span>Cukup ({ikeCalc.std.cukupEfisien})</span>
-                  <span>Boros (&gt;{ikeCalc.std.agakBoros})</span>
+                  {ikeCalc.isMonthlyMode ? (
+                    <>
+                      <span>Sangat Efisien (&lt;{fmtNum(ikeCalc.stdMonth.sangatEfisien, 1)}/bln)</span>
+                      <span>Efisien ({fmtNum(ikeCalc.stdMonth.efisien, 1)})</span>
+                      <span>Cukup ({fmtNum(ikeCalc.stdMonth.cukupEfisien, 1)})</span>
+                      <span>Boros (&gt;{fmtNum(ikeCalc.stdMonth.agakBoros, 1)})</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Sangat Efisien (&lt;{ikeCalc.std.sangatEfisien})</span>
+                      <span>Efisien ({ikeCalc.std.efisien})</span>
+                      <span>Cukup ({ikeCalc.std.cukupEfisien})</span>
+                      <span>Boros (&gt;{ikeCalc.std.agakBoros})</span>
+                    </>
+                  )}
                 </div>
               </div>
 
               <div className="fms-ops-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
                 <div className="fms-ops-box">
-                  <span className="fms-ops-kicker">Est. Biaya Listrik / Tahun</span>
-                  <strong>{fmtRp(ikeCalc.annualCostRp)}</strong>
-                  <small>{fmtNum(ikeCalc.totalKwh, 0)} kWh/tahun</small>
+                  <span className="fms-ops-kicker">
+                    {ikeCalc.isMonthlyMode ? `Est. Biaya Bulan ${ikeCalc.monthLabel}` : 'Est. Biaya Listrik / Tahun'}
+                  </span>
+                  <strong>{fmtRp(ikeCalc.isMonthlyMode ? ikeCalc.monthlyCostRp : ikeCalc.annualCostRp)}</strong>
+                  <small>
+                    {ikeCalc.isMonthlyMode
+                      ? `${fmtNum(ikeCalc.displayKwh, 0)} kWh/bln · Est. ${fmtRp(ikeCalc.annualCostRp)}/thn`
+                      : `${fmtNum(ikeCalc.totalKwh, 0)} kWh/thn · ${fmtRp(ikeCalc.monthlyCostRp)}/bln`}
+                  </small>
                 </div>
                 <div className="fms-ops-box">
-                  <span className="fms-ops-kicker">Potensi Hemat (Target Efisien)</span>
+                  <span className="fms-ops-kicker">
+                    {ikeCalc.isMonthlyMode ? 'Potensi Hemat / Bulan' : 'Potensi Hemat / Tahun'}
+                  </span>
                   <strong style={{ color: ikeCalc.savingRp > 0 ? '#059669' : 'inherit' }}>
-                    {ikeCalc.savingRp > 0 ? fmtRp(ikeCalc.savingRp) : 'Sudah Efisien ✓'}
+                    {ikeCalc.savingRp > 0
+                      ? fmtRp(ikeCalc.isMonthlyMode ? ikeCalc.savingRpMonth : ikeCalc.savingRp)
+                      : 'Sudah Efisien ✓'}
                   </strong>
                   <small>
                     {ikeCalc.savingKwh > 0
-                      ? `Hemat ${fmtNum(ikeCalc.savingKwh, 0)} kWh/thn`
-                      : `Target ≤ ${ikeCalc.std.efisien} kWh/m²/thn`}
+                      ? ikeCalc.isMonthlyMode
+                        ? `Hemat ${fmtNum(ikeCalc.savingKwhMonth, 0)} kWh/bln (${fmtRp(ikeCalc.savingRp)}/thn)`
+                        : `Hemat ${fmtNum(ikeCalc.savingKwh, 0)} kWh/thn`
+                      : ikeCalc.isMonthlyMode
+                        ? `Target ≤ ${fmtNum(ikeCalc.stdMonth.efisien, 1)} kWh/m²/bln`
+                        : `Target ≤ ${ikeCalc.std.efisien} kWh/m²/thn`}
                   </small>
                 </div>
                 <div className="fms-ops-box">
