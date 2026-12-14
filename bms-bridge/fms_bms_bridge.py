@@ -382,6 +382,13 @@ class EwsClient:
                 if vid in discovered:
                     continue
                 full_path = f"{parent_path}/{vi['name']}".strip("/") if parent_path else vid
+                # Skip EBO internal server diagnostics (keep real field equipment)
+                if "/system/" in f"/{full_path.lower()}/" or re.search(
+                    r"(configdbsize|filedbsize|fbpengine|ipdnsaddress|ipaddress|ipgateway|ipsubnet|hostname|macaddress|datetime|localtime|utctime|timezone|uptime|buildnumber|watchdog|dayofweek)$",
+                    vi["name"],
+                    re.IGNORECASE,
+                ):
+                    continue
                 raw_unit = str(vi.get("unit", "") or "").strip()
                 clean_u = "" if raw_unit.lower() in ("none", "no-units", "null") else raw_unit
                 discovered[vid] = {
@@ -397,6 +404,10 @@ class EwsClient:
 
             for sc in sub_containers:
                 sc_id = sc["id"]
+                sc_name_low = str(sc.get("name", "")).strip().lower()
+                # Skip EBO internal System / Graphic / Trend Log folders to focus on real IO Bus & Modbus equipment
+                if sc_name_low in ("system", "graphic", "trend log", "trendlog", "backup and restore", "domains"):
+                    continue
                 if sc_id not in visited:
                     next_path = f"{parent_path}/{sc['name']}".strip("/") if parent_path else sc["name"]
                     if depth <= 2:
@@ -423,11 +434,10 @@ class EwsClient:
                 continue
             for el in root.iter():
                 if self._local(el.tag) == "ValueItem":
-                    vid = self._find_text(el, "Id")
-                    val = self._find_text(el, "Value")
-                    st = self._find_text(el, "State", "0")
+                    vid = self._find_text_ci(el, ("Id",))
+                    val = self._find_text_ci(el, ("Value",))
+                    st = self._find_text_ci(el, ("State",), "0")
                     if vid:
-                        # EWS State: 0=Good, 1=Uncertain, 2=Forced, 3=Offline, 4=Error
                         status_str = "OK" if st in ("0", "Good", "") else ("OFFLINE" if st == "3" else "CHECK")
                         out[vid] = (val, status_str)
         return out
@@ -445,27 +455,52 @@ class EwsClient:
         try:
             root = self._soap_call("GetAlarmEvents", body)
         except Exception as err:
-            log(f"  [info] GetAlarmEvents tidak aktif / dilewati: {err}")
+            log(f"  [info] GetAlarmEvents dilewati: {err}")
             return []
 
         alarms = []
         for el in root.iter():
             if self._local(el.tag) == "AlarmEvent":
-                state = self._find_text(el, "State", "ALARM")
-                # EWS alarm states: 0=Normal, 1=Active, 2=Acknowledged, 3=Reset
+                state = self._find_text_ci(el, ("State",), "ALARM")
                 if state in ("0", "Normal", "3", "Reset"):
                     continue
                 alarms.append({
-                    "id": self._find_text(el, "ID") or f"al_{len(alarms)}",
-                    "source": self._find_text(el, "SourceName") or self._find_text(el, "SourceID") or "BMS",
-                    "message": self._find_text(el, "Message") or "Alarm BMS aktif",
+                    "id": self._find_text_ci(el, ("ID", "Id")) or f"al_{len(alarms)}",
+                    "source": self._find_text_ci(el, ("SourceName", "SourceID")) or "BMS",
+                    "message": self._find_text_ci(el, ("Message",)) or "Alarm BMS aktif",
                     "state": "ACTIVE" if state == "1" else ("ACK" if state == "2" else state),
-                    "priority": int(self._find_text(el, "Priority", "0") or 0),
-                    "timestamp": self._find_text(el, "TimeStampOccurrence") or datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    "priority": int(self._find_text_ci(el, ("Priority",), "0") or 0),
+                    "timestamp": self._find_text_ci(el, ("TimeStampOccurrence",)) or datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 })
                 if len(alarms) >= max_alarms:
                     break
         return alarms
+
+
+def get_ews_servers(cfg: dict) -> list:
+    """Return list of EWS server targets (supports multi-DDC ewsServers or single ewsUrl)."""
+    servers = cfg.get("ewsServers")
+    if isinstance(servers, list) and servers:
+        out = []
+        for idx, srv in enumerate(servers):
+            if not isinstance(srv, dict) or not srv.get("url"):
+                continue
+            out.append({
+                "name": str(srv.get("name") or f"DDC_{idx+1}").strip(),
+                "url": str(srv["url"]).strip(),
+                "username": str(srv.get("username") or cfg.get("ewsUsername") or ""),
+                "password": str(srv.get("password") or cfg.get("ewsPassword") or ""),
+                "rootIds": srv.get("rootIds") or cfg.get("rootIds") or ["/"],
+            })
+        if out:
+            return out
+    return [{
+        "name": str(cfg.get("hostLabel") or "MHKN").strip(),
+        "url": str(cfg["ewsUrl"]).strip(),
+        "username": str(cfg["ewsUsername"]),
+        "password": str(cfg["ewsPassword"]),
+        "rootIds": cfg.get("rootIds") or ["/"],
+    }]
 
 
 def push_to_fms_webapp(gas_api_url: str, payload: dict, timeout: int = 30) -> dict:
@@ -510,25 +545,42 @@ def build_summary(points: list, alarms: list) -> dict:
 
 
 def run_discover(cfg: dict, points_path: str) -> None:
-    client = EwsClient(
-        cfg["ewsUrl"],
-        cfg["ewsUsername"],
-        cfg["ewsPassword"],
-        verify_ssl=bool(cfg.get("verifySsl", False)),
-    )
-    log(f"Menghubungi EBO EWS ({cfg['ewsUrl']})...")
-    ver = client.ping()
-    log(f"Koneksi EBO berhasil: {ver}")
-    root_ids = cfg.get("rootIds") or ["/"]
+    servers = get_ews_servers(cfg)
     max_pts = int(cfg.get("maxPoints", 2000))
-    log(f"Memindai seluruh sistem secara READ-ONLY (maks {max_pts} point)...")
-    points = client.discover_all_points(root_ids=root_ids, max_points=max_pts)
+    per_srv_cap = max(200, max_pts // max(1, len(servers)))
+    all_points = []
+
+    for srv in servers:
+        log(f"Menghubungi [{srv['name']}] ({srv['url']})...")
+        client = EwsClient(
+            srv["url"],
+            srv["username"],
+            srv["password"],
+            verify_ssl=bool(cfg.get("verifySsl", False)),
+        )
+        try:
+            ver = client.ping()
+            log(f"  Koneksi [{srv['name']}] berhasil: {ver}")
+            pts = client.discover_all_points(root_ids=srv["rootIds"], max_points=per_srv_cap)
+            for p in pts:
+                p["serverUrl"] = srv["url"]
+                p["serverName"] = srv["name"]
+                if not p.get("floor"):
+                    p["floor"] = extract_floor(srv["name"], p.get("path", ""))
+                if p.get("system") == "Lainnya":
+                    p["system"] = classify_system(f"{srv['name']} {p.get('path', '')}", p.get("name", ""))
+                all_points.append(p)
+            log(f"  [{srv['name']}] selesai: {len(pts)} point peralatan ditemukan.")
+        except Exception as err:
+            log(f"  [ERROR] [{srv['name']}]: {err}")
+
+    all_points = all_points[:max_pts]
     with open(points_path, "w", encoding="utf-8") as f:
-        json.dump(points, f, indent=2, ensure_ascii=False)
+        json.dump(all_points, f, indent=2, ensure_ascii=False)
     by_sys = {}
-    for p in points:
+    for p in all_points:
         by_sys[p["system"]] = by_sys.get(p["system"], 0) + 1
-    log(f"Selesai! Ditemukan {len(points)} point -> disimpan ke {points_path}")
+    log(f"TOTAL Selesai! Ditemukan {len(all_points)} point peralatan -> disimpan ke {points_path}")
     for k, v in sorted(by_sys.items()):
         log(f"  - {k}: {v} point")
 
@@ -540,44 +592,59 @@ def run_sync_once(cfg: dict, points_path: str) -> None:
     with open(points_path, "r", encoding="utf-8") as f:
         catalog = json.load(f)
     if not catalog:
-        log("Peringatan: daftar point kosong. Cek rootIds atau izin read-only akun EBO.")
+        log("Peringatan: daftar point kosong. Jalankan 1-scan-semua-point.bat dulu.")
         return
 
-    client = EwsClient(
-        cfg["ewsUrl"],
-        cfg["ewsUsername"],
-        cfg["ewsPassword"],
-        verify_ssl=bool(cfg.get("verifySsl", False)),
-    )
-    ids = [p["id"] for p in catalog]
-    vals = client.get_values(ids)
-    alarms = client.get_active_alarms()
+    servers_by_url = {s["url"]: s for s in get_ews_servers(cfg)}
+    default_srv = get_ews_servers(cfg)[0]
+
+    # Group points by serverUrl so each DDC is queried in batches
+    grouped = {}
+    for p in catalog:
+        u = p.get("serverUrl") or default_srv["url"]
+        grouped.setdefault(u, []).append(p)
 
     enriched = []
-    for p in catalog:
-        val, st = vals.get(p["id"], ("", "OFFLINE"))
-        enriched.append({
-            "id": p["id"],
-            "name": p["name"],
-            "path": p.get("path", ""),
-            "system": p.get("system", "Lainnya"),
-            "floor": p.get("floor", ""),
-            "value": val,
-            "unit": p.get("unit", ""),
-            "status": st,
-        })
+    all_alarms = []
+    for url, pts in grouped.items():
+        srv = servers_by_url.get(url, default_srv)
+        client = EwsClient(
+            url,
+            srv["username"],
+            srv["password"],
+            verify_ssl=bool(cfg.get("verifySsl", False)),
+        )
+        try:
+            vals = client.get_values([p["id"] for p in pts])
+            al = client.get_active_alarms(max_alarms=25)
+            all_alarms.extend(al)
+        except Exception as err:
+            log(f"  [warn] Gagal baca [{srv['name']}]: {err}")
+            vals = {}
+        for p in pts:
+            val, st = vals.get(p["id"], ("", "OFFLINE"))
+            enriched.append({
+                "id": f"{p.get('serverName', '')}:{p['id']}" if len(grouped) > 1 else p["id"],
+                "name": p["name"],
+                "path": p.get("path", ""),
+                "system": p.get("system", "Lainnya"),
+                "floor": p.get("floor", ""),
+                "value": val,
+                "unit": p.get("unit", ""),
+                "status": st,
+            })
 
     payload = {
         "token": cfg["bmsToken"],
         "host": cfg.get("hostLabel") or "MHKN-EBO-localhost",
-        "summary": build_summary(enriched, alarms),
+        "summary": build_summary(enriched, all_alarms),
         "points": enriched,
-        "alarms": alarms,
+        "alarms": all_alarms[:100],
     }
     res = push_to_fms_webapp(cfg["gasApiUrl"], payload)
     log(
         f"Terkirim ke Webapp FMS! {res.get('pointCount', len(enriched))} point, "
-        f"{res.get('alarmCount', len(alarms))} alarm aktif."
+        f"{res.get('alarmCount', len(all_alarms))} alarm aktif."
     )
 
 
