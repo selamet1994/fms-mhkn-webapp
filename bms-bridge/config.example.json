@@ -8,5 +8,5 @@
   "hostLabel": "MHKN-EBO-localhost",
   "rootIds": ["/"],
   "intervalSeconds": 120,
-  "maxPoints": 2000
+  "maxPoints": 20000
 }

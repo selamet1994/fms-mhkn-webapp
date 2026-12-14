@@ -11980,8 +11980,8 @@ function pushBmsTelemetry(payload) {
 
   var nowIso = new Date().toISOString();
   var host = String(obj.host || 'MHKN-EBO').trim().slice(0, 80);
-  var rawPoints = Array.isArray(obj.points) ? obj.points.slice(0, 2500) : [];
-  var rawAlarms = Array.isArray(obj.alarms) ? obj.alarms.slice(0, 100) : [];
+  var rawPoints = Array.isArray(obj.points) ? obj.points.slice(0, 20000) : [];
+  var rawAlarms = Array.isArray(obj.alarms) ? obj.alarms.slice(0, 500) : [];
 
   var points = [];
   var sysCounts = {};

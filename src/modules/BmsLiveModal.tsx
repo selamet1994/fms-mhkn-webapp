@@ -608,6 +608,7 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
   const [viewMode, setViewMode] = useState<'cards' | 'lift' | 'table'>('cards');
   const [essentialOnly, setEssentialOnly] = useState(true);
   const [hideOffline, setHideOffline] = useState(true);
+  const [showAllTable, setShowAllTable] = useState(false);
 
   const fetchLive = useCallback(async () => {
     setLoading(true);
@@ -791,9 +792,9 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
         barColor: fmt.barColor,
       });
     }
-    return Array.from(map.values())
-      .sort((a, b) => Number(b.hasAlarm) - Number(a.hasAlarm) || a.priority - b.priority || a.title.localeCompare(b.title))
-      .slice(0, 120);
+    return Array.from(map.values()).sort(
+      (a, b) => Number(b.hasAlarm) - Number(a.hasAlarm) || a.priority - b.priority || a.title.localeCompare(b.title)
+    );
   }, [visiblePoints]);
 
   if (!open) return null;
@@ -1432,15 +1433,16 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                     </tr>
                   </thead>
                   <tbody>
-                    {visiblePoints.slice(0, 300).map((pt) => {
+                    {visiblePoints.slice(0, showAllTable ? visiblePoints.length : 300).map((pt) => {
                       const isAl = /alarm|fault|trip|error/i.test(pt.status);
                       const unit = cleanUnit(pt.unit);
                       const { device, label } = deriveDeviceAndLabel(pt);
-                      const meta = SYSTEM_META[pt.system] || SYSTEM_META.Lainnya;
+                      const sysName = resolveSystem(pt);
+                      const meta = SYSTEM_META[sysName] || SYSTEM_META.Lainnya;
                       const fmt = formatValueAndGauge(label, pt.value, unit, meta.color);
                       return (
                         <tr key={pt.id} style={{ borderTop: '1px solid rgba(148,163,184,0.18)' }}>
-                          <td style={{ padding: '6px 8px', fontWeight: 600, whiteSpace: 'nowrap' }}>{pt.system}</td>
+                          <td style={{ padding: '6px 8px', fontWeight: 600, whiteSpace: 'nowrap' }}>{sysName}</td>
                           <td style={{ padding: '6px 8px' }}>
                             <div style={{ fontWeight: 700 }}>{translateDeviceId(device)}</div>
                             <div style={{ fontSize: 11, opacity: 0.75 }}>{translateLabelId(label)}</div>
@@ -1478,6 +1480,20 @@ export const BmsLiveModal: React.FC<BmsLiveModalProps> = ({ open, onClose }) => 
                     })}
                   </tbody>
                 </table>
+                {visiblePoints.length > 300 && (
+                  <div style={{ padding: '8px 10px', textAlign: 'center', borderTop: '1px solid rgba(148,163,184,0.22)' }}>
+                    <button
+                      type="button"
+                      className="fms-btn-secondary"
+                      onClick={() => setShowAllTable((v) => !v)}
+                      style={{ padding: '4px 12px', fontSize: 11.5 }}
+                    >
+                      {showAllTable
+                        ? 'Ringkas ke 300 baris pertama'
+                        : `Tampilkan Semua (${visiblePoints.length.toLocaleString('id-ID')} data)`}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </>

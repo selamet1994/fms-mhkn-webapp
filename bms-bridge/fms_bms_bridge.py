@@ -336,11 +336,12 @@ class EwsClient:
             log(f"  [DEBUG XML] {raw_xml[:900]}")
         return containers, value_items
 
-    def discover_all_points(self, root_ids: list, max_points: int = 2000, max_depth: int = 10) -> list:
-        """Breadth-first traversal of EBO System Tree (read-only)."""
+    def discover_all_points(self, root_ids: list, max_points: int = 20000, max_depth: int = 16) -> list:
+        """Breadth-first traversal of EBO System Tree (read-only). Set max_points<=0 for unlimited."""
         visited = set()
         queue = []
         discovered = {}
+        unlimited = max_points <= 0
 
         # If default ["/"] or empty, query EWS v1.2 root first (<Id></Id>)
         if not root_ids or root_ids == ["/"]:
@@ -368,7 +369,7 @@ class EwsClient:
         else:
             queue = [(rid, "", 0) for rid in root_ids]
 
-        while queue and len(discovered) < max_points:
+        while queue and (unlimited or len(discovered) < max_points):
             cid, parent_path, depth = queue.pop(0)
             if cid in visited or depth > max_depth:
                 continue
@@ -401,7 +402,7 @@ class EwsClient:
                     "system": classify_system(full_path, vi["name"]),
                     "floor": extract_floor(full_path, vi["name"]),
                 }
-                if len(discovered) >= max_points:
+                if not unlimited and len(discovered) >= max_points:
                     break
 
             for sc in sub_containers:
@@ -505,7 +506,7 @@ def get_ews_servers(cfg: dict) -> list:
     }]
 
 
-def push_to_fms_webapp(gas_api_url: str, payload: dict, timeout: int = 30) -> dict:
+def push_to_fms_webapp(gas_api_url: str, payload: dict, timeout: int = 90) -> dict:
     rpc_body = json.dumps({"rpc": True, "fn": "pushBmsTelemetry", "args": [payload]}).encode("utf-8")
     req = urllib.request.Request(
         gas_api_url,
@@ -548,11 +549,16 @@ def build_summary(points: list, alarms: list) -> dict:
 
 def run_discover(cfg: dict, points_path: str) -> None:
     servers = get_ews_servers(cfg)
-    max_pts = int(cfg.get("maxPoints", 2000))
-    per_srv_cap = max(200, max_pts // max(1, len(servers)))
+    raw_max = cfg.get("maxPoints", 20000)
+    max_pts = int(raw_max) if raw_max is not None else 20000
+    max_depth = int(cfg.get("maxDepth", 16))
+    unlimited = max_pts <= 0
     all_points = []
 
     for srv in servers:
+        remaining = 0 if unlimited else max(0, max_pts - len(all_points))
+        if not unlimited and remaining == 0:
+            break
         log(f"Menghubungi [{srv['name']}] ({srv['url']})...")
         client = EwsClient(
             srv["url"],
@@ -563,7 +569,7 @@ def run_discover(cfg: dict, points_path: str) -> None:
         try:
             ver = client.ping()
             log(f"  Koneksi [{srv['name']}] berhasil: {ver}")
-            pts = client.discover_all_points(root_ids=srv["rootIds"], max_points=per_srv_cap)
+            pts = client.discover_all_points(root_ids=srv["rootIds"], max_points=remaining, max_depth=max_depth)
             for p in pts:
                 p["serverUrl"] = srv["url"]
                 p["serverName"] = srv["name"]
@@ -576,7 +582,8 @@ def run_discover(cfg: dict, points_path: str) -> None:
         except Exception as err:
             log(f"  [ERROR] [{srv['name']}]: {err}")
 
-    all_points = all_points[:max_pts]
+    if not unlimited:
+        all_points = all_points[:max_pts]
     with open(points_path, "w", encoding="utf-8") as f:
         json.dump(all_points, f, indent=2, ensure_ascii=False)
     by_sys = {}
@@ -618,7 +625,7 @@ def run_sync_once(cfg: dict, points_path: str) -> None:
         )
         try:
             vals = client.get_values([p["id"] for p in pts])
-            al = client.get_active_alarms(max_alarms=25)
+            al = client.get_active_alarms(max_alarms=200)
             all_alarms.extend(al)
         except Exception as err:
             log(f"  [warn] Gagal baca [{srv['name']}]: {err}")
@@ -641,7 +648,7 @@ def run_sync_once(cfg: dict, points_path: str) -> None:
         "host": cfg.get("hostLabel") or "MHKN-EBO-localhost",
         "summary": build_summary(enriched, all_alarms),
         "points": enriched,
-        "alarms": all_alarms[:100],
+        "alarms": all_alarms[:500],
     }
     res = push_to_fms_webapp(cfg["gasApiUrl"], payload)
     log(
