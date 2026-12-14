@@ -232,11 +232,12 @@ class EwsClient:
             "</s:Envelope>"
         ).encode("utf-8")
 
-        try:
-            if not self._digest and not self._basic:
-                self._prime_auth(parsed, path)
+        last_err = None
+        for attempt in range(3):
+            try:
+                if not self._digest and not self._basic:
+                    self._prime_auth(parsed, path)
 
-            for attempt in range(2):
                 headers = {
                     "Host": parsed.netloc,
                     "Content-Type": "text/xml; charset=utf-8",
@@ -258,19 +259,28 @@ class EwsClient:
                 finally:
                     conn.close()
 
-                if code == 401 and www and attempt == 0:
-                    self._parse_www_auth(www)
-                    continue
                 if code == 401:
-                    return self._soap_call_curl(action, envelope)
+                    self._digest = None
+                    if www:
+                        self._parse_www_auth(www)
+                    else:
+                        self._prime_auth(parsed, path)
+                    time.sleep(0.25 * (attempt + 1))
+                    continue
                 if code < 200 or code >= 300:
                     txt = raw.decode("utf-8", errors="ignore")[:300]
                     raise RuntimeError(f"EWS HTTP {code} pada {action}: {txt}")
                 return ET.fromstring(raw)
-        except (ConnectionResetError, OSError):
-            return self._soap_call_curl(action, envelope)
+            except (ConnectionResetError, OSError) as err:
+                last_err = err
+                self._digest = None
+                time.sleep(0.35 * (attempt + 1))
+                continue
 
-        return self._soap_call_curl(action, envelope)
+        try:
+            return self._soap_call_curl(action, envelope)
+        except Exception as curl_err:
+            raise RuntimeError(f"{curl_err} (http retry: {last_err})")
 
     @staticmethod
     def _local(tag: str) -> str:
@@ -419,10 +429,11 @@ class EwsClient:
 
         return list(discovered.values())
 
-    def get_values(self, point_ids: list, batch_size: int = 120) -> dict:
+    def get_values(self, point_ids: list, batch_size: int = 80) -> dict:
         """Batch-read values via EWS GetValues (read-only). Returns {id: (value, state)}."""
         out = {}
-        for i in range(0, len(point_ids), batch_size):
+        total = len(point_ids)
+        for i in range(0, total, batch_size):
             chunk = point_ids[i : i + batch_size]
             id_xml = "".join(f"<Id>{escape(str(pid))}</Id>" for pid in chunk)
             body = (
@@ -443,6 +454,9 @@ class EwsClient:
                     if vid:
                         status_str = "OK" if st in ("0", "Good", "") else ("OFFLINE" if st == "3" else "CHECK")
                         out[vid] = (val, status_str)
+            if total > batch_size and (i + batch_size) % 400 < batch_size:
+                log(f"  ... membaca {min(i + batch_size, total)}/{total} point")
+            time.sleep(0.05)
         return out
 
     def get_active_alarms(self, max_alarms: int = 50) -> list:
