@@ -12089,9 +12089,13 @@ function pushBmsTelemetry(payload) {
 }
 
 function getBmsTelemetry() {
+  var session = resolveReadSession_();
+  if (!session && !(!__isHttpCall_ && isScriptOwnerInteractiveRun_())) {
+    throw new Error('Akses Ditolak: Silakan login terlebih dahulu untuk melihat data BMS.');
+  }
   var props = PropertiesService.getScriptProperties();
   var configured = Boolean(String(props.getProperty(BMS_BRIDGE_TOKEN_PROP_) || '').trim());
-  var eboWebUrl = String(props.getProperty('BMS_EBO_WEB_URL') || '').trim();
+  var eboWebUrl = session && session.role === 'TAMU' ? '' : String(props.getProperty('BMS_EBO_WEB_URL') || '').trim();
   var snapshot = null;
   try {
     var cached = CacheService.getScriptCache().get(BMS_SNAPSHOT_CACHE_KEY_);
