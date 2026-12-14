@@ -5712,7 +5712,7 @@ function ocrMeterWithGemini(payload, actorRole) {
         {
           parts: [
             {
-              text: 'Read the electricity meter reading (kWh or MWh) from this photo. Respond ONLY in strict JSON: {"reading": number, "unit": "kWh"|"MWh", "confidence": number, "notes": "short Indonesian note"}. If unreadable return {"reading": null, "unit": "kWh", "confidence": 0, "notes": "Tidak terbaca"}.'
+              text: 'Read ONLY the cumulative energy meter reading (such as "E Del", "E_Del", "Energy Delivered", "Import", or total active energy in kWh, MWh, or GWh) from this power meter photo. IGNORE voltage (Vavg, V), current (Iavg, A), frequency (Hz), power factor (PF), and instantaneous power (Ptot, kW, kVA, kVAR). On multi-line digital meters like Schneider Electric EasyLogic PM2200, read the "E Del" line with exact decimal digits (for example "E Del 14.289 GWh" -> reading: 14.289, unit: "GWh"). Respond ONLY in strict JSON: {"reading": number, "unit": "kWh"|"MWh"|"GWh", "rawText": "exact label+value+unit from display", "confidence": number, "notes": "short Indonesian note"}. If unreadable return {"reading": null, "unit": "kWh", "rawText": "", "confidence": 0, "notes": "Tidak terbaca"}.'
             },
             {
               inline_data: { mime_type: mimeType, data: b64Data }
@@ -5749,6 +5749,14 @@ function ocrMeterWithGemini(payload, actorRole) {
         }
         var cleanJson = String(textOut || '{}').trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '').trim();
         var data = JSON.parse(cleanJson || '{}');
+        if (typeof data.reading === 'string') {
+          var numVal = Number(data.reading.replace(/\s/g, '').replace(',', '.'));
+          if (isFinite(numVal)) data.reading = numVal;
+        }
+        if (data.unit) {
+          var uNorm = String(data.unit).trim().toLowerCase();
+          data.unit = uNorm === 'gwh' ? 'GWh' : uNorm === 'mwh' ? 'MWh' : 'kWh';
+        }
         return { success: typeof data.reading === 'number' && isFinite(data.reading), model: modelName, data: data };
       }
       if (code === 400 || code === 401 || code === 403) {
