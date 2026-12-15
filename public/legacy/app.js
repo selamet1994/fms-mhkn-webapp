@@ -467,7 +467,7 @@ _fmsSolarTank=({percent:e,liters:t,capacity:n=5e3})=>{
   ]})
 };
 _fmsChillerCard=({records:e=[],month:t=``,onOpenChecklist:n})=>{
-  let [hov,setHov]=(0,zd.useState)(null);
+  let [hov,setHov]=(0,zd.useState)(null),[mode,setMode]=(0,zd.useState)(`table`);
   let D=(0,zd.useMemo)(()=>{
     let now=new Date(),pad=x=>String(x).padStart(2,`0`),
     ym=/^\d{4}-\d{2}/.test(String(t))?String(t).slice(0,7):`${now.getFullYear()}-${pad(now.getMonth()+1)}`,
@@ -478,13 +478,13 @@ _fmsChillerCard=({records:e=[],month:t=``,onOpenChecklist:n})=>{
     raw=(Array.isArray(e)?e:[]).filter(r=>r&&!r.isExample&&String(r.kategori||``).toUpperCase()===`CHILLER`&&r.tanggal),
     inM=raw.filter(r=>String(r.tanggal).startsWith(ym)),
     days=[];
-    for(let d=1;d<=dim;d++)days.push({d,fullDate:`${ym}-${pad(d)}`,label:`${pad(d)}/${pad(M)}`,P:0,S:0,Ml:0,value:0,rp:0,future:d>last});
+    for(let d=1;d<=dim;d++)days.push({d,fullDate:`${ym}-${pad(d)}`,label:`${pad(d)}/${pad(M)}`,P:0,S:0,Ml:0,pBy:``,sBy:``,mBy:``,value:0,rp:0,future:d>last});
     let rank=x=>{let q=String(x||``).toLowerCase();return q.includes(`pagi`)||q.includes(`harian`)?0:q.includes(`siang`)?1:2},
     sorted=inM.slice().sort((a,b)=>String(a.tanggal).slice(0,10).localeCompare(String(b.tanggal).slice(0,10))||rank(a.shift)-rank(b.shift)),prevStand=NaN;
     for(let r of sorted){
       let d=Number(String(r.tanggal).slice(8,10));if(!(d>=1&&d<=dim))continue;
-      let o=days[d-1],k=rank(r.shift),det=r.detail||{};
-      if(k===0)o.P++;else if(k===1)o.S++;else o.Ml++;
+      let o=days[d-1],k=rank(r.shift),det=r.detail||{},who=String(r.petugas||r.namaPetugas||``).trim();
+      if(k===0){o.P++;if(who&&!o.pBy)o.pBy=who;}else if(k===1){o.S++;if(who&&!o.sBy)o.sBy=who;}else{o.Ml++;if(who&&!o.mBy)o.mBy=who;}
       let dk=num(det.selisih_kwh),st=num(det.inc_kwh);
       if(!(dk>0)&&Number.isFinite(st)&&Number.isFinite(prevStand)&&st>prevStand)dk=st-prevStand;
       if(Number.isFinite(st)&&st>0)prevStand=st;
@@ -499,30 +499,70 @@ _fmsChillerCard=({records:e=[],month:t=``,onOpenChecklist:n})=>{
     usage=days.filter(x=>x.value>0),
     tk=usage.reduce((a,x)=>a+x.value,0),tr=days.reduce((a,x)=>a+x.rp,0),
     av=usage.length?tk/usage.length:0,sp=av>0?usage.filter(x=>x.value>av*1.2).length:0;
-    return{days,done,target,full,miss:past.length-full,pct:target?Math.round(done/target*100):0,entries:inM.length,usage,totKwh:Math.round(tk*100)/100,totRp:Math.round(tr),spikes:sp}
+    return{days,past,done,target,full,miss:past.length-full,pct:target?Math.round(done/target*100):0,entries:inM.length,usage,totKwh:Math.round(tk*100)/100,totRp:Math.round(tr),spikes:sp}
   },[e,t]);
   let C={P:`#f59e0b`,S:`#06b6d4`,Ml:`#6366f1`},H=96,
   pctCol=D.pct>=90?`#059669`:D.pct>=60?`#d97706`:`#e11d48`,
-  hd=hov!=null?D.days[hov]:null;
+  hd=hov!=null?D.days[hov]:null,
+  tblRows=D.days.filter(x=>!x.future||x.P+x.S+x.Ml>0).slice().reverse();
   return(0,Bd.jsxs)(`section`,{className:`bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col justify-between transition-colors`,children:[
     (0,Bd.jsxs)(`div`,{className:`flex flex-wrap items-start justify-between gap-2`,children:[
       (0,Bd.jsxs)(`div`,{className:`min-w-0`,children:[
-        (0,Bd.jsx)(`h2`,{className:`text-sm font-bold text-slate-900 dark:text-slate-100 font-display`,children:`Grafik Ceklis Chiller 3x Sehari`}),
+        (0,Bd.jsx)(`h2`,{className:`text-sm font-bold text-slate-900 dark:text-slate-100 font-display`,children:`Ceklis & Listrik Chiller 3x Sehari`}),
         (0,Bd.jsx)(`p`,{className:`text-xs text-slate-500 dark:text-slate-400`,children:`Kepatuhan shift Pagi · Siang · Malam per hari (target 3 ceklis/hari)`})
       ]}),
-      (0,Bd.jsx)(`span`,{className:`px-2.5 py-0.5 rounded-full border text-xs font-bold shrink-0 font-mono-tabular`,style:{color:pctCol,borderColor:pctCol+`55`,background:pctCol+`14`},children:`${D.done}/${D.target} shift · ${D.pct}%`})
+      (0,Bd.jsxs)(`div`,{className:`flex items-center gap-1.5 shrink-0`,children:[
+        (0,Bd.jsxs)(`div`,{className:`inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/70 text-[11px] font-semibold`,children:[
+          (0,Bd.jsx)(`button`,{type:`button`,onClick:()=>setMode(`table`),className:`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${mode===`table`?`bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm`:`text-slate-500 dark:text-slate-400`}`,children:`Tabel`}),
+          (0,Bd.jsx)(`button`,{type:`button`,onClick:()=>setMode(`chart`),className:`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${mode===`chart`?`bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm`:`text-slate-500 dark:text-slate-400`}`,children:`Grafik`})
+        ]}),
+        (0,Bd.jsx)(`span`,{className:`px-2.5 py-0.5 rounded-full border text-xs font-bold shrink-0 font-mono-tabular`,style:{color:pctCol,borderColor:pctCol+`55`,background:pctCol+`14`},children:`${D.done}/${D.target} shift · ${D.pct}%`})
+      ]})
     ]}),
     (0,Bd.jsx)(`div`,{className:`mt-3 grid grid-cols-3 gap-2 text-center`,children:[[D.full,`Hari lengkap 3/3`,`text-emerald-600`],[D.miss,`Hari kurang shift`,`text-rose-600`],[D.entries,`Total entri bulan ini`,`text-slate-800 dark:text-slate-100`]].map((k,i)=>(0,Bd.jsxs)(`div`,{className:`rounded-xl bg-slate-50 dark:bg-slate-800/60 py-1.5`,children:[(0,Bd.jsx)(`div`,{className:`text-sm font-extrabold font-mono-tabular ${k[2]}`,children:k[0]}),(0,Bd.jsx)(`div`,{className:`text-[10px] text-slate-500 dark:text-slate-400`,children:k[1]})]},i))}),
-    (0,Bd.jsxs)(`div`,{className:`mt-3 w-full overflow-x-auto`,children:[
-      (0,Bd.jsx)(`div`,{className:`flex items-end gap-[2px] min-w-[300px] border-t border-dashed border-emerald-400/70`,style:{height:H},role:`img`,"aria-label":`Grafik ceklis Chiller per shift per hari`,children:D.days.map((x,i)=>{
-        let segs=[[`P`,x.P],[`S`,x.S],[`Ml`,x.Ml]].filter(s=>s[1]>0);
-        return(0,Bd.jsx)(`div`,{className:`flex-1 h-full flex flex-col-reverse gap-[1px] cursor-pointer rounded-sm ${hov===i?`bg-slate-100 dark:bg-slate-800`:``}`,onMouseEnter:()=>setHov(i),onMouseLeave:()=>setHov(null),onClick:()=>setHov(hov===i?null:i),title:`${x.label}: Pagi ${x.P} · Siang ${x.S} · Malam ${x.Ml}`,children:x.future?(0,Bd.jsx)(`div`,{className:`w-full rounded-sm bg-slate-100 dark:bg-slate-800/60`,style:{height:3}}):segs.length===0?(0,Bd.jsx)(`div`,{className:`w-full rounded-sm bg-rose-300 dark:bg-rose-700`,style:{height:4}}):segs.map(s=>(0,Bd.jsx)(`div`,{className:`w-full rounded-[2px]`,style:{height:H/3-1,background:C[s[0]]}},s[0]))},x.d)
+    mode===`table`?(0,Bd.jsx)(`div`,{className:`mt-3 w-full overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-700/80`,style:{maxHeight:260,overflowY:`auto`},children:(0,Bd.jsxs)(`table`,{className:`w-full text-xs border-collapse`,children:[
+      (0,Bd.jsx)(`thead`,{className:`sticky top-0 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300`,children:(0,Bd.jsxs)(`tr`,{children:[
+        (0,Bd.jsx)(`th`,{className:`py-1.5 px-2 text-left font-bold`,children:`Tgl`}),
+        (0,Bd.jsx)(`th`,{className:`py-1.5 px-2 text-center font-bold`,children:`Pagi`}),
+        (0,Bd.jsx)(`th`,{className:`py-1.5 px-2 text-center font-bold`,children:`Siang`}),
+        (0,Bd.jsx)(`th`,{className:`py-1.5 px-2 text-center font-bold`,children:`Malam`}),
+        (0,Bd.jsx)(`th`,{className:`py-1.5 px-2 text-center font-bold`,children:`Status`}),
+        (0,Bd.jsx)(`th`,{className:`py-1.5 px-2 text-right font-bold`,children:`kWh`}),
+        (0,Bd.jsx)(`th`,{className:`py-1.5 px-2 text-right font-bold`,children:`Est. Biaya`})
+      ]})}),
+      (0,Bd.jsx)(`tbody`,{className:`divide-y divide-slate-100 dark:divide-slate-800`,children:tblRows.length===0?(0,Bd.jsx)(`tr`,{children:(0,Bd.jsx)(`td`,{colSpan:7,className:`py-4 text-center text-slate-400`,children:`Belum ada data ceklis Chiller bulan ini.`})}):tblRows.map(x=>{
+        let cnt=(x.P>0?1:0)+(x.S>0?1:0)+(x.Ml>0?1:0),
+        stCls=cnt===3?`bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300`:cnt>0?`bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300`:`bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300`,
+        stTxt=cnt===3?`3/3 Lengkap`:cnt>0?`${cnt}/3 Kurang`:`0/3 Kosong`,
+        cell=(c,who)=>c>0?(0,Bd.jsx)(`span`,{title:who||`Sudah diisi`,className:`inline-block px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-bold`,children:c>1?`✓×${c}`:`✓`}):(0,Bd.jsx)(`span`,{className:`text-rose-400 font-bold`,children:`—`});
+        return(0,Bd.jsxs)(`tr`,{className:`hover:bg-slate-50 dark:hover:bg-slate-800/50`,children:[
+          (0,Bd.jsx)(`td`,{className:`py-1.5 px-2 font-mono-tabular font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap`,children:x.label}),
+          (0,Bd.jsx)(`td`,{className:`py-1.5 px-2 text-center`,children:cell(x.P,x.pBy)}),
+          (0,Bd.jsx)(`td`,{className:`py-1.5 px-2 text-center`,children:cell(x.S,x.sBy)}),
+          (0,Bd.jsx)(`td`,{className:`py-1.5 px-2 text-center`,children:cell(x.Ml,x.mBy)}),
+          (0,Bd.jsx)(`td`,{className:`py-1.5 px-2 text-center whitespace-nowrap`,children:(0,Bd.jsx)(`span`,{className:`inline-block px-1.5 py-0.5 rounded-full text-[10px] font-bold ${stCls}`,children:stTxt})}),
+          (0,Bd.jsx)(`td`,{className:`py-1.5 px-2 text-right font-mono-tabular text-slate-700 dark:text-slate-200 whitespace-nowrap`,children:x.value>0?x.value.toLocaleString(`id-ID`):`-`}),
+          (0,Bd.jsx)(`td`,{className:`py-1.5 px-2 text-right font-mono-tabular text-slate-600 dark:text-slate-300 whitespace-nowrap`,children:x.rp>0?_fmsRpShort(x.rp):`-`})
+        ]},x.d)
       })}),
-      (0,Bd.jsxs)(`div`,{className:`flex justify-between text-[9px] text-slate-400 font-mono-tabular mt-0.5 min-w-[300px]`,children:[(0,Bd.jsx)(`span`,{children:`01`}),(0,Bd.jsx)(`span`,{children:String(Math.ceil(D.days.length/2)).padStart(2,`0`)}),(0,Bd.jsx)(`span`,{children:String(D.days.length)})]})
-    ]}),
-    (0,Bd.jsxs)(`div`,{className:`mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400`,children:[
-      (0,Bd.jsx)(`div`,{className:`flex flex-wrap items-center gap-2.5`,children:[[`P`,`Pagi`],[`S`,`Siang`],[`Ml`,`Malam`],[`X`,`Kosong`]].map(k=>(0,Bd.jsxs)(`span`,{className:`inline-flex items-center gap-1`,children:[(0,Bd.jsx)(`i`,{className:`inline-block w-2.5 rounded-sm`,style:{height:k[0]===`X`?4:10,background:C[k[0]]||`#fda4af`}}),k[1]]},k[0]))}),
-      (0,Bd.jsx)(`span`,{className:`font-mono-tabular font-semibold text-slate-700 dark:text-slate-200`,children:hd?`${hd.label}: P ${hd.P} · S ${hd.S} · M ${hd.Ml}${hd.value>0?` · ${hd.value.toLocaleString(`id-ID`)} kWh`:``}`:`Ketuk batang untuk detail`})
+      tblRows.length>0&&(0,Bd.jsx)(`tfoot`,{className:`sticky bottom-0 bg-slate-50 dark:bg-slate-800/90 border-t border-slate-200 dark:border-slate-700 font-bold text-slate-800 dark:text-slate-100`,children:(0,Bd.jsxs)(`tr`,{children:[
+        (0,Bd.jsx)(`td`,{colSpan:5,className:`py-1.5 px-2`,children:`Total Bulan Ini (${D.done}/${D.target} shift)`}),
+        (0,Bd.jsx)(`td`,{className:`py-1.5 px-2 text-right font-mono-tabular whitespace-nowrap`,children:D.totKwh>0?`${D.totKwh.toLocaleString(`id-ID`)} kWh`:`-`}),
+        (0,Bd.jsx)(`td`,{className:`py-1.5 px-2 text-right font-mono-tabular whitespace-nowrap`,children:_fmsRpShort(D.totRp)})
+      ]})})
+    ]})})
+    :(0,Bd.jsxs)(Bd.Fragment,{children:[
+      (0,Bd.jsxs)(`div`,{className:`mt-3 w-full overflow-x-auto`,children:[
+        (0,Bd.jsx)(`div`,{className:`flex items-end gap-[2px] min-w-[300px] border-t border-dashed border-emerald-400/70`,style:{height:H},role:`img`,"aria-label":`Grafik ceklis Chiller per shift per hari`,children:D.days.map((x,i)=>{
+          let segs=[[`P`,x.P],[`S`,x.S],[`Ml`,x.Ml]].filter(s=>s[1]>0);
+          return(0,Bd.jsx)(`div`,{className:`flex-1 h-full flex flex-col-reverse gap-[1px] cursor-pointer rounded-sm ${hov===i?`bg-slate-100 dark:bg-slate-800`:``}`,onMouseEnter:()=>setHov(i),onMouseLeave:()=>setHov(null),onClick:()=>setHov(hov===i?null:i),title:`${x.label}: Pagi ${x.P} · Siang ${x.S} · Malam ${x.Ml}`,children:x.future?(0,Bd.jsx)(`div`,{className:`w-full rounded-sm bg-slate-100 dark:bg-slate-800/60`,style:{height:3}}):segs.length===0?(0,Bd.jsx)(`div`,{className:`w-full rounded-sm bg-rose-300 dark:bg-rose-700`,style:{height:4}}):segs.map(s=>(0,Bd.jsx)(`div`,{className:`w-full rounded-[2px]`,style:{height:H/3-1,background:C[s[0]]}},s[0]))},x.d)
+        })}),
+        (0,Bd.jsxs)(`div`,{className:`flex justify-between text-[9px] text-slate-400 font-mono-tabular mt-0.5 min-w-[300px]`,children:[(0,Bd.jsx)(`span`,{children:`01`}),(0,Bd.jsx)(`span`,{children:String(Math.ceil(D.days.length/2)).padStart(2,`0`)}),(0,Bd.jsx)(`span`,{children:String(D.days.length)})]})
+      ]}),
+      (0,Bd.jsxs)(`div`,{className:`mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400`,children:[
+        (0,Bd.jsx)(`div`,{className:`flex flex-wrap items-center gap-2.5`,children:[[`P`,`Pagi`],[`S`,`Siang`],[`Ml`,`Malam`],[`X`,`Kosong`]].map(k=>(0,Bd.jsxs)(`span`,{className:`inline-flex items-center gap-1`,children:[(0,Bd.jsx)(`i`,{className:`inline-block w-2.5 rounded-sm`,style:{height:k[0]===`X`?4:10,background:C[k[0]]||`#fda4af`}}),k[1]]},k[0]))}),
+        (0,Bd.jsx)(`span`,{className:`font-mono-tabular font-semibold text-slate-700 dark:text-slate-200`,children:hd?`${hd.label}: P ${hd.P} · S ${hd.S} · M ${hd.Ml}${hd.value>0?` · ${hd.value.toLocaleString(`id-ID`)} kWh`:``}`:`Ketuk batang untuk detail`})
+      ]})
     ]}),
     D.usage.length>0&&(0,Bd.jsxs)(`div`,{className:`mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800`,children:[
       (0,Bd.jsxs)(`div`,{className:`flex items-center justify-between text-xs mb-1`,children:[(0,Bd.jsx)(`span`,{className:`font-semibold text-slate-700 dark:text-slate-200`,children:`Tren Listrik Chiller`}),(0,Bd.jsx)(`span`,{className:`font-mono-tabular ${D.spikes>0?`text-rose-600`:`text-cyan-700 dark:text-cyan-300`}`,children:D.spikes>0?`${D.spikes} lonjakan >20%`:`${D.totKwh.toLocaleString(`id-ID`)} kWh`})]}),
