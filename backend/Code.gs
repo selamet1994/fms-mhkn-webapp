@@ -1294,9 +1294,9 @@ function setupSheets_(force) {
     uSheet = ss.insertSheet(SHEET_USERS);
     var seedNow = new Date().toISOString();
     uSheet.appendRow(USER_HEADERS_);
-    uSheet.appendRow(['usr-admin-selamet', 'Selamet Efendi', '2408001', 'selamet', 'selamet123', 'admin', 'Kepala Unit FMS', 'Aktif', seedNow, 'HVAC', '']);
-    uSheet.appendRow(['usr-tech-hilman', 'Hilman Sholeh', '2408002', 'hilman', 'hilman123', 'user', 'Teknisi Elektrikal', 'Aktif', seedNow, 'ELECTRIKAL', '']);
-    uSheet.appendRow(['usr-tech-arief', 'Arief Suryanto', '2408003', 'arief', 'arief123', 'user', 'Teknisi Shift', 'Aktif', seedNow, 'SHIFT', '']);
+    uSheet.appendRow(['usr-admin-selamet', 'Selamet Efendi', '2408001', 'selamet', hashPasswordServer_('selamet', Utilities.getUuid()), 'admin', 'Kepala Unit FMS', 'Aktif', seedNow, 'HVAC', '']);
+    uSheet.appendRow(['usr-tech-hilman', 'Hilman Sholeh', '2408002', 'hilman', hashPasswordServer_('hilman', Utilities.getUuid()), 'user', 'Teknisi Elektrikal', 'Aktif', seedNow, 'ELECTRIKAL', '']);
+    uSheet.appendRow(['usr-tech-arief', 'Arief Suryanto', '2408003', 'arief', hashPasswordServer_('arief', Utilities.getUuid()), 'user', 'Teknisi Shift', 'Aktif', seedNow, 'SHIFT', '']);
   } else {
     var existingUHeader = uSheet.getRange(1, 1, 1, Math.max(1, uSheet.getLastColumn())).getValues()[0];
     if (String(existingUHeader[0] || '').trim().toLowerCase() === 'id') {
@@ -6783,9 +6783,9 @@ function authenticateUser(username, plainPassword) {
       if (sheet.getLastRow() === 0) {
         sheet.appendRow(USER_HEADERS_);
       }
-      sheet.appendRow(['usr-admin-selamet', 'Selamet Efendi', '2408001', 'selamet', 'selamet123', 'admin', 'Kepala Unit FMS', 'Aktif', seedNow, 'HVAC', '']);
-      sheet.appendRow(['usr-tech-hilman', 'Hilman Sholeh', '2408002', 'hilman', 'hilman123', 'user', 'Teknisi Elektrikal', 'Aktif', seedNow, 'ELECTRIKAL', '']);
-      sheet.appendRow(['usr-tech-arief', 'Arief Suryanto', '2408003', 'arief', 'arief123', 'user', 'Teknisi Shift', 'Aktif', seedNow, 'SHIFT', '']);
+      sheet.appendRow(['usr-admin-selamet', 'Selamet Efendi', '2408001', 'selamet', hashPasswordServer_('selamet', Utilities.getUuid()), 'admin', 'Kepala Unit FMS', 'Aktif', seedNow, 'HVAC', '']);
+      sheet.appendRow(['usr-tech-hilman', 'Hilman Sholeh', '2408002', 'hilman', hashPasswordServer_('hilman', Utilities.getUuid()), 'user', 'Teknisi Elektrikal', 'Aktif', seedNow, 'ELECTRIKAL', '']);
+      sheet.appendRow(['usr-tech-arief', 'Arief Suryanto', '2408003', 'arief', hashPasswordServer_('arief', Utilities.getUuid()), 'user', 'Teknisi Shift', 'Aktif', seedNow, 'SHIFT', '']);
       SpreadsheetApp.flush();
     }
     var data = sheet.getDataRange().getValues();

@@ -287,8 +287,11 @@ function tagVisitorDownloadControls(root: ParentNode): void {
 }
 
 function installVisitorDownloadGuard(): void {
+  let lastVisitor: boolean | null = null;
   const syncState = () => {
     const visitor = isVisitorSession();
+    if (visitor === lastVisitor) return;
+    lastVisitor = visitor;
     document.documentElement.setAttribute('data-fms-visitor', visitor ? '1' : '0');
     if (visitor && document.body) {
       tagVisitorDownloadControls(document.body);
@@ -324,7 +327,7 @@ function installVisitorDownloadGuard(): void {
   }
 
   window.addEventListener('storage', syncState);
-  window.setInterval(syncState, 800);
+  window.setInterval(syncState, 1500);
 }
 
 

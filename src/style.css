@@ -2345,26 +2345,48 @@ h1, h2, h3 {
   font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
   letter-spacing: -0.02em;
 }
-/* Kartu */
-[class*='rounded-2xl'][class*='bg-white'],
-[class*='rounded-3xl'][class*='bg-white'],
-[class*='rounded-xl'][class*='bg-white'] {
-  background: rgba(255, 255, 255, 0.86) !important;
+/* Kartu — dibatasi html:not(.dark) agar tidak menimpa dark:bg-slate-* di Mode Gelap */
+html:not(.dark) [class*='rounded-2xl'][class*='bg-white'],
+html:not(.dark) [class*='rounded-3xl'][class*='bg-white'],
+html:not(.dark) [class*='rounded-xl'][class*='bg-white'] {
+  background: rgba(255, 255, 255, 0.88) !important;
   backdrop-filter: blur(12px);
   border: 1px solid rgba(153, 246, 228, 0.65) !important;
   box-shadow: 0 14px 34px rgba(15, 118, 110, 0.10), inset 0 1px 0 rgba(255,255,255,0.8) !important;
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
+  transition: box-shadow 0.18s ease;
 }
-[class*='rounded-2xl'][class*='bg-white']:hover {
+/* Efek angkat hover hanya untuk kartu interaktif (button/link), bukan panel tabel/form besar */
+html:not(.dark) a[class*='rounded-2xl'][class*='bg-white']:hover,
+html:not(.dark) button[class*='rounded-2xl'][class*='bg-white']:hover {
   transform: translateY(-2px);
   box-shadow: 0 20px 42px rgba(15, 118, 110, 0.16) !important;
 }
 .dark [class*='rounded-2xl'][class*='bg-slate-9'],
-.dark [class*='rounded-2xl'][class*='bg-slate-8'] {
-  background: rgba(15, 23, 42, 0.66) !important;
+.dark [class*='rounded-2xl'][class*='bg-slate-8'],
+.dark [class*='rounded-3xl'][class*='bg-slate-9'],
+.dark [class*='rounded-3xl'][class*='bg-slate-8'],
+.dark [class*='rounded-xl'][class*='bg-slate-9'],
+.dark [class*='rounded-xl'][class*='bg-slate-8'] {
+  background: rgba(15, 23, 42, 0.78) !important;
   backdrop-filter: blur(14px);
   border: 1px solid rgba(125, 211, 252, 0.24) !important;
   box-shadow: 0 16px 38px rgba(2, 6, 23, 0.45) !important;
+}
+@media (max-width: 767px) {
+  body, .dark body, body.dark {
+    background-attachment: scroll !important;
+  }
+  html:not(.dark) [class*='rounded-2xl'][class*='bg-white'],
+  html:not(.dark) [class*='rounded-3xl'][class*='bg-white'],
+  html:not(.dark) [class*='rounded-xl'][class*='bg-white'],
+  .dark [class*='rounded-2xl'][class*='bg-slate-9'],
+  .dark [class*='rounded-2xl'][class*='bg-slate-8'],
+  .dark [class*='rounded-3xl'][class*='bg-slate-9'],
+  .dark [class*='rounded-3xl'][class*='bg-slate-8'],
+  .dark [class*='rounded-xl'][class*='bg-slate-9'],
+  .dark [class*='rounded-xl'][class*='bg-slate-8'] {
+    backdrop-filter: none;
+  }
 }
 /* Header & sidebar kaca */
 header {

@@ -36,7 +36,7 @@ export function getGasApiUrl(): string {
   try {
     const params = new URLSearchParams(window.location.search);
     const fromQuery = params.get('gas_api')?.trim() || '';
-    const allowOverride = params.get('setup') === '1' || (!isValidGasWebAppUrl(saved) && !isValidGasWebAppUrl(fromEnv));
+    const allowOverride = !isValidGasWebAppUrl(saved) && !isValidGasWebAppUrl(fromEnv);
     if (allowOverride && isValidGasWebAppUrl(fromQuery)) {
       localStorage.setItem(GAS_API_STORAGE_KEY, fromQuery);
       params.delete('gas_api');

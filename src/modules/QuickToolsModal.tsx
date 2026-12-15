@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BmsLiveModal } from './BmsLiveModal';
-import { EnergyToolsModal } from './EnergyToolsModal';
+const BmsLiveModal = React.lazy(() =>
+  import('./BmsLiveModal').then((m) => ({ default: m.BmsLiveModal }))
+);
+const EnergyToolsModal = React.lazy(() =>
+  import('./EnergyToolsModal').then((m) => ({ default: m.EnergyToolsModal }))
+);
 const AssetQrModal = React.lazy(() =>
   import('./AssetQrModal').then((m) => ({ default: m.AssetQrModal }))
 );
@@ -101,6 +105,16 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   const [reportOpen, setReportOpen] = useState(false);
   const [bmsOpen, setBmsOpen] = useState(false);
   const [energyToolsOpen, setEnergyToolsOpen] = useState(false);
+  const [bmsEverOpened, setBmsEverOpened] = useState(false);
+  const [energyEverOpened, setEnergyEverOpened] = useState(false);
+
+  useEffect(() => {
+    if (bmsOpen) setBmsEverOpened(true);
+  }, [bmsOpen]);
+
+  useEffect(() => {
+    if (energyToolsOpen) setEnergyEverOpened(true);
+  }, [energyToolsOpen]);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [assetQrOpen, setAssetQrOpen] = useState(false);
   const [assetQrCode, setAssetQrCode] = useState('');
@@ -828,8 +842,16 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
           />
         </React.Suspense>
       )}
-      <BmsLiveModal open={bmsOpen} loggedIn={loggedIn} onClose={() => setBmsOpen(false)} />
-      <EnergyToolsModal open={energyToolsOpen} loggedIn={loggedIn} onClose={() => setEnergyToolsOpen(false)} />
+      {(bmsOpen || bmsEverOpened) && (
+        <React.Suspense fallback={null}>
+          <BmsLiveModal open={bmsOpen} loggedIn={loggedIn} onClose={() => setBmsOpen(false)} />
+        </React.Suspense>
+      )}
+      {(energyToolsOpen || energyEverOpened) && (
+        <React.Suspense fallback={null}>
+          <EnergyToolsModal open={energyToolsOpen} loggedIn={loggedIn} onClose={() => setEnergyToolsOpen(false)} />
+        </React.Suspense>
+      )}
     </>
   );
 };

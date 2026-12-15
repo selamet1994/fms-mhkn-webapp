@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /*?setup=1
+Disallow: /*?ops=1
+
+Sitemap: https://fms.is-cool.dev/sitemap.xml

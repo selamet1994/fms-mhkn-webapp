@@ -3,18 +3,54 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; frame-src 'self' https: blob: data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://*.googleusercontent.com https://api.bmkg.go.id blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self';"
+    />
     <meta name="theme-color" content="#059669" />
     <title>Sistem Pelaporan Terpadu FMS MHKN</title>
-    <meta name="description" content="Sistem Pelaporan Terpadu FMS MHKN — Mayapada Hospital Kuningan" />
+    <meta
+      name="description"
+      content="Sistem Pelaporan Terpadu FMS Mayapada Hospital Kuningan (MHKN) &amp; Kalkulator IKE Gedung Gratis sesuai SNI 6196:2011, Permen ESDM No.13/2012 &amp; PP 33/2023."
+    />
+    <link rel="canonical" href="https://fms.is-cool.dev/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://fms.is-cool.dev/" />
     <meta property="og:title" content="Sistem Pelaporan Terpadu FMS MHKN" />
-    <meta property="og:description" content="Sistem Pelaporan Terpadu FMS MHKN — Mayapada Hospital Kuningan" />
+    <meta
+      property="og:description"
+      content="Sistem Pelaporan Terpadu FMS Mayapada Hospital Kuningan (MHKN) &amp; Kalkulator IKE Gedung Gratis sesuai SNI 6196:2011, Permen ESDM No.13/2012 &amp; PP 33/2023."
+    />
+    <meta property="og:image" content="https://fms.is-cool.dev/icon-512.png" />
+    <meta name="twitter:card" content="summary" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/png" href="./logo.png" />
     <link rel="apple-touch-icon" href="./logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
       rel="stylesheet"
     />
+    <link rel="preload" as="fetch" href="./legacy/logo-data-url.json" crossorigin />
+    <link rel="preload" as="fetch" href="./legacy/builtin-quiz.json" crossorigin />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Sistem Pelaporan Terpadu FMS MHKN & Kalkulator IKE Gedung SNI",
+        "url": "https://fms.is-cool.dev/",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "Web",
+        "inLanguage": "id",
+        "description": "Aplikasi manajemen fasilitas Mayapada Hospital Kuningan (FMS MHKN) dan Kalkulator IKE Gedung gratis sesuai SNI 6196:2011, Permen ESDM No.13/2012, dan PP 33/2023.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "IDR"
+        }
+      }
+    </script>
     <!-- Saat build, href legacy ini diganti vite.config.ts menjadi nama ber-hash -->
     <link rel="stylesheet" href="./legacy/app.css" />
   </head>
