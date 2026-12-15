@@ -2695,12 +2695,12 @@ function saveReport(obj, actorRole) {
     monthKey,
     'laporan_' + sanitizeDriveSegment_(obj.tim || 'fms', 'fms')
   );
-  const penyelesaianUrl = ensureDrivePhotoUrl_(
+  const penyelesaianUrl = ensureDrivePhotoList_(
     obj.fotoPenyelesaian || '',
     'Penyelesaian_Laporan',
     monthKey,
     'selesai_' + sanitizeDriveSegment_(obj.tim || 'fms', 'fms')
-  );
+  ).serialized;
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -4596,7 +4596,7 @@ function saveEquipmentHistoryItem(obj, actorRole) {
   }
   const monthKey = normalizePhotoMonth_(obj.bulan || obj.tanggal);
   const tag = sanitizeDriveSegment_(obj.kodeAlat || obj.namaAlat || 'alat', 'alat');
-  const docUrl = ensureDrivePhotoUrl_(obj.dokumentasi || '', 'Histori_Alat', monthKey, 'histori_' + tag);
+  const docUrl = ensureDrivePhotoList_(obj.dokumentasi || '', 'Histori_Alat', monthKey, 'histori_' + tag).serialized;
   const poUrl = ensureDrivePhotoUrl_(obj.poPembelian || '', 'Histori_Alat', monthKey, 'po_' + tag);
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
@@ -10303,7 +10303,7 @@ function buildFmsAssetRowValues_(item, now) {
   var kategori = String(item.kategori || 'Chiller').trim();
   var namaItem = String(item.namaItem || '').trim();
   var safePrefix = 'aset_' + (namaItem.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 24) || 'item');
-  var picUrl = ensureDrivePhotoUrl_(item.picture || '', 'Aset_FMS', kategori || 'Umum', safePrefix);
+  var picUrl = ensureDrivePhotoList_(item.picture || '', 'Aset_FMS', kategori || 'Umum', safePrefix).serialized;
   var parsedNo = Number(item.no);
   return [
     "'" + String(item.id),
