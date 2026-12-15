@@ -11182,13 +11182,29 @@ function buildFmsAiContext_(question, monthOverride) {
   var wantBiomedis = isOverview || matchesAnyKeyword_(q, ['bio', 'medis', 'alat', 'kalibrasi', 'expired', 'repair', 'perbaikan', 'uji fungsi', 'mutasi', 'ventilator', 'usg', 'ekg', 'c-arm', 'monitor']);
   var wantSpo = matchesAnyKeyword_(q, ['spo', 'sop', 'prosedur', 'dokumen', 'panduan', 'aturan', 'instruksi']);
   var wantFmsAssets = isOverview || matchesAnyKeyword_(q, ['aset', 'asset', 'peralatan', 'unit', 'mesin', 'merk', 'serial', 'spesifikasi', 'spec', 'supplier', 'vendor', 'tahun beli', 'tahun pembelian', 'chiller', 'ahu', 'fcu', 'pompa', 'genset', 'panel', 'ups', 'lift', 'boiler', 'heat pump', 'hydrant', 'trafo', 'cooling tower']);
+  var wantBms = isOverview || matchesAnyKeyword_(q, ['bms', 'ecostruxure', 'ebo', 'live', 'sensor', 'suhu', 'tekanan', 'fire alarm', 'chiller', 'lift', 'elevator', 'pm2200', 'beban', 'kw', 'alarm']);
+  var wantTraining = matchesAnyKeyword_(q, ['training', 'pelatihan', 'materi', 'manual book', 'modul', 'narasumber', 'trainer', 'peserta', 'kaizen', 'sertifikat']);
+  var wantTm = matchesAnyKeyword_(q, ['tm', 'technical meeting', 'rapat', 'meeting', 'icra', 'k3', 'kesepakatan', 'tindak lanjut']);
+  var wantVendorBa = matchesAnyKeyword_(q, ['berita acara', 'bast', 'bapp', 'vendor', 'kontraktor', 'kontrak', 'spk', 'pihak ke-3', 'pihak ketiga', 'ba ']);
+  var wantAsBuilt = matchesAnyKeyword_(q, ['as-built', 'as built', 'asbuilt', 'drawing', 'gambar', 'denah', 'blueprint', 'revisi gambar']);
+  var wantEqHistory = matchesAnyKeyword_(q, ['histori', 'history', 'riwayat', 'perbaikan', 'rusak', 'kerusakan', 'ganti part', 'spare part', 'biaya perbaikan', 'po pembelian']);
+  var wantUtilityTests = matchesAnyKeyword_(q, ['uji fungsi', 'test', 'testing', 'pengujian', 'running test', 'warming up', 'pemanasan genset', 'hydrant', 'ups']);
+  var wantPanelKwh = matchesAnyKeyword_(q, ['kwh panel', 'panel listrik', 'stand awal', 'stand akhir', 'meter panel', 'lvmdp', 'sdp', 'pp ', 'lp ', 'bulanan', 'listrik']);
+  var wantTeamQuiz = matchesAnyKeyword_(q, ['tim', 'anggota', 'member', 'personil', 'jabatan', 'kuis', 'quiz', 'nilai kuis', 'skor', 'juara', 'ranking']);
 
-  // Jika pertanyaan sangat spesifik (mis. nama barang / ruangan / merk alat) dan tidak cocok kategori di atas, muat portal + laporan + inventori + daftar aset FMS
-  if (!wantPortal && !wantReports && !wantChecklist && !wantUtilities && !wantInventory && !wantRoster && !wantPpm && !wantBiomedis && !wantSpo && !wantFmsAssets) {
+  // Jika pertanyaan sangat spesifik dan tidak cocok kategori di atas, muat modul inti + aset + histori + BMS
+  if (
+    !wantPortal && !wantReports && !wantChecklist && !wantUtilities && !wantInventory &&
+    !wantRoster && !wantPpm && !wantBiomedis && !wantSpo && !wantFmsAssets &&
+    !wantBms && !wantTraining && !wantTm && !wantVendorBa && !wantAsBuilt &&
+    !wantEqHistory && !wantUtilityTests && !wantPanelKwh && !wantTeamQuiz
+  ) {
     wantPortal = true;
     wantReports = true;
     wantInventory = true;
     wantFmsAssets = true;
+    wantEqHistory = true;
+    wantBms = true;
   }
 
   var qTerms = q.replace(/[^a-z0-9\s-]/g, ' ').split(/\s+/).filter(function (w) {
@@ -11619,9 +11635,249 @@ function buildFmsAiContext_(question, monthOverride) {
     } catch (e) {}
   }
 
+  // 11. Live BMS EcoStruxure (Read-Only Snapshot)
+  if (wantBms) {
+    try {
+      var bmsSnap = readBmsSnapshotFromDrive_();
+      if (bmsSnap && bmsSnap.updatedAt) {
+        var bmsPts = Array.isArray(bmsSnap.points) ? bmsSnap.points : [];
+        var bmsMatched = [];
+        if (qTerms.length > 0) {
+          for (var bp = 0; bp < bmsPts.length && bmsMatched.length < 25; bp++) {
+            var bpt = bmsPts[bp];
+            var hayB = ((bpt.system || '') + ' ' + (bpt.name || '') + ' ' + (bpt.path || '') + ' ' + (bpt.floor || '')).toLowerCase();
+            if (matchesAnyKeyword_(hayB, qTerms)) {
+              bmsMatched.push({ sistem: bpt.system, nama: bpt.name, nilai: bpt.value, unit: bpt.unit || '', status: bpt.status || 'OK' });
+            }
+          }
+        }
+        payload.liveBms = {
+          updatedAt: bmsSnap.updatedAt,
+          host: bmsSnap.host || '',
+          summary: bmsSnap.summary || {},
+          perSistem: Array.isArray(bmsSnap.systems) ? bmsSnap.systems : [],
+          alarmAktif: Array.isArray(bmsSnap.alarms) ? bmsSnap.alarms.slice(0, 15) : [],
+          sensorTerkait: bmsMatched
+        };
+        sources.push('Live BMS');
+      }
+    } catch (e) {}
+  }
+
+  // 12. Training FMS MHKN
+  if (wantTraining) {
+    try {
+      var trnList = readTrainingFmsFromSheet_(ss) || [];
+      var trnPick = qTerms.length > 0
+        ? trnList.filter(function (tr) { return matchesAnyKeyword_((tr.judul + ' ' + tr.kategori + ' ' + tr.trainer + ' ' + tr.materi + ' ' + tr.lokasi + ' ' + (tr.manualBookName || '')).toLowerCase(), qTerms); })
+        : trnList;
+      if (trnPick.length === 0) trnPick = trnList;
+      payload.trainingFms = {
+        totalProgram: trnList.length,
+        daftar: trnPick.slice(0, 15).map(function (tr) {
+          return {
+            judul: tr.judul,
+            kategori: tr.kategori,
+            tanggal: tr.tanggal,
+            status: tr.status,
+            trainer: tr.trainer,
+            lokasi: tr.lokasi,
+            jumlahPeserta: Array.isArray(tr.peserta) ? tr.peserta.length : 0,
+            materi: String(tr.materi || '').slice(0, 100),
+            manualBook: tr.manualBookName || (tr.manualBookUrl ? 'Tersedia' : '-')
+          };
+        })
+      };
+      sources.push('Training FMS');
+    } catch (e) {}
+  }
+
+  // 13. Technical Meeting (TM)
+  if (wantTm) {
+    try {
+      var tmList = readTechnicalMeetingsFromSheet_(ss) || [];
+      var tmPick = qTerms.length > 0
+        ? tmList.filter(function (tm) { return matchesAnyKeyword_((tm.nomorTm + ' ' + tm.judulPekerjaan + ' ' + tm.kategori + ' ' + tm.pelaksana + ' ' + tm.lokasiPekerjaan + ' ' + tm.kesepakatanHasil).toLowerCase(), qTerms); })
+        : tmList;
+      if (tmPick.length === 0) tmPick = tmList;
+      payload.technicalMeeting = {
+        totalRapat: tmList.length,
+        daftar: tmPick.slice(0, 15).map(function (tm) {
+          return {
+            nomor: tm.nomorTm,
+            judul: tm.judulPekerjaan,
+            tanggal: tm.tanggalMeeting,
+            pelaksana: tm.pelaksana,
+            status: tm.status,
+            lokasi: tm.lokasiPekerjaan,
+            kesepakatan: String(tm.kesepakatanHasil || '').slice(0, 110)
+          };
+        })
+      };
+      sources.push('Technical Meeting');
+    } catch (e) {}
+  }
+
+  // 14. Berita Acara Vendor / Pihak Ke-3
+  if (wantVendorBa) {
+    try {
+      var baList = readVendorBaFromSheet_(ss) || [];
+      var baPick = qTerms.length > 0
+        ? baList.filter(function (ba) { return matchesAnyKeyword_((ba.nomorBa + ' ' + ba.judulPekerjaan + ' ' + ba.namaVendor + ' ' + ba.jenisBa + ' ' + ba.lokasiArea + ' ' + ba.statusBa).toLowerCase(), qTerms); })
+        : baList;
+      if (baPick.length === 0) baPick = baList;
+      payload.beritaAcaraVendor = {
+        totalBa: baList.length,
+        daftar: baPick.slice(0, 15).map(function (ba) {
+          return {
+            nomor: ba.nomorBa,
+            judul: ba.judulPekerjaan,
+            vendor: ba.namaVendor,
+            jenis: ba.jenisBa,
+            tanggal: ba.tanggalBa,
+            status: ba.statusBa,
+            nilai: ba.nilaiKontrak || '-'
+          };
+        })
+      };
+      sources.push('Berita Acara Vendor');
+    } catch (e) {}
+  }
+
+  // 15. As-Built Drawing
+  if (wantAsBuilt) {
+    try {
+      var abdList = readAsBuiltDrawingsFromSheet_(ss) || [];
+      var abdPick = qTerms.length > 0
+        ? abdList.filter(function (ab) { return matchesAnyKeyword_((ab.nomorDokumen + ' ' + ab.namaPekerjaan + ' ' + ab.disiplin + ' ' + ab.gedungLantai + ' ' + ab.namaKontraktor).toLowerCase(), qTerms); })
+        : abdList;
+      if (abdPick.length === 0) abdPick = abdList;
+      payload.asBuiltDrawing = {
+        totalDokumen: abdList.length,
+        daftar: abdPick.slice(0, 15).map(function (ab) {
+          return {
+            nomor: ab.nomorDokumen,
+            judul: ab.namaPekerjaan,
+            disiplin: ab.disiplin,
+            lokasi: ab.gedungLantai,
+            revisi: ab.revisi,
+            status: ab.statusVerifikasi
+          };
+        })
+      };
+      sources.push('As-Built Drawing');
+    } catch (e) {}
+  }
+
+  // 16. Histori Perbaikan Peralatan
+  if (wantEqHistory) {
+    try {
+      var eqList = readEquipmentHistoryFromSheet_(ss) || [];
+      var eqPick = qTerms.length > 0
+        ? eqList.filter(function (eq) { return matchesAnyKeyword_((eq.namaAlat + ' ' + eq.kodeAlat + ' ' + eq.lokasi + ' ' + eq.merkType + ' ' + eq.deskripsiPekerjaan + ' ' + (eq.vendor || '')).toLowerCase(), qTerms); })
+        : eqList;
+      if (eqPick.length === 0) eqPick = eqList;
+      payload.historiPeralatan = {
+        totalRiwayat: eqList.length,
+        terbaru: eqPick.slice(0, 18).map(function (eq) {
+          return {
+            tgl: eq.tanggal,
+            alat: eq.namaAlat,
+            kode: eq.kodeAlat || '-',
+            lokasi: eq.lokasi || '-',
+            status: eq.statusAsset,
+            pekerjaan: String(eq.deskripsiPekerjaan || '').slice(0, 110),
+            biayaRp: eq.totalBiaya || 0,
+            vendor: eq.vendor || '-'
+          };
+        })
+      };
+      sources.push('Histori Peralatan');
+    } catch (e) {}
+  }
+
+  // 17. Uji Fungsi / Utility Test Logs
+  if (wantUtilityTests) {
+    try {
+      var utlList = readUtilityTestLogsFromSheet_(ss) || [];
+      var utlPick = qTerms.length > 0
+        ? utlList.filter(function (u) { return matchesAnyKeyword_((u.category + ' ' + u.areaUnit + ' ' + u.typePengujian + ' ' + u.statusHasil + ' ' + u.keterangan).toLowerCase(), qTerms); })
+        : utlList;
+      if (utlPick.length === 0) utlPick = utlList;
+      payload.ujiFungsiUtilitas = {
+        totalUji: utlList.length,
+        terbaru: utlPick.slice(0, 15).map(function (u) {
+          return {
+            kategori: u.category,
+            waktu: u.tanggalJam,
+            unit: u.areaUnit,
+            jenis: u.typePengujian,
+            hasil: u.statusHasil,
+            teknisi: u.namaTeknisi,
+            catatan: String(u.keterangan || '').slice(0, 90)
+          };
+        })
+      };
+      sources.push('Uji Fungsi');
+    } catch (e) {}
+  }
+
+  // 18. Log kWh Panel Bulanan
+  if (wantPanelKwh) {
+    try {
+      var pkList = readPanelKwhLogsFromSheet_(ss) || [];
+      var pkMonth = pkList.filter(function (p) { return String(p.bulan || '') === activeMonth; });
+      var pkPick = pkMonth.length > 0 ? pkMonth : pkList.slice(0, 25);
+      var totalPanelKwh = 0;
+      var pkSlim = pkPick.slice(0, 25).map(function (p) {
+        var dipakai = Math.max(0, (Number(p.standAkhir) - Number(p.standAwal)) * (Number(p.faktorKali) || 1));
+        totalPanelKwh += dipakai;
+        return {
+          bulan: p.bulan,
+          panel: p.namaPanel,
+          lantai: p.lantai,
+          awal: p.standAwal,
+          akhir: p.standAkhir,
+          pakai: Math.round(dipakai * 100) / 100,
+          satuan: p.satuanMeter || 'kWh',
+          status: p.status || 'Normal'
+        };
+      });
+      payload.kwhPanelBulanan = {
+        bulanAcuan: pkMonth.length > 0 ? activeMonth : 'Terbaru',
+        jumlahPanelTercatat: pkPick.length,
+        totalPemakaianTerhitung: Math.round(totalPanelKwh * 100) / 100,
+        daftarPanel: pkSlim
+      };
+      sources.push('kWh Panel Bulanan');
+    } catch (e) {}
+  }
+
+  // 19. Tim, Anggota (PII Masked) & Rekap Kuis Mingguan
+  if (wantTeamQuiz) {
+    try {
+      var teamsList = readTeamsFromSheet_(ss) || [];
+      var membersList = readMembersFromSheet_(ss, true) || [];
+      var quizSubs = readWeeklyQuizSubmissionsFromSheet_(ss) || [];
+      payload.timDanKuis = {
+        totalTim: teamsList.length,
+        daftarTim: teamsList.map(function (tm) { return tm.nama || tm.name || tm.id; }),
+        totalAnggota: membersList.length,
+        daftarAnggota: membersList.slice(0, 40).map(function (mb) {
+          return { nama: mb.nama_lengkap || mb.nama || '-', tim: mb.tim || '-', jabatan: mb.jabatan || '-', status: mb.status || 'Aktif' };
+        }),
+        totalSubmitKuisMingguan: quizSubs.length,
+        kuisTerbaru: quizSubs.slice(0, 15).map(function (qz) {
+          return { nama: qz.nama || qz.namaPeserta || '-', tim: qz.tim || '-', skor: qz.score !== undefined ? qz.score : qz.skor, tanggal: qz.submittedAt || qz.tanggal || '-' };
+        })
+      };
+      sources.push('Tim & Kuis');
+    } catch (e) {}
+  }
+
   var serialized = JSON.stringify(payload);
-  if (serialized.length > 18000) {
-    serialized = serialized.slice(0, 18000) + '...(terpotong)';
+  if (serialized.length > 28000) {
+    serialized = serialized.slice(0, 28000) + '...(terpotong)';
   }
   return { contextText: serialized, sources: sources, activeMonth: activeMonth, nowWib: nowWib };
 }
