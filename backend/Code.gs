@@ -9758,6 +9758,93 @@ function uploadAsBuiltFileToDrive(payload) {
   }
 }
 
+function formatArchiveFileNameSummary_(rawName) {
+  var s = String(rawName || '').trim();
+  if (!s) return '-';
+  if (s.charAt(0) === '[') {
+    try {
+      var arr = JSON.parse(s);
+      if (Array.isArray(arr)) {
+        var clean = arr.map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+        if (clean.length > 0) return clean.join(', ');
+      }
+    } catch (e) {}
+  }
+  return s;
+}
+
+function resolveArchiveFilesToDrive_(rawUrl, rawName, disiplin, tahun, driveScope, defaultFileName, actorRole) {
+  var urlStr = String(rawUrl || '').trim();
+  var nameStr = String(rawName || '').trim();
+  if (!urlStr) {
+    return { fileUrl: '', fileName: nameStr };
+  }
+  if (urlStr.charAt(0) === '[') {
+    var urls = [];
+    var names = [];
+    try {
+      var parsedU = JSON.parse(urlStr);
+      if (Array.isArray(parsedU)) {
+        urls = parsedU.map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+      }
+    } catch (e1) {}
+    if (nameStr.charAt(0) === '[') {
+      try {
+        var parsedN = JSON.parse(nameStr);
+        if (Array.isArray(parsedN)) {
+          names = parsedN.map(function (x) { return String(x || '').trim(); });
+        }
+      } catch (e2) {}
+    } else if (nameStr) {
+      names = [nameStr];
+    }
+    var changed = false;
+    for (var i = 0; i < urls.length; i++) {
+      if (/^data:/i.test(urls[i])) {
+        var upMulti = uploadAsBuiltFileToDrive({
+          dataUrl: urls[i],
+          disiplin: disiplin,
+          fileName: names[i] || defaultFileName || ('Dokumen_' + (i + 1) + '.pdf'),
+          tahun: tahun,
+          driveScope: driveScope,
+          actorRole: actorRole
+        });
+        if (upMulti && upMulti.url) {
+          urls[i] = upMulti.url;
+          changed = true;
+        }
+        if (upMulti && upMulti.fileName) {
+          names[i] = upMulti.fileName;
+          changed = true;
+        }
+      } else if (!names[i]) {
+        names[i] = defaultFileName || ('Dokumen_' + (i + 1) + '.pdf');
+      }
+    }
+    if (urls.length === 0) return { fileUrl: '', fileName: '' };
+    if (urls.length === 1) return { fileUrl: urls[0], fileName: names[0] || nameStr };
+    return {
+      fileUrl: JSON.stringify(urls),
+      fileName: names.length ? JSON.stringify(names) : nameStr
+    };
+  }
+  if (/^data:/i.test(urlStr)) {
+    var up = uploadAsBuiltFileToDrive({
+      dataUrl: urlStr,
+      disiplin: disiplin,
+      fileName: nameStr || defaultFileName || 'AsBuilt_Drawing.pdf',
+      tahun: tahun,
+      driveScope: driveScope,
+      actorRole: actorRole
+    });
+    return {
+      fileUrl: (up && up.url) ? up.url : urlStr,
+      fileName: (up && up.fileName) ? up.fileName : nameStr
+    };
+  }
+  return { fileUrl: urlStr, fileName: nameStr };
+}
+
 function saveAsBuiltDrawing(rec, actorRole) {
   assertWritableActorRole_(actorRole);
   if (!rec || typeof rec !== 'object' || !rec.id) {
@@ -9769,19 +9856,17 @@ function saveAsBuiltDrawing(rec, actorRole) {
     var ss = getSpreadsheet_();
     var sh = ensureAsBuiltDrawingSheet_(ss);
     var now = Date.now();
-    var fileUrl = String(rec.fileUrl || '').trim();
-    var fileName = String(rec.fileName || '').trim();
-    if (/^data:/i.test(fileUrl)) {
-      var up = uploadAsBuiltFileToDrive({
-        dataUrl: fileUrl,
-        disiplin: rec.disiplin || 'MEP / Plumbing',
-        fileName: fileName || 'AsBuilt_Drawing.pdf',
-        tahun: String(rec.tanggalPekerjaan || '').slice(0, 4),
-        actorRole: actorRole
-      });
-      if (up && up.url) fileUrl = up.url;
-      if (up && up.fileName) fileName = up.fileName;
-    }
+    var resolved = resolveArchiveFilesToDrive_(
+      rec.fileUrl,
+      rec.fileName,
+      rec.disiplin || 'MEP / Plumbing',
+      String(rec.tanggalPekerjaan || '').slice(0, 4),
+      'as-built',
+      'AsBuilt_Drawing.pdf',
+      actorRole
+    );
+    var fileUrl = resolved.fileUrl;
+    var fileName = resolved.fileName;
     var rowVals = [
       "'" + String(rec.id),
       "'" + String(rec.nomorDokumen || '').trim(),
@@ -10117,20 +10202,17 @@ function saveVendorBa(rec, actorRole) {
     var ss = getSpreadsheet_();
     var sh = ensureVendorBaSheet_(ss);
     var now = Date.now();
-    var fileUrl = String(rec.fileUrl || '').trim();
-    var fileName = String(rec.fileName || '').trim();
-    if (/^data:/i.test(fileUrl)) {
-      var up = uploadAsBuiltFileToDrive({
-        dataUrl: fileUrl,
-        disiplin: rec.jenisBa || 'BA Serah Terima (BAST)',
-        fileName: fileName || 'Berita_Acara_Vendor.pdf',
-        tahun: String(rec.tanggalBa || '').slice(0, 4),
-        driveScope: 'vendor-ba',
-        actorRole: actorRole
-      });
-      if (up && up.url) fileUrl = up.url;
-      if (up && up.fileName) fileName = up.fileName;
-    }
+    var resolved = resolveArchiveFilesToDrive_(
+      rec.fileUrl,
+      rec.fileName,
+      rec.jenisBa || 'BA Serah Terima (BAST)',
+      String(rec.tanggalBa || '').slice(0, 4),
+      'vendor-ba',
+      'Berita_Acara_Vendor.pdf',
+      actorRole
+    );
+    var fileUrl = resolved.fileUrl;
+    var fileName = resolved.fileName;
     var rowVals = [
       "'" + String(rec.id),
       "'" + String(rec.nomorBa || '').trim(),
@@ -11736,7 +11818,8 @@ function buildFmsAiContext_(question, monthOverride) {
             jenis: ba.jenisBa,
             tanggal: ba.tanggalBa,
             status: ba.statusBa,
-            nilai: ba.nilaiKontrak || '-'
+            nilai: ba.nilaiKontrak || '-',
+            lampiran: formatArchiveFileNameSummary_(ba.fileName)
           };
         })
       };
@@ -11761,7 +11844,8 @@ function buildFmsAiContext_(question, monthOverride) {
             disiplin: ab.disiplin,
             lokasi: ab.gedungLantai,
             revisi: ab.revisi,
-            status: ab.statusVerifikasi
+            status: ab.statusVerifikasi,
+            lampiran: formatArchiveFileNameSummary_(ab.fileName)
           };
         })
       };
