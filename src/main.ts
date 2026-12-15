@@ -2,9 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { getGasApiUrl, setGasApiUrl, testGasApiHealth } from './config/api';
-import { callGas, getStoredSessionToken, installGasBridge } from './services/gasBridge';
-import { LoginGate } from './modules/LoginGate';
-import { DashboardAurora } from './modules/DashboardAurora';
+import { callGas, installGasBridge } from './services/gasBridge';
 import { OpsLauncher } from './modules/OpsLauncher';
 import type { BmkgWeather } from './types/fms';
 
@@ -330,56 +328,8 @@ function installVisitorDownloadGuard(): void {
 }
 
 
-function hasActiveSession(): boolean {
-  try {
-    if (!getStoredSessionToken()) return false;
-    for (const key of ['laporanTim_session', 'fms_mhkn_session_v1']) {
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as { username?: string; role?: string };
-      const role = String(parsed?.role || '').trim().toLowerCase();
-      if (parsed?.username && (role === 'admin' || role === 'user' || role === 'tamu')) return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-function renderLoginGate(): Promise<void> {
-  return new Promise((resolve) => {
-    const root = document.getElementById('root');
-    if (!root) {
-      resolve();
-      return;
-    }
-    root.style.padding = '0';
-    root.style.textAlign = 'left';
-    const reactRoot = createRoot(root);
-    const done = () => {
-      reactRoot.unmount();
-      resolve();
-    };
-    reactRoot.render(React.createElement(LoginGate, { onSuccess: done, onSkip: done }));
-  });
-}
 
 
-function renderDashboardAurora(): Promise<void> {
-  return new Promise((resolve) => {
-    const root = document.getElementById('root');
-    if (!root) { resolve(); return; }
-    root.style.padding = '0';
-    root.style.textAlign = 'left';
-    const reactRoot = createRoot(root);
-    const done = () => {
-      try { sessionStorage.setItem('fms_aurora_seen', '1'); } catch {}
-      reactRoot.unmount();
-      resolve();
-    };
-    reactRoot.render(React.createElement(DashboardAurora, { onEnter: done }));
-  });
-}
 
 async function bootLegacyApp(): Promise<void> {
   const root = document.getElementById('root');
@@ -423,18 +373,6 @@ async function start(): Promise<void> {
   }
 
   try {
-    const view = new URLSearchParams(window.location.search).get('view') || '';
-    if (view !== 'tv-mode' && !hasActiveSession()) {
-      installGasBridge();
-      await renderLoginGate();
-    }
-    const forceDashboard = new URLSearchParams(window.location.search).get('dashboard') === '1';
-    let auroraSeen = false;
-    try { auroraSeen = sessionStorage.getItem('fms_aurora_seen') === '1'; } catch {}
-    if (view !== 'tv-mode' && hasActiveSession() && (forceDashboard || !auroraSeen)) {
-      installGasBridge();
-      await renderDashboardAurora();
-    }
     await bootLegacyApp();
   } catch (err) {
     renderApiSetupScreen(err instanceof Error ? err.message : String(err));
