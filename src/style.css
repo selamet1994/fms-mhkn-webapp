@@ -2265,20 +2265,26 @@ html[data-fms-visitor="1"] a[download] {
     0 0 32px -12px rgba(16, 185, 129, 0.35);
 }
 
+.fms-login-card-wrap > main,
 .fms-login-card-wrap > div {
-  min-height: auto !important;
+  min-height: 0 !important;
   height: auto !important;
+  width: 100% !important;
   padding: 0 !important;
   background: transparent !important;
-  margin: 0 auto !important;
+  background-color: transparent !important;
+  margin: 0 !important;
   max-width: 100% !important;
   border: none !important;
   border-radius: 16px !important;
   box-shadow: none !important;
+  display: block !important;
 }
 
+.fms-login-card-wrap > main > div,
 .fms-login-card-wrap > div > div {
   max-width: 100% !important;
+  width: 100% !important;
   margin: 0 !important;
   border-radius: 16px !important;
   box-shadow: none !important;
