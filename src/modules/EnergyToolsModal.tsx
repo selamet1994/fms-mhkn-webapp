@@ -577,15 +577,17 @@ export const EnergyToolsModal: React.FC<EnergyToolsModalProps> = ({ open, logged
                   <span className="fms-setup-label" style={{ marginBottom: 0 }}>
                     PERIODE HITUNG
                   </span>
-                  <button
-                    type="button"
-                    className="fms-btn-secondary"
-                    onClick={handlePullWebappKwh}
-                    style={{ padding: '2px 8px', fontSize: 10.5 }}
-                    title="Tarik total pemakaian kWh dari catatan webapp"
-                  >
-                    Tarik kWh Webapp
-                  </button>
+                  {loggedIn && (
+                    <button
+                      type="button"
+                      className="fms-btn-secondary"
+                      onClick={handlePullWebappKwh}
+                      style={{ padding: '2px 8px', fontSize: 10.5 }}
+                      title="Tarik total pemakaian kWh dari catatan webapp"
+                    >
+                      Tarik kWh Webapp
+                    </button>
+                  )}
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>
                   {(

@@ -155,6 +155,22 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   }, [isAdmin]);
 
   useEffect(() => {
+    const win = window as unknown as { __FMS_OPEN_ENERGY_TOOLS__?: () => void };
+    win.__FMS_OPEN_ENERGY_TOOLS__ = () => setEnergyToolsOpen(true);
+    try {
+      const toolParam = new URLSearchParams(window.location.search).get('tool');
+      if (toolParam && /^(ike|plts|karbon)$/i.test(toolParam)) {
+        setEnergyToolsOpen(true);
+      }
+    } catch {
+      // ignore
+    }
+    return () => {
+      delete win.__FMS_OPEN_ENERGY_TOOLS__;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!loggedIn) return;
     try {
       const code = new URLSearchParams(window.location.search).get('aset')?.trim();
