@@ -450,6 +450,24 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
           <>
             <button
               type="button"
+              onClick={() => window.open('https://muse.ai', '_blank', 'noopener,noreferrer')}
+              title="Muse — asisten AI personal Admin FMS (khusus admin, membuka muse.ai)"
+              style={{
+                border: '1px solid rgba(167,139,250,0.6)',
+                background: 'rgba(76,29,149,0.9)',
+                color: '#ede9fe',
+                borderRadius: 999,
+                padding: '5px 11px',
+                fontSize: 11.5,
+                fontWeight: 800,
+                cursor: 'pointer',
+                backdropFilter: 'blur(8px)',
+              }}
+            >
+              ✨ Muse
+            </button>
+            <button
+              type="button"
               onClick={openSearch}
               title="Pencarian Cepat Lintas Modul (Ctrl+K)"
               style={{
