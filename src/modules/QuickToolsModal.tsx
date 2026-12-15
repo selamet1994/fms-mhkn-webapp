@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BmsLiveModal } from './BmsLiveModal';
 import { EnergyToolsModal } from './EnergyToolsModal';
+const AssetQrModal = React.lazy(() =>
+  import('./AssetQrModal').then((m) => ({ default: m.AssetQrModal }))
+);
 
 interface FmsSnapshot {
   month?: string;
@@ -99,6 +102,8 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   const [bmsOpen, setBmsOpen] = useState(false);
   const [energyToolsOpen, setEnergyToolsOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [assetQrOpen, setAssetQrOpen] = useState(false);
+  const [assetQrCode, setAssetQrCode] = useState('');
   const [query, setQuery] = useState('');
   const [snap, setSnap] = useState<FmsSnapshot>({});
 
@@ -130,6 +135,39 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [isAdmin]);
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    try {
+      const code = new URLSearchParams(window.location.search).get('aset')?.trim();
+      if (!code) return;
+      setAssetQrCode(code);
+      const cur = getSnapshot();
+      setSnap(cur);
+      setAssetQrOpen(true);
+      triggerLazyHydrationIfNeeded(cur, setSnap);
+      let tries = 0;
+      const timer = window.setInterval(() => {
+        tries++;
+        const next = getSnapshot();
+        if (next.fmsAssets?.length || next.biomedisData?.assets?.length || tries >= 15) {
+          setSnap(next);
+          window.clearInterval(timer);
+        }
+      }, 1000);
+      return () => window.clearInterval(timer);
+    } catch {
+      // abaikan parameter tidak valid
+    }
+  }, [loggedIn]);
+
+  const openAssetQr = () => {
+    const cur = getSnapshot();
+    setSnap(cur);
+    setAssetQrCode('');
+    setAssetQrOpen(true);
+    triggerLazyHydrationIfNeeded(cur, setSnap);
+  };
 
   const openSearch = () => {
     const cur = getSnapshot();
@@ -368,6 +406,26 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
             }}
           >
             Tugas Saya
+          </button>
+        )}
+        {loggedIn && (
+          <button
+            type="button"
+            onClick={openAssetQr}
+            title="QR Label Aset — cetak label, scan untuk riwayat & status peralatan"
+            style={{
+              border: '1px solid rgba(45,212,191,0.5)',
+              background: 'rgba(19,78,74,0.88)',
+              color: '#ccfbf1',
+              borderRadius: 999,
+              padding: '5px 11px',
+              fontSize: 11.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+              backdropFilter: 'blur(8px)',
+            }}
+          >
+            🏷️ QR Aset
           </button>
         )}
         {isAdmin && (
@@ -703,6 +761,21 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         </div>
       )}
 
+      {assetQrOpen && (
+        <React.Suspense fallback={null}>
+          <AssetQrModal
+        open={assetQrOpen}
+        initialCode={assetQrCode}
+        fmsAssets={snap.fmsAssets}
+        biomedisAssets={snap.biomedisData?.assets}
+        reports={snap.reports}
+        portalTickets={snap.portalTickets}
+        onClose={() => setAssetQrOpen(false)}
+        onNavigate={navigateToView}
+            onOpenBms={() => setBmsOpen(true)}
+          />
+        </React.Suspense>
+      )}
       <BmsLiveModal open={bmsOpen} loggedIn={loggedIn} onClose={() => setBmsOpen(false)} />
       <EnergyToolsModal open={energyToolsOpen} loggedIn={loggedIn} onClose={() => setEnergyToolsOpen(false)} />
     </>
