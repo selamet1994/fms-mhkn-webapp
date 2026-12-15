@@ -4,6 +4,7 @@ import './style.css';
 import { getGasApiUrl, setGasApiUrl, testGasApiHealth } from './config/api';
 import { callGas, installGasBridge } from './services/gasBridge';
 import { OpsLauncher } from './modules/OpsLauncher';
+import { NeonDashboard } from './modules/NeonDashboard';
 import type { BmkgWeather } from './types/fms';
 
 interface FmsWindow extends Window {
@@ -331,6 +332,41 @@ function installVisitorDownloadGuard(): void {
 
 
 
+function mountNeonDashboardSlot(): void {
+  let mountedEl: HTMLElement | null = null;
+  let root: ReturnType<typeof createRoot> | null = null;
+
+  const ensureMounted = () => {
+    const slot = document.getElementById('fms-neon-dashboard-slot');
+    if (slot && slot !== mountedEl) {
+      if (root) {
+        try {
+          root.unmount();
+        } catch {
+          // ignore unmount errors
+        }
+      }
+      mountedEl = slot;
+      root = createRoot(slot);
+      root.render(React.createElement(NeonDashboard));
+    } else if (!slot && root) {
+      try {
+        root.unmount();
+      } catch {
+        // ignore unmount errors
+      }
+      root = null;
+      mountedEl = null;
+    }
+  };
+
+  ensureMounted();
+  if (document.body) {
+    const observer = new MutationObserver(ensureMounted);
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+}
+
 async function bootLegacyApp(): Promise<void> {
   const root = document.getElementById('root');
   if (root) {
@@ -343,6 +379,7 @@ async function bootLegacyApp(): Promise<void> {
   installGasBridge();
   await hydrateBootstrapGlobals();
   mountOpsOverlay();
+  mountNeonDashboardSlot();
   installMenuTransitionEffects();
   // Mulai fetch cuaca BMKG resmi secara non-blocking di background
   void fetchLiveBmkgWeather(false);
