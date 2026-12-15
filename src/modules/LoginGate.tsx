@@ -14,7 +14,7 @@ interface LoginGateProps {
   onSkip: () => void;
 }
 
-export const LoginGate: React.FC<LoginGateProps> = ({ onSuccess, onSkip }) => {
+export const LoginGate: React.FC<LoginGateProps> = ({ onSuccess }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -205,22 +205,6 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onSuccess, onSkip }) => {
           {busy ? 'Memeriksa…' : 'Masuk'}
         </button>
 
-        <button
-          type="button"
-          onClick={onSkip}
-          style={{
-            width: '100%',
-            border: 0,
-            background: 'none',
-            color: '#94a3b8',
-            fontSize: 12.5,
-            marginTop: 14,
-            cursor: 'pointer',
-            textDecoration: 'underline',
-          }}
-        >
-          Lanjut ke aplikasi tanpa login di layar ini
-        </button>
 
         <button
           type="button"
