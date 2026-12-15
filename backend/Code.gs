@@ -11181,12 +11181,14 @@ function buildFmsAiContext_(question, monthOverride) {
   var wantPpm = matchesAnyKeyword_(q, ['ppm', 'preventive', 'maintenance', 'perawatan', 'hvac', 'mep', 'panel', 'capaian', 'target', 'realisasi', 'tahunan']);
   var wantBiomedis = isOverview || matchesAnyKeyword_(q, ['bio', 'medis', 'alat', 'kalibrasi', 'expired', 'repair', 'perbaikan', 'uji fungsi', 'mutasi', 'ventilator', 'usg', 'ekg', 'c-arm', 'monitor']);
   var wantSpo = matchesAnyKeyword_(q, ['spo', 'sop', 'prosedur', 'dokumen', 'panduan', 'aturan', 'instruksi']);
+  var wantFmsAssets = isOverview || matchesAnyKeyword_(q, ['aset', 'asset', 'peralatan', 'unit', 'mesin', 'merk', 'serial', 'spesifikasi', 'spec', 'supplier', 'vendor', 'tahun beli', 'tahun pembelian', 'chiller', 'ahu', 'fcu', 'pompa', 'genset', 'panel', 'ups', 'lift', 'boiler', 'heat pump', 'hydrant', 'trafo', 'cooling tower']);
 
-  // Jika pertanyaan sangat spesifik (mis. nama barang / ruangan) dan tidak cocok kategori di atas, muat portal + laporan + inventori
-  if (!wantPortal && !wantReports && !wantChecklist && !wantUtilities && !wantInventory && !wantRoster && !wantPpm && !wantBiomedis && !wantSpo) {
+  // Jika pertanyaan sangat spesifik (mis. nama barang / ruangan / merk alat) dan tidak cocok kategori di atas, muat portal + laporan + inventori + daftar aset FMS
+  if (!wantPortal && !wantReports && !wantChecklist && !wantUtilities && !wantInventory && !wantRoster && !wantPpm && !wantBiomedis && !wantSpo && !wantFmsAssets) {
     wantPortal = true;
     wantReports = true;
     wantInventory = true;
+    wantFmsAssets = true;
   }
 
   var qTerms = q.replace(/[^a-z0-9\s-]/g, ' ').split(/\s+/).filter(function (w) {
@@ -11554,6 +11556,66 @@ function buildFmsAiContext_(question, monthOverride) {
         })
       };
       sources.push('SPO');
+    } catch (e) {}
+  }
+
+  // 10. Daftar Aset FMS (Peralatan Gedung: Chiller, AHU, Pompa, Panel, Genset, Lift, dll.)
+  if (wantFmsAssets) {
+    try {
+      var fmsAssetList = readFmsAssetsFromSheet_(ss) || [];
+      var byCat = {};
+      var matchedFms = [];
+      for (var fa = 0; fa < fmsAssetList.length; fa++) {
+        var itA = fmsAssetList[fa];
+        var catA = itA.kategori || 'Lainnya';
+        byCat[catA] = (byCat[catA] || 0) + 1;
+        if (qTerms.length > 0 && matchedFms.length < 30) {
+          var hayF = [
+            itA.kategori,
+            itA.namaItem,
+            itA.serialNumber,
+            itA.merk,
+            itA.typeSpec,
+            itA.supplier,
+            itA.lokasi,
+            itA.tahunPembelian,
+            itA.catatan
+          ].join(' ').toLowerCase();
+          if (matchesAnyKeyword_(hayF, qTerms)) {
+            matchedFms.push({
+              no: itA.no || undefined,
+              kategori: catA,
+              nama: itA.namaItem || '-',
+              merk: itA.merk || '-',
+              typeSpec: itA.typeSpec || '-',
+              sn: itA.serialNumber || '-',
+              lokasi: itA.lokasi || '-',
+              tahunBeli: itA.tahunPembelian || '-',
+              supplier: itA.supplier || '-'
+            });
+          }
+        }
+      }
+      if (matchedFms.length === 0) {
+        matchedFms = fmsAssetList.slice(0, 20).map(function (itA) {
+          return {
+            no: itA.no || undefined,
+            kategori: itA.kategori || 'Lainnya',
+            nama: itA.namaItem || '-',
+            merk: itA.merk || '-',
+            typeSpec: itA.typeSpec || '-',
+            sn: itA.serialNumber || '-',
+            lokasi: itA.lokasi || '-',
+            tahunBeli: itA.tahunPembelian || '-'
+          };
+        });
+      }
+      payload.daftarAsetFms = {
+        totalAsetFms: fmsAssetList.length,
+        ringkasanPerKategori: byCat,
+        daftarAsetTerkait: matchedFms
+      };
+      sources.push('Daftar Aset FMS');
     } catch (e) {}
   }
 
