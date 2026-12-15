@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { callGas } from '../services/gasBridge';
+import { EnergyToolsModal } from './EnergyToolsModal';
 
 interface LoginResult {
   ok: boolean;
@@ -19,6 +20,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onSuccess, onSkip }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [ikeOpen, setIkeOpen] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,16 +111,18 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onSuccess, onSkip }) => {
             height: 78,
             borderRadius: 26,
             margin: '0 auto 18px',
-            background: 'linear-gradient(140deg,#14b8a6,#0ea5e9)',
+            background: '#fff',
             display: 'grid',
             placeItems: 'center',
-            fontSize: 39,
-            color: '#fff',
-            fontWeight: 900,
             boxShadow: '0 14px 28px rgba(20,184,166,0.35)',
+            overflow: 'hidden',
           }}
         >
-          ✚
+          <img
+            src="./logo.png"
+            alt="Logo Mayapada Hospital"
+            style={{ width: '88%', height: '88%', objectFit: 'contain' }}
+          />
         </div>
         <h2 style={{ fontSize: 24, margin: '0 0 6px', textAlign: 'center', color: '#0f172a' }}>
           Halo, Tim FMS 👋
@@ -218,6 +222,25 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onSuccess, onSkip }) => {
           Lanjut ke aplikasi tanpa login di layar ini
         </button>
 
+        <button
+          type="button"
+          onClick={() => setIkeOpen(true)}
+          style={{
+            width: '100%',
+            border: '1.5px solid #99f6e4',
+            borderRadius: 16,
+            padding: 14,
+            marginTop: 18,
+            background: '#f0fdfa',
+            color: '#115e59',
+            fontWeight: 900,
+            fontSize: 14.5,
+            cursor: 'pointer',
+          }}
+        >
+          ⚡ Kalkulator IKE & Energi
+        </button>
+
         <div
           style={{
             display: 'grid',
@@ -254,6 +277,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onSuccess, onSkip }) => {
       <div style={{ marginTop: 22, color: '#5f7a76', fontSize: 11.5, fontWeight: 650 }}>
         FMS · Mayapada Hospital Kuningan
       </div>
+      <EnergyToolsModal open={ikeOpen} loggedIn={false} onClose={() => setIkeOpen(false)} />
     </div>
   );
 };
