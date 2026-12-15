@@ -87,6 +87,8 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
   const [query, setQuery] = useState('');
   const [selectedCode, setSelectedCode] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [massBusy, setMassBusy] = useState(false);
 
   useEffect(() => {
     if (open && initialCode) setSelectedCode(initialCode);
@@ -122,7 +124,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
           `${a.code} ${a.name} ${a.location} ${a.category} ${a.merk} ${a.serial}`.toLowerCase().includes(q)
         )
       : assets;
-    return list.slice(0, 60);
+    return list.slice(0, 200);
   }, [assets, query]);
 
   const related = useMemo(() => {
@@ -185,6 +187,74 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
     a.click();
   };
 
+
+  const toggleChecked = (code: string) => {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (next.has(code)) next.delete(code);
+      else next.add(code);
+      return next;
+    });
+  };
+
+  // Unduh massal: satu lembar PNG berisi banyak label (3 kolom), siap cetak A4.
+  const downloadMassSheet = async () => {
+    const chosen = assets.filter((a) => checked.has(a.code));
+    if (chosen.length === 0 || massBusy) return;
+    setMassBusy(true);
+    try {
+      const cols = 3;
+      const labelW = 560;
+      const labelH = 330;
+      const rows = Math.ceil(chosen.length / cols);
+      const canvas = document.createElement('canvas');
+      canvas.width = cols * labelW;
+      canvas.height = rows * labelH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < chosen.length; i++) {
+        const a = chosen[i];
+        const x = (i % cols) * labelW;
+        const y = Math.floor(i / cols) * labelH;
+        const qr = await QRCode.toDataURL(assetDeepLink(a.code), { width: 300, margin: 1 });
+        const img = new Image();
+        await new Promise<void>((resolve) => {
+          img.onload = () => resolve();
+          img.src = qr;
+        });
+        ctx.strokeStyle = '#0f766e';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(x + 6, y + 6, labelW - 12, labelH - 12);
+        ctx.drawImage(img, x + 18, y + 28, 270, 270);
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 24px Arial';
+        ctx.fillText('FMS MHKN', x + 305, y + 60);
+        ctx.font = 'bold 27px Arial';
+        const nm = a.name.length > 18 ? `${a.name.slice(0, 18)}…` : a.name;
+        ctx.fillText(nm, x + 305, y + 110);
+        ctx.font = 'bold 25px monospace';
+        ctx.fillStyle = '#0f766e';
+        ctx.fillText(a.code.slice(0, 20), x + 305, y + 150);
+        ctx.font = '21px Arial';
+        ctx.fillStyle = '#334155';
+        if (a.location) ctx.fillText(a.location.slice(0, 24), x + 305, y + 190);
+        if (a.merk) ctx.fillText(`Merk: ${a.merk}`.slice(0, 24), x + 305, y + 222);
+        if (a.serial) ctx.fillText(`S/N: ${a.serial}`.slice(0, 24), x + 305, y + 254);
+        ctx.font = '18px Arial';
+        ctx.fillStyle = '#64748b';
+        ctx.fillText('Scan: riwayat & status', x + 305, y + 295);
+      }
+      const link = document.createElement('a');
+      link.href = canvas.toDataURL('image/png');
+      link.download = `label-qr-aset-massal-${chosen.length}.png`;
+      link.click();
+    } finally {
+      setMassBusy(false);
+    }
+  };
+
   const detailRows = selected
     ? Object.entries(selected.raw)
         .map(([k, v]) => [k, str(v)] as const)
@@ -231,10 +301,45 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
           </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
-            <div style={{ maxHeight: 380, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {filtered.map((a) => (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                 <button
+                  type="button"
+                  className="fms-btn-secondary"
+                  onClick={() => setChecked(new Set(filtered.map((a) => a.code)))}
+                >
+                  Pilih Semua ({filtered.length})
+                </button>
+                <button type="button" className="fms-btn-secondary" onClick={() => setChecked(new Set())}>
+                  Kosongkan
+                </button>
+                <button
+                  type="button"
+                  className="fms-btn-primary"
+                  disabled={checked.size === 0 || massBusy}
+                  onClick={() => void downloadMassSheet()}
+                >
+                  {massBusy ? 'Menyiapkan…' : `⬇ Unduh Massal (${checked.size} label)`}
+                </button>
+              </div>
+              <div style={{ maxHeight: 340, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {filtered.map((a) => (
+                <div
                   key={`${a.view}-${a.code}`}
+                  style={{ display: 'flex', gap: 8, alignItems: 'stretch' }}
+                >
+                  <label
+                    style={{ display: 'flex', alignItems: 'center', padding: '0 2px', cursor: 'pointer' }}
+                    title="Pilih untuk unduh massal"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked.has(a.code)}
+                      onChange={() => toggleChecked(a.code)}
+                      style={{ width: 18, height: 18 }}
+                    />
+                  </label>
+                <button
                   type="button"
                   onClick={() => setSelectedCode(a.code)}
                   style={{
@@ -253,12 +358,14 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
                     {a.location ? ` · ${a.location}` : ''}
                   </div>
                 </button>
+                </div>
               ))}
               {filtered.length === 0 && (
                 <div style={{ fontSize: 12, opacity: 0.75, padding: 12, textAlign: 'center' }}>
                   Tidak ada aset yang cocok.
                 </div>
               )}
+              </div>
             </div>
 
             <div>

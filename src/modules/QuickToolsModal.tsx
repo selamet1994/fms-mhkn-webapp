@@ -104,6 +104,24 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   const [tasksOpen, setTasksOpen] = useState(false);
   const [assetQrOpen, setAssetQrOpen] = useState(false);
   const [assetQrCode, setAssetQrCode] = useState('');
+  const [currentView, setCurrentView] = useState('');
+
+  useEffect(() => {
+    const read = () => {
+      try {
+        setCurrentView(new URLSearchParams(window.location.search).get('view') || '');
+      } catch {
+        setCurrentView('');
+      }
+    };
+    read();
+    const timer = window.setInterval(read, 800);
+    window.addEventListener('popstate', read);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('popstate', read);
+    };
+  }, []);
   const [query, setQuery] = useState('');
   const [snap, setSnap] = useState<FmsSnapshot>({});
 
@@ -408,7 +426,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
             Tugas Saya
           </button>
         )}
-        {loggedIn && (
+        {loggedIn && (currentView === 'fms-assets' || currentView === 'biomedis') && (
           <button
             type="button"
             onClick={openAssetQr}
