@@ -107,7 +107,20 @@ export async function callGas<T = unknown>(fn: string, ...args: unknown[]): Prom
 
       if (!parsed || parsed.ok !== true) {
         if (parsed?.authError) {
-          setStoredSessionToken('');
+          // Only clear stored token if THIS request actually sent a token AND it still matches
+          // the currently stored token (prevents a stale pre-login call from wiping a fresh login token).
+          if (sessionToken && getStoredSessionToken() === sessionToken) {
+            setStoredSessionToken('');
+            try {
+              window.dispatchEvent(
+                new CustomEvent('fms:auth-expired', {
+                  detail: { fn, error: parsed?.error || 'Sesi login berakhir.' },
+                })
+              );
+            } catch {
+              // ignore event errors
+            }
+          }
         }
         throw new Error(parsed?.error || `Panggilan server ${fn} gagal.`);
       }
