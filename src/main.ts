@@ -4,6 +4,7 @@ import './style.css';
 import { getGasApiUrl, setGasApiUrl, testGasApiHealth } from './config/api';
 import { callGas, getStoredSessionToken, installGasBridge } from './services/gasBridge';
 import { LoginGate } from './modules/LoginGate';
+import { DashboardAurora } from './modules/DashboardAurora';
 import { OpsLauncher } from './modules/OpsLauncher';
 import type { BmkgWeather } from './types/fms';
 
@@ -363,6 +364,23 @@ function renderLoginGate(): Promise<void> {
   });
 }
 
+
+function renderDashboardAurora(): Promise<void> {
+  return new Promise((resolve) => {
+    const root = document.getElementById('root');
+    if (!root) { resolve(); return; }
+    root.style.padding = '0';
+    root.style.textAlign = 'left';
+    const reactRoot = createRoot(root);
+    const done = () => {
+      try { sessionStorage.setItem('fms_aurora_seen', '1'); } catch {}
+      reactRoot.unmount();
+      resolve();
+    };
+    reactRoot.render(React.createElement(DashboardAurora, { onEnter: done }));
+  });
+}
+
 async function bootLegacyApp(): Promise<void> {
   const root = document.getElementById('root');
   if (root) {
@@ -409,6 +427,13 @@ async function start(): Promise<void> {
     if (view !== 'tv-mode' && !hasActiveSession()) {
       installGasBridge();
       await renderLoginGate();
+    }
+    const forceDashboard = new URLSearchParams(window.location.search).get('dashboard') === '1';
+    let auroraSeen = false;
+    try { auroraSeen = sessionStorage.getItem('fms_aurora_seen') === '1'; } catch {}
+    if (view !== 'tv-mode' && hasActiveSession() && (forceDashboard || !auroraSeen)) {
+      installGasBridge();
+      await renderDashboardAurora();
     }
     await bootLegacyApp();
   } catch (err) {
