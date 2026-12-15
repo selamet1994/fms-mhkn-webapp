@@ -8848,7 +8848,9 @@ var TRAINING_FMS_HEADERS_ = [
   'fotoDokumentasi',
   'dibuatOleh',
   'createdAt',
-  'updatedAt'
+  'updatedAt',
+  'manualBookUrl',
+  'manualBookName'
 ];
 
 function ensureTrainingFmsSheet_(ss) {
@@ -8857,8 +8859,30 @@ function ensureTrainingFmsSheet_(ss) {
     sh = ss.insertSheet(TRAINING_FMS_SHEET_NAME);
     sh.getRange(1, 1, 1, TRAINING_FMS_HEADERS_.length).setValues([TRAINING_FMS_HEADERS_]);
     sh.setFrozenRows(1);
+    return sh;
+  }
+  if (sh.getLastColumn() < TRAINING_FMS_HEADERS_.length) {
+    sh.getRange(1, 1, 1, TRAINING_FMS_HEADERS_.length).setValues([TRAINING_FMS_HEADERS_]);
   }
   return sh;
+}
+
+function uploadTrainingManualBookToDrive_(rawUrl, rawName, monthKey) {
+  var val = String(rawUrl || '').trim();
+  if (!val) return '';
+  if (/^https?:\/\//i.test(val)) return val;
+  var m = val.match(/^data:([^;]+);base64,(.+)$/i);
+  if (!m) return val;
+  var mimeType = m[1] || 'application/octet-stream';
+  var bytes = Utilities.base64Decode(m[2]);
+  var cleanName = String(rawName || 'Materi_Training.pdf').trim().replace(/[^a-zA-Z0-9._ -]+/g, '_');
+  if (!cleanName) cleanName = 'Materi_Training.pdf';
+  var rootFolder = getOrCreateChildFolder_(DriveApp.getRootFolder(), 'FMS_MHKN_Training_Materi');
+  var subFolder = getOrCreateChildFolder_(rootFolder, monthKey || 'Umum');
+  var blob = Utilities.newBlob(bytes, mimeType, cleanName);
+  var file = subFolder.createFile(blob);
+  applyDriveFileSharing_(file, false);
+  return 'https://drive.google.com/file/d/' + file.getId() + '/view';
 }
 
 function readTrainingFmsFromSheet_(ss) {
@@ -8894,7 +8918,9 @@ function readTrainingFmsFromSheet_(ss) {
       fotoDokumentasi: parseSheetPhotoList_(r[11]),
       dibuatOleh: String(r[12] || ''),
       createdAt: Number(r[13]) || Date.now(),
-      updatedAt: Number(r[14]) || Number(r[13]) || Date.now()
+      updatedAt: Number(r[14]) || Number(r[13]) || Date.now(),
+      manualBookUrl: String(r[15] || '').trim(),
+      manualBookName: String(r[16] || '').trim()
     });
   }
   list.sort(function(a, b) {
@@ -8909,6 +8935,8 @@ function saveTrainingFmsRecord(rec, actorRole) {
   var now = Date.now();
   var monthKey = String(rec.tanggal || '').slice(0, 7) || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM');
   var uploadedPhotos = ensureDrivePhotoList_(rec.fotoDokumentasi, 'Training_FMS', monthKey, 'training');
+  var savedManualUrl = uploadTrainingManualBookToDrive_(rec.manualBookUrl, rec.manualBookName, monthKey);
+  var savedManualName = String(rec.manualBookName || '').trim();
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -8930,7 +8958,9 @@ function saveTrainingFmsRecord(rec, actorRole) {
       uploadedPhotos.serialized,
       String(rec.dibuatOleh || ''),
       Number(rec.createdAt) || now,
-      now
+      now,
+      savedManualUrl,
+      savedManualName
     ];
     var rows = sh.getDataRange().getValues();
     var foundRow = -1;
