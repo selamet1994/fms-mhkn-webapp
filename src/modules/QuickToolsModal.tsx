@@ -426,11 +426,11 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
             Tugas Saya
           </button>
         )}
-        {loggedIn && (currentView === 'fms-assets' || currentView === 'biomedis') && (
+        {loggedIn && currentView === 'fms-assets' && (
           <button
             type="button"
             onClick={openAssetQr}
-            title="QR Label Aset — cetak label, scan untuk riwayat & status peralatan"
+            title="Cetak Stiker QR Aset FMS — tempel di peralatan, scan untuk riwayat & status"
             style={{
               border: '1px solid rgba(45,212,191,0.5)',
               background: 'rgba(19,78,74,0.88)',
@@ -443,7 +443,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
               backdropFilter: 'blur(8px)',
             }}
           >
-            🏷️ QR Aset
+            ▦ Cetak Stiker QR
           </button>
         )}
         {isAdmin && (

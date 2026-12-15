@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 
 interface AssetItem {
@@ -89,6 +89,9 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [massBusy, setMassBusy] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanMsg, setScanMsg] = useState('');
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     if (open && initialCode) setSelectedCode(initialCode);
@@ -255,6 +258,91 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
     }
   };
 
+
+  // Scan QR pakai kamera (BarcodeDetector bawaan Chrome Android).
+  useEffect(() => {
+    if (!scanOpen) return;
+    let stream: MediaStream | null = null;
+    let raf = 0;
+    let stopped = false;
+    const Detector = (window as unknown as { BarcodeDetector?: new (o: object) => { detect: (v: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> } }).BarcodeDetector;
+    if (!Detector || !navigator.mediaDevices?.getUserMedia) {
+      setScanMsg('Scanner kamera tidak didukung browser ini. Ketik kode aset di pencarian, atau scan label pakai kamera HP biasa.');
+      return;
+    }
+    const detector = new Detector({ formats: ['qr_code'] });
+    navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: 'environment' } })
+      .then((st) => {
+        stream = st;
+        if (videoRef.current) {
+          videoRef.current.srcObject = st;
+          void videoRef.current.play();
+        }
+        const tick = async () => {
+          if (stopped || !videoRef.current) return;
+          try {
+            const codes = await detector.detect(videoRef.current);
+            if (codes.length > 0) {
+              const raw = codes[0].rawValue || '';
+              let code = raw.trim();
+              try {
+                code = new URL(raw).searchParams.get('aset') || code;
+              } catch {
+                // QR berisi kode mentah
+              }
+              setSelectedCode(code);
+              setScanOpen(false);
+              setScanMsg(`QR terbaca: ${code}`);
+              return;
+            }
+          } catch {
+            // frame belum siap
+          }
+          raf = window.requestAnimationFrame(() => void tick());
+        };
+        void tick();
+      })
+      .catch(() => setScanMsg('Izin kamera ditolak. Aktifkan izin kamera, atau ketik kode aset manual.'));
+    return () => {
+      stopped = true;
+      window.cancelAnimationFrame(raf);
+      stream?.getTracks().forEach((tr) => tr.stop());
+    };
+  }, [scanOpen]);
+
+  // Cetak lembar A4 berisi stiker terpilih (seperti menu Cetak Stiker QR bawaan).
+  const printSheetA4 = async () => {
+    const chosen = assets.filter((a) => checked.has(a.code));
+    const list = chosen.length > 0 ? chosen : selected ? [selected] : [];
+    if (list.length === 0) return;
+    const cards: string[] = [];
+    for (const a of list) {
+      const qr = await QRCode.toDataURL(assetDeepLink(a.code), { width: 320, margin: 1 });
+      cards.push(
+        `<div class="card"><img src="${qr}"/><div class="txt"><div class="brand">FMS MHKN</div>` +
+          `<div class="name">${a.name}</div><div class="code">${a.code}</div>` +
+          (a.location ? `<div>${a.location}</div>` : '') +
+          (a.merk ? `<div>Merk: ${a.merk}</div>` : '') +
+          (a.serial ? `<div>S/N: ${a.serial}</div>` : '') +
+          `<div class="hint">Scan: riwayat &amp; status</div></div></div>`
+      );
+    }
+    const w = window.open('', '_blank');
+    if (!w) return;
+    w.document.write(
+      `<!doctype html><html><head><meta charset="utf-8"><title>Cetak Stiker QR Aset FMS</title>` +
+        `<style>@page{size:A4 portrait;margin:8mm}*{box-sizing:border-box;font-family:Arial,sans-serif}` +
+        `body{margin:0}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:6mm}` +
+        `.card{border:2px solid #0f766e;border-radius:4mm;padding:4mm;display:flex;gap:4mm;align-items:center;page-break-inside:avoid}` +
+        `.card img{width:32mm;height:32mm}.brand{font-weight:800;font-size:11pt}` +
+        `.name{font-weight:800;font-size:14pt;line-height:1.2}.code{font-family:monospace;font-weight:800;color:#0f766e;font-size:13pt}` +
+        `.txt div{font-size:10pt}.hint{color:#64748b;font-size:8.5pt;margin-top:2mm}</style></head>` +
+        `<body><div class="grid">${cards.join('')}</div><script>window.onload=()=>window.print()<\/script></body></html>`
+    );
+    w.document.close();
+  };
+
   const detailRows = selected
     ? Object.entries(selected.raw)
         .map(([k, v]) => [k, str(v)] as const)
@@ -275,10 +363,10 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
       <div className="fms-ops-modal" style={{ maxWidth: 760, width: '96vw' }}>
         <div className="fms-ops-header">
           <div>
-            <h2>🏷️ QR Label Aset</h2>
+            <h2>▦ Cetak Stiker QR Aset FMS</h2>
             <p>
-              Cetak label, tempel di peralatan. Scan QR membuka halaman aset ini: riwayat laporan, tiket, dan akses
-              status BMS.
+              Tempel di fisik peralatan · Scan lewat tombol “Scan QR Aset” atau kamera HP untuk membuka riwayat,
+              tiket, dan status BMS peralatan tersebut.
             </p>
           </div>
           <button type="button" className="fms-ops-close" onClick={onClose} aria-label="Tutup">
@@ -294,6 +382,21 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
           placeholder="Cari kode aset, nama peralatan, lokasi, merk..."
           style={{ marginBottom: 10 }}
         />
+
+        {scanOpen && (
+          <div style={{ marginBottom: 12, textAlign: 'center' }}>
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              style={{ width: '100%', maxWidth: 420, borderRadius: 14, background: '#0f172a' }}
+            />
+            <div style={{ fontSize: 12, marginTop: 6, opacity: 0.85 }}>
+              {scanMsg || 'Arahkan kamera ke stiker QR peralatan…'}
+            </div>
+          </div>
+        )}
+        {!scanOpen && scanMsg && <div style={{ fontSize: 12, marginBottom: 10 }}>{scanMsg}</div>}
 
         {assets.length === 0 ? (
           <div style={{ padding: 18, textAlign: 'center', fontSize: 12.5, opacity: 0.8 }}>
@@ -320,6 +423,17 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
                   onClick={() => void downloadMassSheet()}
                 >
                   {massBusy ? 'Menyiapkan…' : `⬇ Unduh Massal (${checked.size} label)`}
+                </button>
+                <button
+                  type="button"
+                  className="fms-btn-secondary"
+                  disabled={checked.size === 0 && !selected}
+                  onClick={() => void printSheetA4()}
+                >
+                  🖨 Cetak A4 ({checked.size > 0 ? checked.size : selected ? 1 : 0})
+                </button>
+                <button type="button" className="fms-btn-secondary" onClick={() => setScanOpen((v) => !v)}>
+                  📷 Scan QR Aset
                 </button>
               </div>
               <div style={{ maxHeight: 340, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
