@@ -69,7 +69,8 @@ interface Props {
   canWrite?: boolean;
   userName?: string;
   fmsAssets?: Array<Record<string, unknown>>;
-  onClose: () => void;
+  onClose?: () => void;
+  page?: boolean;
 }
 
 const KATEGORI = ['Unplanned Downtime', 'Planned Maintenance'];
@@ -308,7 +309,7 @@ interface LogForm {
   contoh?: boolean;
 }
 
-export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canWrite = false, userName = '', fmsAssets = [], onClose }) => {
+export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canWrite = false, userName = '', fmsAssets = [], onClose, page = false }) => {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -403,7 +404,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
 
   useEffect(() => {
     if (!open) return;
-    document.body.classList.add('fms-monthly-open');
+    if (!page) document.body.classList.add('fms-monthly-open');
     void (async () => {
       await replayQueue();
       await load();
@@ -414,7 +415,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
       document.body.classList.remove('fms-monthly-open');
       window.removeEventListener('online', onOnline);
     };
-  }, [open, load, replayQueue]);
+  }, [open, page, load, replayQueue]);
 
   if (!open) return null;
 
@@ -700,15 +701,15 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
   );
 
   return (
-    <div className="fms-monthly-backdrop" role="dialog" aria-modal="true" aria-label="KPI Keandalan Alat Utilitas Gedung">
-      <div className="fms-monthly-shell">
+    <div className={page ? 'fms-kpi-page' : 'fms-monthly-backdrop'} {...(page ? {} : { role: 'dialog', 'aria-modal': true })} aria-label="KPI Keandalan Alat Utilitas Gedung">
+      <div className={`fms-monthly-shell${page ? ' fms-kpi-page-shell' : ''}`}>
         <div className="fms-monthly-header">
           <div>
             <span className="fms-monthly-kicker">Utilitas &amp; Energi · Mayapada Hospital Kuningan</span>
             <h2>KPI Keandalan Alat Utilitas Gedung</h2>
             <p>Log downtime dua tahap + rekap uptime target {fmt(tot.target, 1)}% — metode sama dengan KPI biomedis web IPM/PPM.</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Tutup KPI Keandalan">✕ Tutup</button>
+          {!page && onClose && <button type="button" onClick={onClose} aria-label="Tutup KPI Keandalan">✕ Tutup</button>}
         </div>
 
         <div className="fms-monthly-toolbar">

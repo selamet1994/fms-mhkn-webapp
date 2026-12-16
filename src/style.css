@@ -2389,10 +2389,15 @@ html.dark .fms-monthly-help,html.dark .fms-monthly-metric small{color:#94a3b8}
 body.fms-monthly-open .fms-quick-tools-bar,body.fms-monthly-open #fms-ops-fab{visibility:hidden!important;pointer-events:none!important}
 
 /* KPI Keandalan Alat Utilitas Gedung (lazy module, menu Utilitas & Energi) */
+/* Halaman menu biasa: tampil penuh di area konten utama, bukan pop-up. */
+body.fms-kpi-page-open #root main > *:not(.fms-kpi-page-host){display:none!important}
+.fms-kpi-page{width:100%}
+.fms-monthly-shell.fms-kpi-page-shell{height:auto;max-width:none;box-shadow:0 10px 34px rgba(15,23,42,.10);overflow:visible}
+.fms-kpi-page .fms-monthly-main{overflow:visible;padding-bottom:28px}
 .fms-kpi-print{display:none}
 @media print{
-  body.fms-printing-kpi #root,body.fms-printing-kpi #fms-ops-root>*:not(.fms-monthly-backdrop){display:none!important}
-  body.fms-printing-kpi .fms-monthly-backdrop{position:static;background:#fff;padding:0;overflow:visible}
+  body.fms-printing-kpi #root header,body.fms-printing-kpi #root footer,body.fms-printing-kpi #root main>*:not(.fms-kpi-page-host),body.fms-printing-kpi #fms-ops-root>*{display:none!important}
+  body.fms-printing-kpi .fms-monthly-backdrop,body.fms-printing-kpi .fms-kpi-page{position:static;background:#fff;padding:0;overflow:visible}
   body.fms-printing-kpi .fms-monthly-shell{height:auto;max-width:none;border:none;box-shadow:none;border-radius:0;background:#fff;color:#0f172a;overflow:visible}
   body.fms-printing-kpi .fms-monthly-header,body.fms-printing-kpi .fms-monthly-toolbar,body.fms-printing-kpi .fms-monthly-notice,body.fms-printing-kpi .fms-monthly-alert,body.fms-printing-kpi .fms-monthly-main{display:none!important}
   body.fms-printing-kpi .fms-kpi-print{display:block;padding:0;font-family:Calibri,Arial,sans-serif;color:#0f172a;font-size:10.5pt}

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 const BmsLiveModal = React.lazy(() =>
   import('./BmsLiveModal').then((m) => ({ default: m.BmsLiveModal }))
 );
@@ -124,7 +125,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   const [tasksOpen, setTasksOpen] = useState(false);
   const [assetQrOpen, setAssetQrOpen] = useState(false);
   const [monthlyReportOpen, setMonthlyReportOpen] = useState(false);
-  const [kpiOpen, setKpiOpen] = useState(false);
+  const [kpiHost, setKpiHost] = useState<HTMLElement | null>(null);
   const [assetQrCode, setAssetQrCode] = useState('');
   const [currentView, setCurrentView] = useState('');
 
@@ -171,7 +172,6 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         setReportOpen(false);
         setTasksOpen(false);
         setMonthlyReportOpen(false);
-        setKpiOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -194,21 +194,50 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
     };
   }, []);
 
-  // Item menu sidebar "KPI Keandalan Utilitas" (grup Utilitas & Energi di
-  // legacy) membuka modal KPI lewat jembatan ini, pola sama Tools IKE.
+  // KPI Keandalan Utilitas adalah halaman menu biasa (view
+  // kpi-keandalan-utilitas): isi KPI dirender penuh di area konten utama
+  // legacy (<main>), sidebar tetap tampil, tanpa pop-up/overlay.
+  const kpiPageOpen = loggedIn && currentView === 'kpi-keandalan-utilitas';
   useEffect(() => {
     const win = window as unknown as { __FMS_OPEN_KPI_KEANDALAN__?: () => void };
     win.__FMS_OPEN_KPI_KEANDALAN__ = () => {
-      if (!loggedIn) return;
-      const cur = getSnapshot();
-      setSnap(cur);
-      setKpiOpen(true);
-      triggerLazyHydrationIfNeeded(cur, setSnap);
+      if (loggedIn) navigateToView('kpi-keandalan-utilitas');
     };
     return () => {
       delete win.__FMS_OPEN_KPI_KEANDALAN__;
     };
   }, [loggedIn]);
+
+  useEffect(() => {
+    if (!kpiPageOpen) {
+      setKpiHost(null);
+      document.body.classList.remove('fms-kpi-page-open');
+      return;
+    }
+    const cur = getSnapshot();
+    setSnap(cur);
+    triggerLazyHydrationIfNeeded(cur, setSnap);
+    document.body.classList.add('fms-kpi-page-open');
+    let host: HTMLElement | null = null;
+    const ensureHost = () => {
+      const main = document.querySelector('#root main');
+      if (!main) return;
+      if (!host) {
+        host = document.createElement('div');
+        host.className = 'fms-kpi-page-host';
+      }
+      if (host.parentElement !== main) main.appendChild(host);
+      setKpiHost((prev) => (prev === host ? prev : host));
+    };
+    ensureHost();
+    const timer = window.setInterval(ensureHost, 600);
+    return () => {
+      window.clearInterval(timer);
+      document.body.classList.remove('fms-kpi-page-open');
+      host?.remove();
+      setKpiHost(null);
+    };
+  }, [kpiPageOpen]);
 
   useEffect(() => {
     if (!loggedIn) return;
@@ -903,18 +932,20 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
           />
         </React.Suspense>
       )}
-      {kpiOpen && loggedIn && (
-        <React.Suspense fallback={null}>
-          <KpiKeandalanModal
-            open={kpiOpen}
-            isAdmin={isAdmin}
-            canWrite={loggedIn}
-            userName={userName}
-            fmsAssets={snap.fmsAssets}
-            onClose={() => setKpiOpen(false)}
-          />
-        </React.Suspense>
-      )}
+      {kpiPageOpen && kpiHost &&
+        createPortal(
+          <React.Suspense fallback={<div className="fms-monthly-notice">Memuat KPI Keandalan Utilitas…</div>}>
+            <KpiKeandalanModal
+              open
+              page
+              isAdmin={isAdmin}
+              canWrite={loggedIn}
+              userName={userName}
+              fmsAssets={snap.fmsAssets}
+            />
+          </React.Suspense>,
+          kpiHost
+        )}
       {assetQrOpen && (
         <React.Suspense fallback={null}>
           <AssetQrModal

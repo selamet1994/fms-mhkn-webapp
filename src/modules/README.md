@@ -31,7 +31,8 @@ await callGas('saveReport', reportPayload);
 `KpiKeandalanModal.tsx` adalah modul lazy dengan item menu sidebar tersendiri
 "KPI Keandalan Utilitas" di grup Utilitas & Energi (sejajar Air & KWH/KWH
 Panel/Uji Fungsi/Tools IKE, hanya tampil untuk pengguna login; item legacy
-membuka modal lewat `window.__FMS_OPEN_KPI_KEANDALAN__`, pola sama Tools IKE).
+menavigasi ke view `kpi-keandalan-utilitas` dan isinya tampil sebagai halaman
+menu biasa penuh di area konten utama, bukan pop-up).
 Metodenya sama persis dengan KPI Keandalan biomedis web IPM/PPM v2.1.1: log
 downtime Unplanned/Planned dua tahap (BERLANGSUNG -> Selesai Sekarang,
 estimasi elapsed hidup + proyeksi, log berlangsung tidak masuk angka final),
