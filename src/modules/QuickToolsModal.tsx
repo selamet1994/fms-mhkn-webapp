@@ -11,6 +11,9 @@ const AssetQrModal = React.lazy(() =>
 const MonthlyReportModal = React.lazy(() =>
   import('./MonthlyReportModal').then((m) => ({ default: m.MonthlyReportModal }))
 );
+const KpiKeandalanModal = React.lazy(() =>
+  import('./KpiKeandalanModal').then((m) => ({ default: m.KpiKeandalanModal }))
+);
 
 interface FmsSnapshot {
   month?: string;
@@ -121,6 +124,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   const [tasksOpen, setTasksOpen] = useState(false);
   const [assetQrOpen, setAssetQrOpen] = useState(false);
   const [monthlyReportOpen, setMonthlyReportOpen] = useState(false);
+  const [kpiOpen, setKpiOpen] = useState(false);
   const [assetQrCode, setAssetQrCode] = useState('');
   const [currentView, setCurrentView] = useState('');
 
@@ -167,6 +171,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         setReportOpen(false);
         setTasksOpen(false);
         setMonthlyReportOpen(false);
+        setKpiOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -563,6 +568,26 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
             >
               ⚡ Tools IKE • SNI
             </button>
+            {loggedIn && ['utilities', 'panel-kwh', 'utility-test', 'tools-ike-sni'].includes(currentView) && (
+              <button
+                type="button"
+                onClick={() => { const cur = getSnapshot(); setSnap(cur); setKpiOpen(true); triggerLazyHydrationIfNeeded(cur, setSnap); }}
+                title="KPI Keandalan Alat Utilitas Gedung — log downtime dua tahap & rekap uptime target 98% (Genset, Chiller, AHU, dll)"
+                style={{
+                  border: '1px solid rgba(45,212,191,0.55)',
+                  background: 'rgba(19,78,74,0.92)',
+                  color: '#ccfbf1',
+                  borderRadius: 999,
+                  padding: '5px 11px',
+                  fontSize: 11.5,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  backdropFilter: 'blur(8px)',
+                }}
+              >
+                KPI Keandalan Utilitas
+              </button>
+            )}
             {loggedIn && currentView === 'reports' && (
               <button
                 type="button"
@@ -879,6 +904,18 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
               utilityLogs: (snap.kwhLogs || []).length + (snap.pdamLogs || []).length + (snap.solarLogs || []).length,
             }}
             onClose={() => setMonthlyReportOpen(false)}
+          />
+        </React.Suspense>
+      )}
+      {kpiOpen && loggedIn && (
+        <React.Suspense fallback={null}>
+          <KpiKeandalanModal
+            open={kpiOpen}
+            isAdmin={isAdmin}
+            canWrite={loggedIn}
+            userName={userName}
+            fmsAssets={snap.fmsAssets}
+            onClose={() => setKpiOpen(false)}
           />
         </React.Suspense>
       )}

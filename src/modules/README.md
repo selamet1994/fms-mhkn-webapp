@@ -25,3 +25,20 @@ await callGas('saveReport', reportPayload);
 ## Laporan Bulanan FMSGA
 
 `MonthlyReportModal.tsx` adalah modul lazy khusus admin untuk menyusun laporan bulanan FMSGA: draft lokal per periode, cek data, ekspor JSON/CSV, cetak ringkasan A4, dan sinkronisasi draft ke sheet `MonthlyReports` melalui Apps Script. Panduan lengkap: `docs/monthly-report-fmsga.md`.
+
+## KPI Keandalan Alat Utilitas Gedung
+
+`KpiKeandalanModal.tsx` adalah modul lazy di menu Utilitas & Energi (tombol
+"KPI Keandalan Utilitas" pada view Air & KWH/KWH Panel/Uji Fungsi/Tools IKE).
+Metodenya sama persis dengan KPI Keandalan biomedis web IPM/PPM v2.1.1: log
+downtime Unplanned/Planned dua tahap (BERLANGSUNG -> Selesai Sekarang,
+estimasi elapsed hidup + proyeksi, log berlangsung tidak masuk angka final),
+rekap uptime target 98%, cetak A4 landscape, unduh Excel/CSV. Bedanya alatnya
+utilitas gedung: daftar bawaan contoh (Genset, Chiller, AHU, Boiler, Lift,
+UPS, Pompa Air, STP/WTP, Panel Distribusi, Fire Alarm) bisa diubah admin,
+alat tambahan dipilih dari data Aset FMS (referensi id aset, tanpa duplikasi
+master) atau ditambah manual bila belum terdaftar. Data tersimpan di sheet
+`KPI_Downtime_Logs` + `KPI_Keandalan_Config` (DB_Biomedis_SDM_SPO) lewat RPC
+`getKpiKeandalanData`/`saveKpiDowntimeLog`/`deleteKpiDowntimeLog` (USER/ADMIN)
+dan `saveKpiDeviceConfig` (khusus ADMIN). Data awal kosong + tepat 1 contoh
+terhapus permanen. Cache + antrean mutasi offline di localStorage.

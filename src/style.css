@@ -2387,3 +2387,18 @@ html.dark .fms-monthly-help,html.dark .fms-monthly-metric small{color:#94a3b8}
   @page{size:A4;margin:14mm}
 }
 body.fms-monthly-open .fms-quick-tools-bar,body.fms-monthly-open #fms-ops-fab{visibility:hidden!important;pointer-events:none!important}
+
+/* KPI Keandalan Alat Utilitas Gedung (lazy module, menu Utilitas & Energi) */
+.fms-kpi-print{display:none}
+@media print{
+  body.fms-printing-kpi #root,body.fms-printing-kpi #fms-ops-root>*:not(.fms-monthly-backdrop){display:none!important}
+  body.fms-printing-kpi .fms-monthly-backdrop{position:static;background:#fff;padding:0;overflow:visible}
+  body.fms-printing-kpi .fms-monthly-shell{height:auto;max-width:none;border:none;box-shadow:none;border-radius:0;background:#fff;color:#0f172a;overflow:visible}
+  body.fms-printing-kpi .fms-monthly-header,body.fms-printing-kpi .fms-monthly-toolbar,body.fms-printing-kpi .fms-monthly-notice,body.fms-printing-kpi .fms-monthly-alert,body.fms-printing-kpi .fms-monthly-main{display:none!important}
+  body.fms-printing-kpi .fms-kpi-print{display:block;padding:0;font-family:Calibri,Arial,sans-serif;color:#0f172a;font-size:10.5pt}
+  .fms-kpi-print h1{font-size:16pt;margin:0 0 4px}.fms-kpi-print h2{font-size:12.5pt;margin:16px 0 6px}
+  .fms-kpi-print table{width:100%;border-collapse:collapse;margin:8px 0;font-size:9pt}
+  .fms-kpi-print th,.fms-kpi-print td{border:1px solid #cbd5e1;padding:5px 6px;text-align:left;vertical-align:top}
+  .fms-kpi-print th{background:#ecfdf5}
+  @page{size:A4 landscape;margin:12mm}
+}

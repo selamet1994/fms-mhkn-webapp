@@ -102,6 +102,10 @@ const VENDOR_BA_HEADERS_ = [
 const SHEET_FMS_ASSETS = 'Aset_FMS';
 const SHEET_MONTHLY_REPORTS = 'MonthlyReports';
 const MONTHLY_REPORT_HEADERS_ = ['period','status','payloadGzipBase64','updatedAt','updatedBy','createdAt'];
+const SHEET_KPI_DOWNTIME_LOGS = 'KPI_Downtime_Logs';
+const SHEET_KPI_CONFIG = 'KPI_Keandalan_Config';
+const KPI_DOWNTIME_HEADERS_ = ['id','unitId','unitNama','tanggal','kategori','gejala','tindakan','jamMulai','tanggalSelesai','jamSelesai','durasiJam','status','penanganan','teknisi','contoh','createdBy','createdAt','updatedAt'];
+const KPI_CONFIG_HEADERS_ = ['unitId','nama','merk','serial','ruangan','hariKerja','jamPerHari','target','removed','updatedBy','updatedAt'];
 const FMS_ASSETS_HEADERS_ = [
   'id',
   'no',
@@ -521,6 +525,8 @@ const SPLIT_DB_GROUPS_ = {
     fileName: 'DB_Biomedis_SDM_SPO',
     sheets: [
       'Biomedis_Data',
+      SHEET_KPI_DOWNTIME_LOGS,
+      SHEET_KPI_CONFIG,
       SHEET_ROSTER,
       'Training_FMS',
       'Technical_Meeting',
@@ -5694,6 +5700,271 @@ function saveMonthlyReportDraft(draft) {
   }
 }
 
+
+/* ============================================================================
+ * KPI KEANDALAN ALAT UTILITAS GEDUNG (metode sama dengan KPI biomedis web IPM/PPM v2.1.1)
+ * Log downtime Unplanned/Planned dua tahap: status 'berlangsung' (jam mulai
+ * dicatat, jam selesai kosong) -> 'selesai' (durasi final dihitung server).
+ * Log berlangsung tidak masuk angka final rekap/cetak (dihitung frontend).
+ * Baca: semua sesi login. Tulis log: USER/ADMIN. Konfigurasi alat: ADMIN.
+ * Data awal kosong + tepat 1 contoh yang terhapus permanen (penanda seed di
+ * sheet config mencegah contoh muncul lagi setelah dihapus).
+ * ========================================================================== */
+const KPI_KATEGORI_ = ['Unplanned Downtime', 'Planned Maintenance'];
+const KPI_PENANGANAN_ = ['Mandiri Teknisi FMS', 'Eskalasi Vendor', 'Kolaborasi Teknisi FMS & Vendor'];
+const KPI_SEED_MARKER_ID_ = '__kpi_seed__';
+const KPI_EXAMPLE_ID_ = 'contoh-kpi-1';
+
+function ensureKpiSheet_(sheetName, headers) {
+  var targetSs = getSpreadsheetForSheet_(sheetName, getSpreadsheet_());
+  var sheet = targetSs.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = targetSs.insertSheet(sheetName);
+    sheet.appendRow(headers);
+    try {
+      sheet.getRange(1, 1, 1, headers.length)
+        .setFontWeight('bold').setBackground('#047857').setFontColor('#ffffff');
+      sheet.setFrozenRows(1);
+    } catch (e) {}
+  } else {
+    ensureSheetHeaders_(sheet, headers);
+  }
+  return sheet;
+}
+
+function kpiSheetRows_(sheet, headers) {
+  var values = sheet.getDataRange().getValues();
+  var rows = [];
+  for (var i = 1; i < values.length; i++) {
+    if (!values[i][0]) continue;
+    var obj = { _row: i + 1 };
+    for (var j = 0; j < headers.length; j++) {
+      var v = values[i][j];
+      obj[headers[j]] = v instanceof Date
+        ? Utilities.formatDate(v, APP_TIMEZONE_, 'yyyy-MM-dd')
+        : v;
+    }
+    rows.push(obj);
+  }
+  return rows;
+}
+
+function kpiCleanText_(value, maxLen) {
+  return String(value === undefined || value === null ? '' : value).trim().slice(0, maxLen || 500);
+}
+
+function kpiValidDate_(value) {
+  var v = String(value || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return '';
+  var parts = v.split('-');
+  var d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  if (d.getFullYear() !== Number(parts[0]) || d.getMonth() !== Number(parts[1]) - 1 || d.getDate() !== Number(parts[2])) return '';
+  return v;
+}
+
+function kpiValidTime_(value) {
+  var m = String(value || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return '';
+  var h = Number(m[1]), min = Number(m[2]);
+  if (h > 23 || min > 59) return '';
+  return (h < 10 ? '0' : '') + h + ':' + m[2];
+}
+
+// Durasi final jam 2 desimal; selesai < mulai di hari yang sama = lintas tengah malam.
+function kpiDurasiJam_(tanggalMulai, jamMulai, tanggalSelesai, jamSelesai) {
+  function toDate(tgl, jam) {
+    var d = tgl.split('-'), t = jam.split(':');
+    return new Date(Number(d[0]), Number(d[1]) - 1, Number(d[2]), Number(t[0]), Number(t[1]));
+  }
+  var a = toDate(tanggalMulai, jamMulai);
+  var b = toDate(tanggalSelesai || tanggalMulai, jamSelesai);
+  if (b < a && (!tanggalSelesai || tanggalSelesai === tanggalMulai)) {
+    b = new Date(b.getTime() + 86400000);
+  }
+  return Math.round(Math.max(0, b - a) / 3600000 * 100) / 100;
+}
+
+function kpiMaybeSeedExample_(session) {
+  if (!session || (session.role !== 'ADMIN' && session.role !== 'USER')) return;
+  var cfgSheet = ensureKpiSheet_(SHEET_KPI_CONFIG, KPI_CONFIG_HEADERS_);
+  var cfgRows = kpiSheetRows_(cfgSheet, KPI_CONFIG_HEADERS_);
+  for (var i = 0; i < cfgRows.length; i++) {
+    if (String(cfgRows[i].unitId) === KPI_SEED_MARKER_ID_) return; // sudah pernah ditanam
+  }
+  var logSheet = ensureKpiSheet_(SHEET_KPI_DOWNTIME_LOGS, KPI_DOWNTIME_HEADERS_);
+  var logRows = kpiSheetRows_(logSheet, KPI_DOWNTIME_HEADERS_);
+  var now = nowWibIso_();
+  var today = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM-dd');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    cfgSheet.appendRow([KPI_SEED_MARKER_ID_, '', '', '', '', '', '', '', 1, session.username, now]);
+    if (logRows.length === 0) {
+      logSheet.appendRow([KPI_EXAMPLE_ID_, 'kpi-genset', 'Genset', today, 'Unplanned Downtime',
+        'CONTOH — hapus bila tidak perlu: genset gagal start otomatis saat uji beban (contoh isian)',
+        'CONTOH: cek baterai starter, bahan bakar & panel AMF sesuai SOP',
+        '08:00', today, '10:00', 2, 'selesai', 'Mandiri Teknisi FMS',
+        'Teknisi FMS (contoh)', 1, session.username, now, now]);
+    }
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getKpiKeandalanData() {
+  var session = requireVerifiedSession_('');
+  kpiMaybeSeedExample_(session);
+  var logSheet = ensureKpiSheet_(SHEET_KPI_DOWNTIME_LOGS, KPI_DOWNTIME_HEADERS_);
+  var cfgSheet = ensureKpiSheet_(SHEET_KPI_CONFIG, KPI_CONFIG_HEADERS_);
+  var logs = kpiSheetRows_(logSheet, KPI_DOWNTIME_HEADERS_).map(function (r) {
+    return {
+      id: String(r.id), unitId: String(r.unitId || ''), unitNama: String(r.unitNama || ''),
+      tanggal: kpiValidDate_(r.tanggal) || String(r.tanggal || ''), kategori: String(r.kategori || ''),
+      gejala: String(r.gejala || ''), tindakan: String(r.tindakan || ''),
+      jamMulai: kpiValidTime_(r.jamMulai), tanggalSelesai: kpiValidDate_(r.tanggalSelesai),
+      jamSelesai: kpiValidTime_(r.jamSelesai),
+      durasiJam: r.durasiJam === '' || r.durasiJam === null ? null : Number(r.durasiJam),
+      status: String(r.status || (r.jamSelesai ? 'selesai' : 'berlangsung')),
+      penanganan: String(r.penanganan || ''), teknisi: String(r.teknisi || ''),
+      contoh: Number(r.contoh) === 1, createdBy: String(r.createdBy || ''),
+      createdAt: String(r.createdAt || ''), updatedAt: String(r.updatedAt || '')
+    };
+  });
+  var config = kpiSheetRows_(cfgSheet, KPI_CONFIG_HEADERS_)
+    .filter(function (r) { return String(r.unitId) !== KPI_SEED_MARKER_ID_; })
+    .map(function (r) {
+      return {
+        unitId: String(r.unitId), nama: String(r.nama || ''), merk: String(r.merk || ''),
+        serial: String(r.serial || ''), ruangan: String(r.ruangan || ''),
+        hariKerja: Number(r.hariKerja) || 26, jamPerHari: Number(r.jamPerHari) || 12,
+        target: Number(r.target) || 98, removed: Number(r.removed) === 1,
+        updatedBy: String(r.updatedBy || ''), updatedAt: String(r.updatedAt || '')
+      };
+    });
+  return { ok: true, logs: logs, config: config };
+}
+
+function saveKpiDowntimeLog(payload) {
+  var session = assertWritableActorRole_('');
+  if (!payload || typeof payload !== 'object') throw new Error('Payload log downtime tidak valid.');
+  var unitId = kpiCleanText_(payload.unitId, 80);
+  var unitNama = kpiCleanText_(payload.unitNama, 120);
+  var tanggal = kpiValidDate_(payload.tanggal);
+  var kategori = KPI_KATEGORI_.indexOf(String(payload.kategori || '')) >= 0 ? String(payload.kategori) : '';
+  var gejala = kpiCleanText_(payload.gejala, 1000);
+  var tindakan = kpiCleanText_(payload.tindakan, 1000);
+  var jamMulai = kpiValidTime_(payload.jamMulai);
+  var status = String(payload.status || '') === 'berlangsung' ? 'berlangsung' : 'selesai';
+  var penanganan = KPI_PENANGANAN_.indexOf(String(payload.penanganan || '')) >= 0
+    ? String(payload.penanganan) : KPI_PENANGANAN_[0];
+  var teknisi = kpiCleanText_(payload.teknisi, 160);
+  if (!unitId || !unitNama) throw new Error('Pilih alat utilitas gedung dulu.');
+  if (!tanggal) throw new Error('Tanggal mulai wajib diisi dengan benar.');
+  if (!kategori) throw new Error('Kategori kejadian tidak valid.');
+  if (!gejala) throw new Error('Gejala / kode error wajib diisi.');
+  if (!jamMulai) throw new Error('Jam mulai berhenti wajib diisi.');
+  var tanggalSelesai = '', jamSelesai = '', durasiJam = '';
+  if (status === 'selesai') {
+    tanggalSelesai = kpiValidDate_(payload.tanggalSelesai) || tanggal;
+    jamSelesai = kpiValidTime_(payload.jamSelesai);
+    if (!jamSelesai) throw new Error('Jam kembali normal wajib diisi untuk status Sudah normal.');
+    if (!teknisi) throw new Error('Nama teknisi / vendor wajib diisi.');
+    durasiJam = kpiDurasiJam_(tanggal, jamMulai, tanggalSelesai, jamSelesai);
+  }
+  var id = kpiCleanText_(payload.id, 80) ||
+    ('dt' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var sheet = ensureKpiSheet_(SHEET_KPI_DOWNTIME_LOGS, KPI_DOWNTIME_HEADERS_);
+    var rows = kpiSheetRows_(sheet, KPI_DOWNTIME_HEADERS_);
+    var existing = null;
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i].id) === id) { existing = rows[i]; break; }
+    }
+    var now = nowWibIso_();
+    var rowValues = [id, unitId, unitNama, tanggal, kategori, gejala, tindakan, jamMulai,
+      tanggalSelesai, jamSelesai, durasiJam, status, penanganan, teknisi,
+      existing ? (Number(existing.contoh) === 1 ? 1 : '') : (payload.contoh ? 1 : ''),
+      existing ? String(existing.createdBy || session.username) : session.username,
+      existing ? String(existing.createdAt || now) : now, now];
+    if (existing) {
+      sheet.getRange(existing._row, 1, 1, KPI_DOWNTIME_HEADERS_.length).setValues([rowValues]);
+    } else {
+      sheet.appendRow(rowValues);
+    }
+    SpreadsheetApp.flush();
+    return { ok: true, id: id, status: status, durasiJam: durasiJam === '' ? null : durasiJam, updatedAt: now };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteKpiDowntimeLog(id) {
+  var session = assertWritableActorRole_('');
+  var cleanId = kpiCleanText_(id, 80);
+  if (!cleanId) throw new Error('ID log downtime tidak valid.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var sheet = ensureKpiSheet_(SHEET_KPI_DOWNTIME_LOGS, KPI_DOWNTIME_HEADERS_);
+    var rows = kpiSheetRows_(sheet, KPI_DOWNTIME_HEADERS_);
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i].id) === cleanId) {
+        var isCreator = String(rows[i].createdBy || '') === session.username;
+        if (session.role !== 'ADMIN' && !isCreator && Number(rows[i].contoh) !== 1) {
+          throw new Error('Hanya admin atau pencatat yang dapat menghapus log downtime ini.');
+        }
+        sheet.deleteRow(rows[i]._row);
+        SpreadsheetApp.flush();
+        return { ok: true, id: cleanId };
+      }
+    }
+    return { ok: true, id: cleanId, alreadyGone: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveKpiDeviceConfig(payload) {
+  var session = requireVerifiedSession_('');
+  if (!session || session.role !== 'ADMIN') throw new Error(ACCESS_DENIED_ERR_);
+  if (!payload || typeof payload !== 'object') throw new Error('Payload konfigurasi alat tidak valid.');
+  var unitId = kpiCleanText_(payload.unitId, 80);
+  if (!unitId || unitId === KPI_SEED_MARKER_ID_) throw new Error('ID alat tidak valid.');
+  var hariKerja = Number(payload.hariKerja);
+  var jamPerHari = Number(payload.jamPerHari);
+  var target = Number(payload.target);
+  if (!(hariKerja >= 1 && hariKerja <= 31)) throw new Error('Hari kerja per bulan harus 1–31.');
+  if (!(jamPerHari > 0 && jamPerHari <= 24)) throw new Error('Jam operasional per hari harus 1–24.');
+  if (!(target > 0 && target <= 100)) throw new Error('Target KPI harus 1–100%.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var sheet = ensureKpiSheet_(SHEET_KPI_CONFIG, KPI_CONFIG_HEADERS_);
+    var rows = kpiSheetRows_(sheet, KPI_CONFIG_HEADERS_);
+    var existing = null;
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i].unitId) === unitId) { existing = rows[i]; break; }
+    }
+    var now = nowWibIso_();
+    var rowValues = [unitId, kpiCleanText_(payload.nama, 120) || unitId,
+      kpiCleanText_(payload.merk, 200), kpiCleanText_(payload.serial, 200),
+      kpiCleanText_(payload.ruangan, 120), hariKerja, jamPerHari, target,
+      payload.removed ? 1 : '', session.username, now];
+    if (existing) {
+      sheet.getRange(existing._row, 1, 1, KPI_CONFIG_HEADERS_.length).setValues([rowValues]);
+    } else {
+      sheet.appendRow(rowValues);
+    }
+    SpreadsheetApp.flush();
+    return { ok: true, unitId: unitId, updatedAt: now };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function getRpcAllowlist_() {
   return {
     healthCheck: function () {
@@ -5818,7 +6089,11 @@ function getRpcAllowlist_() {
     saveBmsBridgeConfig: saveBmsBridgeConfig,
     listMonthlyReportDrafts: listMonthlyReportDrafts,
     getMonthlyReportDraft: getMonthlyReportDraft,
-    saveMonthlyReportDraft: saveMonthlyReportDraft
+    saveMonthlyReportDraft: saveMonthlyReportDraft,
+    getKpiKeandalanData: getKpiKeandalanData,
+    saveKpiDowntimeLog: saveKpiDowntimeLog,
+    deleteKpiDowntimeLog: deleteKpiDowntimeLog,
+    saveKpiDeviceConfig: saveKpiDeviceConfig
   };
 }
 
