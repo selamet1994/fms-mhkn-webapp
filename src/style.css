@@ -2590,3 +2590,74 @@ body.fms-kpi-page-open #root main > *:not(.fms-kpi-page-host){display:none!impor
   @media (max-width: 1279px) { body::after { bottom: 76px; } }
   @media print { body::after { display: none !important; } }
 }
+
+/* ==========================================================================
+ * LOGIN C TERANG + A GELAP & KOREKSI KONTRAS — 2026-12-16
+ * Login mengikuti mode: terang Mayapada Blue, gelap Emerald Glass.
+ * Dropdown akun/header: teks wajib terbaca jelas di kedua mode.
+ * ========================================================================== */
+@media screen {
+  /* --- Login mode terang (C Mayapada Blue) --- */
+  html:not(.dark) .fms-login-gate {
+    background:
+      radial-gradient(circle at 12% 12%, rgba(0,119,200,.28) 0%, transparent 44%),
+      radial-gradient(circle at 88% 16%, rgba(0,169,157,.26) 0%, transparent 42%),
+      linear-gradient(150deg,#004b8d 0%,#0077c8 48%,#00a99d 100%) !important;
+    color:#fff !important;
+  }
+  html:not(.dark) .fms-login-badge{color:#e0f2fe;background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.45)}
+  html:not(.dark) .fms-login-title{background:linear-gradient(95deg,#fff 10%,#bae6fd 55%,#99f6e4 100%);-webkit-background-clip:text;background-clip:text}
+  html:not(.dark) .fms-login-sub{color:rgba(255,255,255,.92)}
+  html:not(.dark) .fms-login-pill{color:#fff;background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.4)}
+  html:not(.dark) .fms-login-card-wrap{background:linear-gradient(135deg,rgba(255,255,255,.95),rgba(186,230,253,.9),rgba(153,246,228,.85));border-radius:26px;box-shadow:0 28px 60px -18px rgba(0,58,110,.65)}
+  html:not(.dark) .fms-login-foot{color:rgba(255,255,255,.92)}
+  /* --- Login mode gelap (A Emerald Glass) --- */
+  html.dark .fms-login-gate{
+    background:
+      radial-gradient(circle at 14% 14%,rgba(46,229,157,.28) 0%,transparent 44%),
+      radial-gradient(circle at 86% 18%,rgba(14,165,164,.24) 0%,transparent 42%),
+      linear-gradient(155deg,#04120d 0%,#052e22 52%,#065f46 100%) !important;
+    color:#eafff4 !important;
+  }
+  html.dark .fms-login-card-wrap{background:linear-gradient(135deg,rgba(46,229,157,.75),rgba(14,165,164,.55),rgba(255,255,255,.18));border-radius:26px;box-shadow:0 28px 64px -18px rgba(0,0,0,.8),0 0 36px -12px rgba(46,229,157,.5)}
+  .fms-login-card-wrap > main > div,.fms-login-card-wrap > div > div{border-radius:24px !important}
+  .fms-login-card-wrap input{color:#0b2a4a !important;background:#f4f9fd !important;border:1.5px solid #bcd9ee !important;border-radius:14px !important}
+  .fms-login-card-wrap input::placeholder{color:#6b87a3 !important;opacity:1}
+  .fms-login-card-wrap label{color:#244a6b !important;font-weight:700}
+  html.dark .fms-login-card-wrap input{color:#eafff4 !important;background:rgba(4,18,13,.82) !important;border-color:rgba(46,229,157,.45) !important}
+  html.dark .fms-login-card-wrap input::placeholder{color:#9fd8bb !important}
+  html.dark .fms-login-card-wrap label{color:#c9f5de !important}
+
+  /* --- Koreksi kontras dropdown akun & panel header ---
+     Aturan header gradien mewarnai semua teks header putih; panel dropdown
+     berlatar putih harus kembali gelap (terang) / panel gelap teks terang. */
+  html:not(.dark) #root header [role="menu"],
+  html:not(.dark) #root header .absolute.rounded-2xl,
+  html:not(.dark) #root header .absolute.rounded-xl {
+    background:#ffffff !important;color:#0b2a4a !important;
+    border:1px solid #d3e5f2 !important;box-shadow:0 24px 50px -16px rgba(0,58,110,.35) !important;
+  }
+  html:not(.dark) #root header [role="menu"] *,
+  html:not(.dark) #root header .absolute.rounded-2xl *,
+  html:not(.dark) #root header .absolute.rounded-xl * { color:#0b2a4a !important; }
+  html:not(.dark) #root header [role="menu"] button:hover,
+  html:not(.dark) #root header .absolute button:hover { background:#eaf3fb !important; }
+  html:not(.dark) #root header [role="menu"] .text-red-600,
+  html:not(.dark) #root header .absolute .text-red-600 { color:#dc2626 !important; }
+  html.dark #root header [role="menu"],
+  html.dark #root header .absolute.rounded-2xl,
+  html.dark #root header .absolute.rounded-xl {
+    background:#07231a !important;color:#eafff4 !important;
+    border:1px solid rgba(46,229,157,.35) !important;box-shadow:0 24px 54px -16px rgba(0,0,0,.8) !important;
+  }
+  html.dark #root header [role="menu"] *,
+  html.dark #root header .absolute.rounded-2xl *,
+  html.dark #root header .absolute.rounded-xl * { color:#eafff4 !important; }
+  html.dark #root header [role="menu"] button:hover,
+  html.dark #root header .absolute button:hover { background:rgba(46,229,157,.16) !important; }
+  html.dark #root header [role="menu"] .text-red-600,
+  html.dark #root header .absolute .text-red-600 { color:#fca5a5 !important; }
+  /* Teks sekunder/muted di konten utama tetap terbaca */
+  html:not(.dark) #root main .text-slate-400,html:not(.dark) #root main .text-slate-500{color:#4d6b8a !important}
+  html.dark #root main .text-slate-400,html.dark #root main .text-slate-500{color:#9fd8bb !important}
+}
