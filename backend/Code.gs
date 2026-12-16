@@ -5740,9 +5740,22 @@ function kpiSheetRows_(sheet, headers) {
     var obj = { _row: i + 1 };
     for (var j = 0; j < headers.length; j++) {
       var v = values[i][j];
-      obj[headers[j]] = v instanceof Date
-        ? Utilities.formatDate(v, APP_TIMEZONE_, 'yyyy-MM-dd')
-        : v;
+      // Sheets dapat mengubah teks 'HH:mm' menjadi sel waktu (Date 1899-12-30)
+      // dan teks tanggal menjadi sel tanggal. Format sesuai kolomnya agar
+      // jamMulai/jamSelesai tidak hilang saat dibaca kembali.
+      if (v instanceof Date) {
+        var hname = headers[j];
+        obj[hname] = /^jam/.test(hname)
+          ? Utilities.formatDate(v, APP_TIMEZONE_, 'HH:mm')
+          : (/At$/.test(hname)
+            ? Utilities.formatDate(v, APP_TIMEZONE_, "yyyy-MM-dd'T'HH:mm:ssXXX")
+            : Utilities.formatDate(v, APP_TIMEZONE_, 'yyyy-MM-dd'));
+      } else if (/^jam/.test(headers[j]) && typeof v === 'number' && v >= 0 && v < 1) {
+        var totalMin = Math.round(v * 24 * 60) % (24 * 60);
+        obj[headers[j]] = ('0' + Math.floor(totalMin / 60)).slice(-2) + ':' + ('0' + (totalMin % 60)).slice(-2);
+      } else {
+        obj[headers[j]] = v;
+      }
     }
     rows.push(obj);
   }
@@ -5822,7 +5835,9 @@ function getKpiKeandalanData() {
       id: String(r.id), unitId: String(r.unitId || ''), unitNama: String(r.unitNama || ''),
       tanggal: kpiValidDate_(r.tanggal) || String(r.tanggal || ''), kategori: String(r.kategori || ''),
       gejala: String(r.gejala || ''), tindakan: String(r.tindakan || ''),
-      jamMulai: kpiValidTime_(r.jamMulai), tanggalSelesai: kpiValidDate_(r.tanggalSelesai),
+      // Cadangan data lama: bila sel jamMulai kosong, pakai jam createdAt.
+      jamMulai: kpiValidTime_(r.jamMulai) || kpiValidTime_(String(r.createdAt || '').slice(11, 16)),
+      tanggalSelesai: kpiValidDate_(r.tanggalSelesai),
       jamSelesai: kpiValidTime_(r.jamSelesai),
       durasiJam: r.durasiJam === '' || r.durasiJam === null ? null : Number(r.durasiJam),
       status: String(r.status || (r.jamSelesai ? 'selesai' : 'berlangsung')),

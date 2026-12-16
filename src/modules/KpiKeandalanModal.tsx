@@ -130,9 +130,26 @@ function fmtDateId(ymd: string): string {
 function isOngoing(l: KpiLog): boolean {
   return l.status === 'berlangsung' || (!l.status && !l.jamSelesai);
 }
+// Jam dari Spreadsheet bisa datang sebagai 'HH:mm', 'HH:mm:ss', ISO datetime,
+// atau pecahan hari (sel waktu Sheets). Normalisasi semuanya ke 'HH:mm'.
+function normJam(jam: unknown): string {
+  if (typeof jam === 'number' && jam >= 0 && jam < 1) {
+    const totalMin = Math.round(jam * 24 * 60) % (24 * 60);
+    return `${String(Math.floor(totalMin / 60)).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
+  }
+  const t = String(jam || '').match(/(\d{1,2}):(\d{2})/);
+  if (!t) return '';
+  const h = Number(t[1]);
+  const m = Number(t[2]);
+  if (h > 23 || m > 59) return '';
+  return `${String(h).padStart(2, '0')}:${t[2]}`;
+}
+function normLog(l: KpiLog): KpiLog {
+  return { ...l, jamMulai: normJam(l.jamMulai), jamSelesai: normJam(l.jamSelesai) };
+}
 function dateTime(tanggal: string, jam: string): Date | null {
   const d = String(tanggal || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
-  const t = String(jam || '').match(/^(\d{1,2}):(\d{2})/);
+  const t = normJam(jam).match(/^(\d{2}):(\d{2})$/);
   if (!d || !t) return null;
   return new Date(Number(d[1]), Number(d[2]) - 1, Number(d[3]), Number(t[1]), Number(t[2]));
 }
@@ -276,7 +293,7 @@ function readCache(): { logs: KpiLog[]; config: KpiConfig[] } {
     const raw = localStorage.getItem(CACHE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as { logs?: KpiLog[]; config?: KpiConfig[] };
-      return { logs: Array.isArray(parsed.logs) ? parsed.logs : [], config: Array.isArray(parsed.config) ? parsed.config : [] };
+      return { logs: Array.isArray(parsed.logs) ? parsed.logs.map(normLog) : [], config: Array.isArray(parsed.config) ? parsed.config : [] };
     }
   } catch {
     // abaikan cache rusak
@@ -342,7 +359,8 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
   // Estimasi elapsed hidup: perbarui tiap menit selama ada downtime berlangsung.
   useEffect(() => {
     if (!open || ongoingAll.length === 0) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 60000);
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15000);
     return () => window.clearInterval(timer);
   }, [open, ongoingAll.length]);
 
@@ -367,7 +385,8 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
     try {
       const res = await callGas<{ ok: boolean; logs: KpiLog[]; config: KpiConfig[] }>('getKpiKeandalanData');
       if (res?.ok) {
-        setLogs(Array.isArray(res.logs) ? res.logs : []);
+        setLogs(Array.isArray(res.logs) ? res.logs.map(normLog) : []);
+        setNowMs(Date.now());
         setConfig(Array.isArray(res.config) ? res.config : []);
         setError('');
       }
@@ -1277,4 +1296,4 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
 };
 
 // Diekspor untuk uji mock logika KPI (rekap dua tahap).
-export const __kpiTest = { buildDevices, recap, durasiFull, elapsedJam, isOngoing, DEFAULT_DEVICES };
+export const __kpiTest = { buildDevices, recap, durasiFull, elapsedJam, elapsedText, normJam, normLog, isOngoing, DEFAULT_DEVICES };
