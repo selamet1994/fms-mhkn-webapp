@@ -5799,18 +5799,18 @@ function kpiDurasiJam_(tanggalMulai, jamMulai, tanggalSelesai, jamSelesai) {
 
 function kpiMaybeSeedExample_(session) {
   if (!session || (session.role !== 'ADMIN' && session.role !== 'USER')) return;
-  var cfgSheet = ensureKpiSheet_(SHEET_KPI_CONFIG, KPI_CONFIG_HEADERS_);
-  var cfgRows = kpiSheetRows_(cfgSheet, KPI_CONFIG_HEADERS_);
-  for (var i = 0; i < cfgRows.length; i++) {
-    if (String(cfgRows[i].unitId) === KPI_SEED_MARKER_ID_) return; // sudah pernah ditanam
-  }
-  var logSheet = ensureKpiSheet_(SHEET_KPI_DOWNTIME_LOGS, KPI_DOWNTIME_HEADERS_);
-  var logRows = kpiSheetRows_(logSheet, KPI_DOWNTIME_HEADERS_);
-  var now = nowWibIso_();
-  var today = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM-dd');
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
+    var cfgSheet = ensureKpiSheet_(SHEET_KPI_CONFIG, KPI_CONFIG_HEADERS_);
+    var cfgRows = kpiSheetRows_(cfgSheet, KPI_CONFIG_HEADERS_);
+    for (var i = 0; i < cfgRows.length; i++) {
+      if (String(cfgRows[i].unitId) === KPI_SEED_MARKER_ID_) return; // sudah pernah ditanam
+    }
+    var logSheet = ensureKpiSheet_(SHEET_KPI_DOWNTIME_LOGS, KPI_DOWNTIME_HEADERS_);
+    var logRows = kpiSheetRows_(logSheet, KPI_DOWNTIME_HEADERS_);
+    var now = nowWibIso_();
+    var today = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM-dd');
     cfgSheet.appendRow([KPI_SEED_MARKER_ID_, '', '', '', '', '', '', '', 1, session.username, now]);
     if (logRows.length === 0) {
       logSheet.appendRow([KPI_EXAMPLE_ID_, 'kpi-genset', 'Genset', today, 'Unplanned Downtime',
@@ -5885,6 +5885,7 @@ function saveKpiDowntimeLog(payload) {
     jamSelesai = kpiValidTime_(payload.jamSelesai);
     if (!jamSelesai) throw new Error('Jam kembali normal wajib diisi untuk status Sudah normal.');
     if (!teknisi) throw new Error('Nama teknisi / vendor wajib diisi.');
+    if (tanggalSelesai < tanggal) throw new Error('Tanggal kembali normal tidak boleh sebelum tanggal mulai.');
     durasiJam = kpiDurasiJam_(tanggal, jamMulai, tanggalSelesai, jamSelesai);
   }
   var id = kpiCleanText_(payload.id, 80) ||
@@ -5897,6 +5898,9 @@ function saveKpiDowntimeLog(payload) {
     var existing = null;
     for (var i = 0; i < rows.length; i++) {
       if (String(rows[i].id) === id) { existing = rows[i]; break; }
+    }
+    if (existing && session.role !== 'ADMIN' && String(existing.createdBy || '') !== session.username && Number(existing.contoh) !== 1) {
+      throw new Error('Hanya admin atau pencatat yang dapat mengubah log downtime ini.');
     }
     var now = nowWibIso_();
     var rowValues = [id, unitId, unitNama, tanggal, kategori, gejala, tindakan, jamMulai,
@@ -5948,6 +5952,7 @@ function saveKpiDeviceConfig(payload) {
   if (!payload || typeof payload !== 'object') throw new Error('Payload konfigurasi alat tidak valid.');
   var unitId = kpiCleanText_(payload.unitId, 80);
   if (!unitId || unitId === KPI_SEED_MARKER_ID_) throw new Error('ID alat tidak valid.');
+  if (!kpiCleanText_(payload.nama, 120)) throw new Error('Nama alat wajib diisi.');
   var hariKerja = Number(payload.hariKerja);
   var jamPerHari = Number(payload.jamPerHari);
   var target = Number(payload.target);

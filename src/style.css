@@ -2394,7 +2394,7 @@ body.fms-kpi-page-open #root main > *:not(.fms-kpi-page-host){display:none!impor
 .fms-kpi-page{width:100%}
 .fms-monthly-shell.fms-kpi-page-shell{height:auto;max-width:none;box-shadow:0 10px 34px rgba(15,23,42,.10);overflow:visible}
 .fms-kpi-page .fms-monthly-main{overflow:visible;padding-bottom:28px}
-.fms-kpi-print{display:none}
+.fms-kpi-print{display:none;page:fms-kpi}
 @media print{
   body.fms-printing-kpi #root header,body.fms-printing-kpi #root footer,body.fms-printing-kpi #root main>*:not(.fms-kpi-page-host),body.fms-printing-kpi #fms-ops-root>*{display:none!important}
   body.fms-printing-kpi .fms-monthly-backdrop,body.fms-printing-kpi .fms-kpi-page{position:static;background:#fff;padding:0;overflow:visible}
@@ -2405,5 +2405,5 @@ body.fms-kpi-page-open #root main > *:not(.fms-kpi-page-host){display:none!impor
   .fms-kpi-print table{width:100%;border-collapse:collapse;margin:8px 0;font-size:9pt}
   .fms-kpi-print th,.fms-kpi-print td{border:1px solid #cbd5e1;padding:5px 6px;text-align:left;vertical-align:top}
   .fms-kpi-print th{background:#ecfdf5}
-  @page{size:A4 landscape;margin:12mm}
+  @page fms-kpi{size:A4 landscape;margin:12mm}
 }

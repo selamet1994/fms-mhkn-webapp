@@ -151,7 +151,8 @@ function dateTime(tanggal: string, jam: string): Date | null {
   const d = String(tanggal || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
   const t = normJam(jam).match(/^(\d{2}):(\d{2})$/);
   if (!d || !t) return null;
-  return new Date(Number(d[1]), Number(d[2]) - 1, Number(d[3]), Number(t[1]), Number(t[2]));
+  // Tanggal/jam KPI selalu WIB (Asia/Jakarta), apa pun zona waktu perangkat.
+  return new Date(Date.UTC(Number(d[1]), Number(d[2]) - 1, Number(d[3]), Number(t[1]) - 7, Number(t[2])));
 }
 function elapsedJam(l: Pick<KpiLog, 'tanggal' | 'jamMulai'>, nowMs: number): number {
   const start = dateTime(l.tanggal, l.jamMulai);
@@ -228,7 +229,7 @@ function recap(logs: KpiLog[], devices: KpiDevice[], year: number, month: number
     .sort((a, b) => `${a.tanggal} ${a.jamMulai}`.localeCompare(`${b.tanggal} ${b.jamMulai}`));
   const finalLogs = monthLogs.filter((l) => !isOngoing(l));
   const ongoingLogs = monthLogs.filter(isOngoing);
-  const durFinal = (l: KpiLog) => num(l.durasiJam, durasiFull(l.tanggal, l.jamMulai, l.tanggalSelesai, l.jamSelesai));
+  const durFinal = (l: KpiLog) => (l.durasiJam === null || l.durasiJam === undefined || !Number.isFinite(Number(l.durasiJam)) ? durasiFull(l.tanggal, l.jamMulai, l.tanggalSelesai, l.jamSelesai) : Number(l.durasiJam));
   const rows: RecapRow[] = devices.map((d) => {
     const mine = finalLogs.filter((l) => l.unitId === d.unitId);
     const mineOn = ongoingLogs.filter((l) => l.unitId === d.unitId);
@@ -271,7 +272,7 @@ function recap(logs: KpiLog[], devices: KpiDevice[], year: number, month: number
   );
   const totPct = tot.terjadwal > 0 ? (tot.uptime / tot.terjadwal) * 100 : 0;
   const totProyeksi = tot.terjadwal > 0 ? ((tot.uptime - tot.estimasiUnplanned) / tot.terjadwal) * 100 : 0;
-  const target = rows.length ? rows[0].target : 98;
+  const target = tot.terjadwal > 0 ? Math.round((rows.reduce((a, r) => a + r.target * r.terjadwal, 0) / tot.terjadwal) * 10) / 10 : 98;
   return {
     rows,
     logs: monthLogs,
@@ -285,6 +286,49 @@ function recap(logs: KpiLog[], devices: KpiDevice[], year: number, month: number
       status: totPct >= target ? 'TERCAPAI' : 'TIDAK TERCAPAI',
       proyeksiStatus: totProyeksi >= target ? 'TERCAPAI' : 'TIDAK TERCAPAI',
     },
+  };
+}
+
+
+// Rekap 1 tahun penuh: jumlahkan rekap 12 bulan dari seluruh log backend.
+// Bulan yang belum berjalan (tahun berjalan, bulan > bulan ini) ditandai dan
+// tidak masuk total jam terjadwal tahunan agar persen tidak menggelembung.
+function recapYear(logs: KpiLog[], devices: KpiDevice[], year: number, nowMs: number) {
+  const today = todayWib();
+  const curYear = Number(today.slice(0, 4));
+  const curMonth = Number(today.slice(5, 7));
+  const months = BULAN.map((nama, i) => {
+    const r = recap(logs, devices, year, i + 1, nowMs);
+    const berjalan = year < curYear || (year === curYear && i + 1 <= curMonth);
+    return { bulan: i + 1, nama, berjalan, adaData: r.logs.length > 0, ...r };
+  });
+  const active = months.filter((m) => m.berjalan);
+  const rows = devices.map((d) => {
+    const per = active.map((m) => m.rows.find((r) => r.unitId === d.unitId)).filter(Boolean) as RecapRow[];
+    const terjadwal = per.reduce((a, r) => a + r.terjadwal, 0);
+    const unplanned = Math.round(per.reduce((a, r) => a + r.unplanned, 0) * 100) / 100;
+    const planned = Math.round(per.reduce((a, r) => a + r.planned, 0) * 100) / 100;
+    const kejadian = per.reduce((a, r) => a + r.kejadian, 0);
+    const uptime = Math.round((terjadwal - unplanned) * 100) / 100;
+    const p = terjadwal > 0 ? (uptime / terjadwal) * 100 : 0;
+    return { ...d, terjadwal, unplanned, planned, kejadian, uptime, pct: p, status: p >= d.target ? 'TERCAPAI' : 'TIDAK TERCAPAI' };
+  });
+  const totTerjadwal = rows.reduce((a, r) => a + r.terjadwal, 0);
+  const totUnplanned = Math.round(rows.reduce((a, r) => a + r.unplanned, 0) * 100) / 100;
+  const totPlanned = Math.round(rows.reduce((a, r) => a + r.planned, 0) * 100) / 100;
+  const totUptime = Math.round((totTerjadwal - totUnplanned) * 100) / 100;
+  const totPct = totTerjadwal > 0 ? (totUptime / totTerjadwal) * 100 : 0;
+  const target = totTerjadwal > 0 ? Math.round((rows.reduce((a, r) => a + r.target * r.terjadwal, 0) / totTerjadwal) * 10) / 10 : 98;
+  const yearLogs = logs.filter((l) => String(l.tanggal || '').slice(0, 4) === String(year))
+    .sort((a, b) => `${a.tanggal} ${a.jamMulai}`.localeCompare(`${b.tanggal} ${b.jamMulai}`));
+  return {
+    months, rows, logs: yearLogs,
+    finalLogs: yearLogs.filter((l) => !isOngoing(l)),
+    ongoingLogs: yearLogs.filter(isOngoing),
+    bulanBerjalan: active.length,
+    total: { terjadwal: totTerjadwal, unplanned: totUnplanned, planned: totPlanned,
+      kejadian: rows.reduce((a, r) => a + r.kejadian, 0), uptime: totUptime, pct: totPct,
+      target, status: totPct >= target ? 'TERCAPAI' : 'TIDAK TERCAPAI' },
   };
 }
 
@@ -330,6 +374,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
+  const [mode, setMode] = useState<'bulan' | 'tahun'>('bulan');
   const [logs, setLogs] = useState<KpiLog[]>(() => readCache().logs);
   const [config, setConfig] = useState<KpiConfig[]>(() => readCache().config);
   const [loading, setLoading] = useState(false);
@@ -351,6 +396,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
 
   const devices = useMemo(() => buildDevices(config), [config]);
   const rec = useMemo(() => recap(logs, devices, year, month, nowMs), [logs, devices, year, month, nowMs]);
+  const recYear = useMemo(() => recapYear(logs, devices, year, nowMs), [logs, devices, year, nowMs]);
   const ongoingAll = useMemo(
     () => logs.filter(isOngoing).sort((a, b) => `${a.tanggal} ${a.jamMulai}`.localeCompare(`${b.tanggal} ${b.jamMulai}`)),
     [logs]
@@ -358,11 +404,11 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
 
   // Estimasi elapsed hidup: perbarui tiap menit selama ada downtime berlangsung.
   useEffect(() => {
-    if (!open || ongoingAll.length === 0) return;
+    if (!open || (ongoingAll.length === 0 && !form && !finish)) return;
     setNowMs(Date.now());
     const timer = window.setInterval(() => setNowMs(Date.now()), 15000);
     return () => window.clearInterval(timer);
-  }, [open, ongoingAll.length]);
+  }, [open, ongoingAll.length, form, finish]);
 
   useEffect(() => {
     try {
@@ -411,7 +457,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
           remaining.push(item);
         }
       }
-      setQueue(remaining);
+      setQueue((cur) => [...remaining, ...cur.filter((q) => !items.some((i) => i.id === q.id))]);
       if (remaining.length < items.length) {
         setNotice(`${items.length - remaining.length} catatan antrean offline berhasil tersinkron ke Spreadsheet.`);
         await load();
@@ -447,6 +493,14 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
       await callGas(fn, ...args);
       return true;
     } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      // Penolakan permanen (role/validasi) tidak akan berhasil dikirim ulang:
+      // jangan masuk antrean, segarkan data dari server agar tampilan jujur.
+      if (/akses ditolak|tidak valid|wajib diisi|harus|hanya admin|tamu|kedaluwarsa|tidak ditemukan/i.test(msg)) {
+        setError(`Ditolak server: ${msg} Perubahan tidak tersimpan; data disegarkan dari Spreadsheet.`);
+        void load();
+        return false;
+      }
       enqueue(fn, args, label);
       setNotice(`Belum tersinkron (${e instanceof Error ? e.message : String(e)}). ${label} disimpan di antrean offline perangkat ini dan dikirim ulang otomatis saat koneksi kembali.`);
       return false;
@@ -485,6 +539,8 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
     const ongoing = form.status === 'berlangsung';
     if (!ongoing && !form.jamSelesai) return setError('Jam kembali normal wajib diisi untuk status Sudah normal.');
     if (!ongoing && !form.teknisi.trim()) return setError('Nama teknisi / vendor wajib diisi.');
+    if (!ongoing && form.tanggalSelesai && form.tanggalSelesai < form.tanggal) return setError('Tanggal kembali normal tidak boleh sebelum tanggal mulai.');
+    if (ongoing && form.tanggal > todayWib()) return setError('Tanggal mulai downtime berlangsung tidak boleh di masa depan.');
     const id = form.id || `dt${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     const payload: KpiLog = {
       id,
@@ -530,6 +586,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
     if (!finish) return;
     if (!finish.tanggal || !finish.jam) return setError('Tanggal dan jam kembali normal wajib diisi.');
     if (!finish.teknisi.trim()) return setError('Nama teknisi / vendor wajib diisi.');
+    if (finish.tanggal < finish.log.tanggal) return setError('Tanggal kembali normal tidak boleh sebelum tanggal mulai.');
     const durasi = durasiFull(finish.log.tanggal, finish.log.jamMulai, finish.tanggal, finish.jam);
     const payload: KpiLog = {
       ...finish.log,
@@ -580,6 +637,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
       }
       return [...prev, cfg];
     });
+    setCfgDraft((prev) => { const next = { ...prev }; delete next[cfg.unitId]; return next; });
     const synced = await mutate('saveKpiDeviceConfig', [cfg], `Pengaturan alat ${cfg.nama}`);
     if (synced) setNotice(`Pengaturan ${cfg.nama} tersimpan dan tersinkron.`);
   };
@@ -614,7 +672,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
       ruangan: str(a.lokasi),
       kategori: str(a.kategori),
     }))
-    .filter((a) => a.code && a.nama && !devices.some((d) => d.unitId === `kpi-asset-${a.code}`))
+    .filter((a, i, arr) => a.code && a.nama && arr.findIndex((x) => x.code === a.code) === i && !devices.some((d) => d.unitId === `kpi-asset-${a.code}`))
     .sort((a, b) => a.nama.localeCompare(b.nama));
   const assetQuery = assetSearch.trim().toLowerCase();
   const assetOptions = allAssetOptions.filter((a) => {
@@ -624,8 +682,8 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
   });
 
   const addFromAsset = () => {
-    const a = assetOptions.find((x) => x.code === addAssetCode) || assetOptions[0];
-    if (!a) return;
+    const a = assetOptions.find((x) => x.code === addAssetCode);
+    if (!a) return setError('Pilih aset FMS dulu sebelum menambahkannya ke daftar pantau.');
     void saveConfig({ unitId: `kpi-asset-${a.code}`, nama: a.nama, merk: a.merk, serial: a.serial, ruangan: a.ruangan, hariKerja: 26, jamPerHari: 12, target: 98, removed: false });
     setAddAssetCode('');
   };
@@ -640,6 +698,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
       setError('Periksa lagi: hari kerja 1–31, jam operasional 1–24, target 1–100%.');
       return;
     }
+    if (devices.some((d) => d.nama.trim().toLowerCase() === nama.toLowerCase())) return setError(`Alat "${nama}" sudah ada di daftar pantau. Gunakan nama pembeda, mis. "${nama} 2".`);
     const slug = nama.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'alat';
     void saveConfig({
       unitId: `kpi-manual-${slug}-${Date.now().toString(36)}`,
@@ -656,11 +715,51 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
   };
 
   const printA4 = () => {
+    // Jendela cetak mandiri: CSS print halaman utama (layout legacy + sidebar)
+    // terbukti bisa menghasilkan pratinjau kosong di sebagian browser/PC.
+    // Dokumen cetak dibangun langsung dari data rekap+log yang sedang tampil.
+    const totP = rec.total;
+    const rowsHtml = rec.rows.map((r, i) => `<tr><td>${i + 1}</td><td><b>${escHtml(r.nama)}</b>${r.ruangan ? `<br>${escHtml(r.ruangan)}` : ''}</td><td>${escHtml(r.merk || '-')}${r.serial ? `<br>${escHtml(r.serial)}` : ''}</td><td>${fmt(r.hariKerja)}</td><td>${fmt(r.jamPerHari)}</td><td>${fmt(r.terjadwal, 2)}</td><td>${fmt(r.unplanned, 2)}</td><td>${fmt(r.planned, 2)}</td><td>${r.kejadian}</td><td>${fmt(r.uptime, 2)}</td><td><b>${pct(r.pct)}</b></td><td>${fmt(r.target, 1)}%</td><td><b>${r.status}</b></td></tr>`).join('');
+    const logsHtml = rec.logs.length ? rec.logs.map((l, i) => {
+      const on = isOngoing(l);
+      return `<tr><td>${i + 1}</td><td>${escHtml(fmtDateId(l.tanggal))}</td><td><b>${escHtml(l.unitNama || deviceName(l.unitId))}</b></td><td>${escHtml(l.kategori)}${on ? '<br><b>BERLANGSUNG (estimasi)</b>' : ''}</td><td>${escHtml(l.gejala || '-')}</td><td>${escHtml(l.tindakan || '-')}</td><td>${escHtml(l.jamMulai || '-')}</td><td>${on ? '<b>BERLANGSUNG</b>' : `${escHtml(l.jamSelesai || '-')}${l.tanggalSelesai && l.tanggalSelesai !== l.tanggal ? `<br>${escHtml(fmtDateId(l.tanggalSelesai))}` : ''}`}</td><td>${on ? `ESTIMASI ${fmt(elapsedJam(l, nowMs), 2)}` : fmt(l.durasiJam || 0, 2)}</td><td>${escHtml(l.penanganan || '-')}</td><td>${escHtml(l.teknisi || '-')}</td></tr>`;
+    }).join('') : '<tr><td colspan="11">Tidak ada catatan downtime pada periode ini.</td></tr>';
+    const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Rekap KPI Keandalan Utilitas Gedung ${BULAN[month - 1]} ${year}</title><style>
+      @page{size:A4 landscape;margin:12mm}
+      body{font-family:Calibri,Arial,sans-serif;color:#0f172a;font-size:10.5pt;margin:0}
+      h1{font-size:16pt;margin:0 0 4px}h2{font-size:12.5pt;margin:16px 0 6px}
+      table{width:100%;border-collapse:collapse;margin:8px 0;font-size:9pt}
+      th,td{border:1px solid #cbd5e1;padding:5px 6px;text-align:left;vertical-align:top}
+      th{background:#ecfdf5}
+    </style></head><body>
+      <h1>Rekapitulasi Persentase Keandalan Alat Utilitas Gedung (KPI ${year})</h1>
+      <p>Mayapada Hospital Kuningan · Periode ${BULAN[month - 1]} ${year} · Target minimal keandalan (uptime) ${fmt(totP.target, 1)}%<br>Dicetak: ${escHtml(fmtDateId(todayWib()))} oleh ${escHtml(userName || '-')}</p>
+      <p>Keandalan rata-rata unit RS periode <b>${BULAN[month - 1]} ${year}</b>: <b>${pct(totP.pct)}</b> — status <b>${totP.status}</b> terhadap target ${fmt(totP.target, 1)}%. Total unplanned downtime <b>${fmt(totP.unplanned, 2)} jam</b> dari ${fmt(totP.terjadwal, 2)} jam terjadwal; planned maintenance ${fmt(totP.planned, 2)} jam tidak mengurangi keandalan.${rec.ongoingLogs.length > 0 ? ` ${rec.ongoingLogs.length} downtime masih BERLANGSUNG (ESTIMASI unplanned +${fmt(totP.estimasiUnplanned, 2)} jam) dan belum dihitung di angka final; bila selesai sekarang keandalan rata-rata menjadi ${pct(totP.proyeksiPct)} (${totP.proyeksiStatus}).` : ''}</p>
+      <h2>1. Rekap keandalan per alat</h2>
+      <table><thead><tr><th>No</th><th>Nama Alat</th><th>Merk / Tipe &amp; No. Seri</th><th>Hari Kerja / Bulan</th><th>Jam Operasional / Hari</th><th>Total Jam Terjadwal</th><th>Unplanned (Jam)</th><th>Planned (Jam)</th><th>Kejadian</th><th>Uptime (Jam)</th><th>Keandalan</th><th>Target</th><th>Status KPI</th></tr></thead>
+      <tbody>${rowsHtml}<tr><td></td><td colspan="4"><b>TOTAL / RATA-RATA UNIT RS</b></td><td><b>${fmt(totP.terjadwal, 2)}</b></td><td><b>${fmt(totP.unplanned, 2)}</b></td><td><b>${fmt(totP.planned, 2)}</b></td><td><b>${totP.kejadian}</b></td><td><b>${fmt(totP.uptime, 2)}</b></td><td><b>${pct(totP.pct)}</b></td><td>${fmt(totP.target, 1)}%</td><td><b>${totP.status}</b></td></tr></tbody></table>
+      <h2>2. Log downtime harian ${BULAN[month - 1]} ${year}</h2>
+      <table><thead><tr><th>No</th><th>Tanggal</th><th>Nama Alat</th><th>Kategori</th><th>Gejala / Kode Error</th><th>Tindakan Awal</th><th>Mulai</th><th>Normal</th><th>Durasi (Jam)</th><th>Penanganan Akhir</th><th>Teknisi / Vendor</th></tr></thead><tbody>${logsHtml}</tbody></table>
+      <p><b>Catatan perhitungan:</b> Keandalan (Uptime %) = (Total Jam Terjadwal − Total Unplanned Downtime) / Total Jam Terjadwal × 100%. Planned Maintenance tetap dicatat di logbook tetapi tidak mengurangi persentase keandalan. Durasi lintas tengah malam dihitung sampai hari berikutnya. Catatan <b>BERLANGSUNG (estimasi)</b> belum masuk total final dan baru masuk rekap setelah jam selesai diisi.</p>
+      <h2>Pengesahan laporan</h2>
+      <table><tbody><tr><td>Penanggung jawab Utilitas Gedung<br><br><br>( ______________________ )</td><td>Mengetahui — Kepala Unit FMS<br><br><br>Selamet Efendi<br>Kepala Unit FMS</td></tr></tbody></table>
+      <p><b>Sumber data:</b> log downtime KPI Keandalan pada Spreadsheet FMS MHKN.</p>
+    </body></html>`;
+    const win = window.open('', '_blank');
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      win.focus();
+      window.setTimeout(() => win.print(), 250);
+      return;
+    }
+    // Popup diblokir browser: fallback cetak halaman ini.
     document.body.classList.add('fms-printing-kpi');
     const cleanup = () => document.body.classList.remove('fms-printing-kpi');
     window.addEventListener('afterprint', cleanup, { once: true });
     window.setTimeout(() => window.print(), 60);
-    window.setTimeout(cleanup, 3000);
+    setNotice('Jendela cetak diblokir browser, memakai cetak halaman ini. Izinkan pop-up untuk fmsgamhkn.my.id agar Cetak Rekap A4 tampil penuh.');
   };
 
   const excelTable = (title: string, headers: string[], rows: Array<Array<string | number>>) =>
@@ -669,7 +768,8 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
       .join('')}</tbody></table>`;
 
   const downloadExcel = () => {
-    const tot = rec.total;
+  
+  const tot = rec.total;
     const title = `Rekap KPI Keandalan Alat Utilitas Gedung ${BULAN[month - 1]} ${year}`;
     const body =
       `<h1>${escHtml(title)}</h1><p><b>Mayapada Hospital Kuningan</b> — FMS / Utilitas Gedung<br>Periode ${BULAN[month - 1]} ${year}` +
@@ -697,7 +797,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
   };
 
   const downloadCsv = () => {
-    const q = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const q = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""').replace(/^([=+\-@\t\r])/, "'$1")}"`;
     const rows: string[][] = [['No', 'Tanggal', 'Nama Alat', 'Kategori Kejadian', 'Status', 'Gejala / Kode Error', 'Tindakan Awal Teknisi FMS', 'Jam Mulai Berhenti', 'Tanggal Kembali Normal', 'Jam Kembali Normal', 'Durasi Downtime (Jam)', 'Penanganan Akhir', 'Nama Teknisi / Vendor']];
     rec.logs.forEach((l, i) => {
       const on = isOngoing(l);
@@ -713,8 +813,79 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
     setNotice(`CSV log downtime diunduh (${rec.logs.length} catatan).`);
   };
 
+  const ambilDataSetahun = async () => {
+    setMode('tahun');
+    await load();
+    setNotice(`Data KPI 1 tahun ${year} diambil dari Spreadsheet (seluruh log tahun ${year}).`);
+  };
+
+  const printYearA4 = () => {
+    const t = recYear.total;
+    const rowsHtml = recYear.rows.map((r, i) => `<tr><td>${i + 1}</td><td><b>${escHtml(r.nama)}</b>${r.ruangan ? `<br>${escHtml(r.ruangan)}` : ''}</td><td>${escHtml(r.merk || '-')}${r.serial ? `<br>${escHtml(r.serial)}` : ''}</td><td>${fmt(r.hariKerja)} x ${fmt(r.jamPerHari)}</td><td>${fmt(r.terjadwal, 2)}</td><td>${fmt(r.unplanned, 2)}</td><td>${fmt(r.planned, 2)}</td><td>${r.kejadian}</td><td>${fmt(r.uptime, 2)}</td><td><b>${pct(r.pct)}</b></td><td>${fmt(r.target, 1)}%</td><td><b>${r.status}</b></td></tr>`).join('');
+    const monthsHtml = recYear.months.map((m) => m.berjalan
+      ? `<tr><td>${escHtml(m.nama)} ${year}</td><td>${fmt(m.total.terjadwal, 2)}</td><td>${fmt(m.total.unplanned, 2)}</td><td>${fmt(m.total.planned, 2)}</td><td>${m.total.kejadian}</td><td>${fmt(m.total.uptime, 2)}</td><td><b>${pct(m.total.pct)}</b></td><td>${m.adaData ? '' : 'Tidak ada catatan downtime'}</td></tr>`
+      : `<tr><td>${escHtml(m.nama)} ${year}</td><td colspan="6">Belum berjalan — tidak masuk total tahunan</td><td></td></tr>`).join('');
+    const logsHtml = recYear.logs.length ? recYear.logs.map((l, i) => {
+      const on = isOngoing(l);
+      return `<tr><td>${i + 1}</td><td>${escHtml(fmtDateId(l.tanggal))}</td><td><b>${escHtml(l.unitNama || deviceName(l.unitId))}</b></td><td>${escHtml(l.kategori)}${on ? '<br><b>BERLANGSUNG (estimasi)</b>' : ''}</td><td>${escHtml(l.gejala || '-')}</td><td>${escHtml(l.tindakan || '-')}</td><td>${escHtml(l.jamMulai || '-')}</td><td>${on ? '<b>BERLANGSUNG</b>' : escHtml(l.jamSelesai || '-')}</td><td>${on ? `ESTIMASI ${fmt(elapsedJam(l, nowMs), 2)}` : fmt(l.durasiJam || 0, 2)}</td><td>${escHtml(l.penanganan || '-')}</td><td>${escHtml(l.teknisi || '-')}</td></tr>`;
+    }).join('') : `<tr><td colspan="11">Tidak ada catatan downtime sepanjang tahun ${year}.</td></tr>`;
+    const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Rekap KPI Keandalan Utilitas Gedung Tahun ${year}</title><style>@page{size:A4 landscape;margin:12mm}body{font-family:Calibri,Arial,sans-serif;color:#0f172a;font-size:10.5pt;margin:0}h1{font-size:16pt;margin:0 0 4px}h2{font-size:12.5pt;margin:16px 0 6px}table{width:100%;border-collapse:collapse;margin:8px 0;font-size:9pt}th,td{border:1px solid #cbd5e1;padding:5px 6px;text-align:left;vertical-align:top}th{background:#ecfdf5}</style></head><body>
+      <h1>Rekapitulasi Persentase Keandalan Alat Utilitas Gedung — Tahun ${year}</h1>
+      <p>Mayapada Hospital Kuningan · Periode 1 tahun ${year} (${recYear.bulanBerjalan} bulan berjalan) · Target minimal keandalan ${fmt(t.target, 1)}%<br>Dicetak: ${escHtml(fmtDateId(todayWib()))} oleh ${escHtml(userName || '-')}</p>
+      <p>Keandalan rata-rata unit RS tahun <b>${year}</b>: <b>${pct(t.pct)}</b> — status <b>${t.status}</b>. Total unplanned downtime <b>${fmt(t.unplanned, 2)} jam</b> dari ${fmt(t.terjadwal, 2)} jam terjadwal; planned maintenance ${fmt(t.planned, 2)} jam tidak mengurangi keandalan.</p>
+      <h2>1. Rekap keandalan tahunan per alat</h2>
+      <table><thead><tr><th>No</th><th>Nama Alat</th><th>Merk / Tipe &amp; No. Seri</th><th>Hari/Bulan x Jam/Hari</th><th>Total Jam Terjadwal Setahun</th><th>Unplanned (Jam)</th><th>Planned (Jam)</th><th>Kejadian</th><th>Uptime (Jam)</th><th>Keandalan</th><th>Target</th><th>Status KPI</th></tr></thead>
+      <tbody>${rowsHtml}<tr><td></td><td colspan="3"><b>TOTAL / RATA-RATA UNIT RS</b></td><td><b>${fmt(t.terjadwal, 2)}</b></td><td><b>${fmt(t.unplanned, 2)}</b></td><td><b>${fmt(t.planned, 2)}</b></td><td><b>${t.kejadian}</b></td><td><b>${fmt(t.uptime, 2)}</b></td><td><b>${pct(t.pct)}</b></td><td>${fmt(t.target, 1)}%</td><td><b>${t.status}</b></td></tr></tbody></table>
+      <h2>2. Rincian per bulan tahun ${year}</h2>
+      <table><thead><tr><th>Bulan</th><th>Jam Terjadwal</th><th>Unplanned (Jam)</th><th>Planned (Jam)</th><th>Kejadian</th><th>Uptime (Jam)</th><th>Keandalan</th><th>Catatan</th></tr></thead><tbody>${monthsHtml}</tbody></table>
+      <h2>3. Log downtime sepanjang tahun ${year}</h2>
+      <table><thead><tr><th>No</th><th>Tanggal</th><th>Nama Alat</th><th>Kategori</th><th>Gejala / Kode Error</th><th>Tindakan Awal</th><th>Mulai</th><th>Normal</th><th>Durasi (Jam)</th><th>Penanganan Akhir</th><th>Teknisi / Vendor</th></tr></thead><tbody>${logsHtml}</tbody></table>
+      <p><b>Catatan perhitungan:</b> Keandalan (Uptime %) = (Total Jam Terjadwal − Total Unplanned Downtime) / Total Jam Terjadwal × 100%. Planned Maintenance tidak mengurangi keandalan. Bulan tanpa catatan downtime tampil 0 jam downtime. Bulan yang belum berjalan tidak masuk total tahunan. Catatan BERLANGSUNG (estimasi) belum masuk total final.</p>
+      <h2>Pengesahan laporan</h2>
+      <table><tbody><tr><td>Penanggung jawab Utilitas Gedung<br><br><br>( ______________________ )</td><td>Mengetahui — Kepala Unit FMS<br><br><br>Selamet Efendi<br>Kepala Unit FMS</td></tr></tbody></table>
+      <p><b>Sumber data:</b> log downtime KPI Keandalan pada Spreadsheet FMS MHKN, diambil untuk rentang 1 tahun ${year}.</p>
+    </body></html>`;
+    const win = window.open('', '_blank');
+    if (win) { win.document.open(); win.document.write(html); win.document.close(); win.focus(); window.setTimeout(() => win.print(), 250); return; }
+    setNotice('Jendela cetak diblokir browser. Izinkan pop-up untuk fmsgamhkn.my.id agar Cetak A4 Tahunan tampil penuh.');
+  };
+
+  const downloadExcelYear = () => {
+    const t = recYear.total;
+    const title = `Rekap KPI Keandalan Alat Utilitas Gedung Tahun ${year}`;
+    const body = `<h1>${escHtml(title)}</h1><p><b>Mayapada Hospital Kuningan</b> — FMS / Utilitas Gedung<br>Periode 1 tahun ${year} (${recYear.bulanBerjalan} bulan berjalan)<br>Dicetak: ${escHtml(fmtDateId(todayWib()))} oleh ${escHtml(userName || '-')}</p>` +
+      excelTable(`Rekap Tahunan per Alat — ${year}`,
+        ['No','Nama Alat','Merk / Tipe & No. Seri','Ruangan','Hari/Bulan','Jam/Hari','Total Jam Terjadwal Setahun','Unplanned (Jam)','Planned (Jam)','Kejadian','Uptime (Jam)','Keandalan (%)','Target (%)','Status KPI'],
+        recYear.rows.map((r, i) => [i + 1, r.nama, `${r.merk} / ${r.serial}`, r.ruangan, r.hariKerja, r.jamPerHari, fmt(r.terjadwal, 2), fmt(r.unplanned, 2), fmt(r.planned, 2), r.kejadian, fmt(r.uptime, 2), pct(r.pct), `${fmt(r.target, 1)}%`, r.status])
+          .concat([['','TOTAL / RATA-RATA UNIT RS','','','','', fmt(t.terjadwal, 2), fmt(t.unplanned, 2), fmt(t.planned, 2), t.kejadian, fmt(t.uptime, 2), pct(t.pct), `${fmt(t.target, 1)}%`, t.status]])) +
+      excelTable(`Rincian per Bulan — ${year}`,
+        ['Bulan','Jam Terjadwal','Unplanned (Jam)','Planned (Jam)','Kejadian','Uptime (Jam)','Keandalan (%)','Catatan'],
+        recYear.months.map((m) => m.berjalan
+          ? [`${m.nama} ${year}`, fmt(m.total.terjadwal, 2), fmt(m.total.unplanned, 2), fmt(m.total.planned, 2), m.total.kejadian, fmt(m.total.uptime, 2), pct(m.total.pct), m.adaData ? '' : 'Tidak ada catatan downtime']
+          : [`${m.nama} ${year}`, '', '', '', '', '', '', 'Belum berjalan'])) +
+      excelTable(`Log Downtime Setahun — ${year}`,
+        ['No','Tanggal','Nama Alat','Kategori Kejadian','Status','Gejala / Kode Error','Tindakan Awal','Jam Mulai','Tanggal Normal','Jam Normal','Durasi (Jam)','Penanganan Akhir','Teknisi / Vendor'],
+        recYear.logs.map((l, i) => { const on = isOngoing(l); return [i + 1, fmtDateId(l.tanggal), l.unitNama || deviceName(l.unitId), l.kategori, on ? 'BERLANGSUNG (estimasi)' : 'Selesai', l.gejala || '', l.tindakan || '', l.jamMulai || '', on ? 'BERLANGSUNG' : fmtDateId(l.tanggalSelesai || l.tanggal), on ? 'BERLANGSUNG' : l.jamSelesai || '', on ? `ESTIMASI ${fmt(elapsedJam(l, nowMs), 2)}` : fmt(l.durasiJam || 0, 2), l.penanganan || '', l.teknisi || '']; })) +
+      '<p>Catatan: Keandalan = (Jam Terjadwal - Unplanned) / Jam Terjadwal x 100%. Planned tidak mengurangi keandalan. Bulan belum berjalan tidak masuk total tahunan.</p>';
+    const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>${escHtml(title)}</title><style>body{font-family:Arial,Helvetica,sans-serif}table{border-collapse:collapse}th,td{border:1px solid #999;padding:4px 6px}</style></head><body>${body}</body></html>`;
+    downloadFile(`KPI-Keandalan-Utilitas-Gedung-MHKN-Tahun-${year}.xls`, html, 'application/vnd.ms-excel;charset=utf-8');
+    setNotice(`File Excel KPI tahunan ${year} diunduh.`);
+  };
+
+  const downloadCsvYear = () => {
+    const q = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""').replace(/^([=+\-@\t\r])/, "'$1")}"`;
+    const rows: string[][] = [['No','Tanggal','Nama Alat','Kategori Kejadian','Status','Gejala / Kode Error','Tindakan Awal','Jam Mulai','Tanggal Normal','Jam Normal','Durasi (Jam)','Penanganan Akhir','Teknisi / Vendor']];
+    recYear.logs.forEach((l, i) => {
+      const on = isOngoing(l);
+      rows.push([String(i + 1), l.tanggal, l.unitNama || deviceName(l.unitId), l.kategori, on ? 'BERLANGSUNG (estimasi)' : 'Selesai', l.gejala || '', l.tindakan || '', l.jamMulai || '', on ? 'BERLANGSUNG' : l.tanggalSelesai || l.tanggal, on ? 'BERLANGSUNG' : l.jamSelesai || '', on ? `ESTIMASI ${String(elapsedJam(l, nowMs)).replace('.', ',')}` : String(l.durasiJam ?? '').replace('.', ','), l.penanganan || '', l.teknisi || '']);
+    });
+    downloadFile(`Log-Downtime-KPI-Keandalan-Utilitas-MHKN-Tahun-${year}.csv`, `﻿${rows.map((r) => r.map(q).join(';')).join('\r\n')}`, 'text/csv;charset=utf-8');
+    setNotice(`CSV log downtime tahunan diunduh (${recYear.logs.length} catatan tahun ${year}).`);
+  };
+
   const tot = rec.total;
   const trend = BULAN.map((_, i) => recap(logs, devices, year, i + 1, nowMs).total.pct);
+  const isFutureMonth = (i: number) => year > Number(todayWib().slice(0, 4)) || (year === Number(todayWib().slice(0, 4)) && i + 1 > Number(todayWib().slice(5, 7)));
   const shownLogs = rec.logs.filter(
     (l) => (unitFilter === 'semua' || l.unitId === unitFilter) && (catFilter === 'semua' || l.kategori === catFilter)
   );
@@ -747,9 +918,11 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
           {canWrite && (
             <button type="button" className="primary" onClick={() => openLogForm()}>＋ Catat Downtime</button>
           )}
-          <button type="button" onClick={printA4}>Cetak Rekap A4</button>
-          <button type="button" onClick={downloadExcel}>Unduh Excel (.xls)</button>
-          <button type="button" onClick={downloadCsv}>Unduh CSV Log</button>
+          <button type="button" className={mode === 'bulan' ? 'primary' : ''} onClick={() => setMode('bulan')}>Periode Bulanan</button>
+          <button type="button" className={mode === 'tahun' ? 'primary' : ''} onClick={() => void ambilDataSetahun()}>📅 Ambil Data 1 Tahun</button>
+          <button type="button" onClick={mode === 'tahun' ? printYearA4 : printA4}>{mode === 'tahun' ? `Cetak Rekap A4 Tahunan ${year}` : 'Cetak Rekap A4'}</button>
+          <button type="button" onClick={mode === 'tahun' ? downloadExcelYear : downloadExcel}>{mode === 'tahun' ? 'Unduh Excel Tahunan (.xls)' : 'Unduh Excel (.xls)'}</button>
+          <button type="button" onClick={mode === 'tahun' ? downloadCsvYear : downloadCsv}>{mode === 'tahun' ? 'Unduh CSV Log Setahun' : 'Unduh CSV Log'}</button>
           <button type="button" onClick={() => void load()} disabled={loading}>{loading ? 'Memuat…' : '↻ Muat Ulang'}</button>
         </div>
 
@@ -763,7 +936,8 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
         {queue.length > 0 && (
           <div className="fms-monthly-alert">
             <strong>⏳ {queue.length} catatan antrean offline belum tersinkron</strong>
-            <span>{queue.map((q) => q.label).join(' · ')} — dikirim ulang otomatis saat koneksi kembali / menu dibuka lagi. Jangan hapus data browser sebelum antrean habis.</span>
+            <span>{queue.map((q) => q.label).join(' · ')} — dikirim ulang otomatis saat koneksi kembali / menu dibuka lagi. Jangan hapus data browser sebelum antrean habis.{' '}
+            <button type="button" onClick={() => { if (window.confirm('Buang antrean offline ini? Catatan di antrean TIDAK akan tersimpan ke Spreadsheet. Hanya lakukan bila antrean memang salah/tertahan permanen.')) { setQueue([]); void load(); } }}>Buang antrean</button></span>
           </div>
         )}
         {!canWrite && <div className="fms-monthly-notice">Mode lihat saja: Anda bisa membaca rekap dan log, tetapi tidak bisa menambah/mengubah catatan.</div>}
@@ -841,6 +1015,43 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
             </div>
           </section>
 
+          {mode === 'tahun' && (
+            <>
+              <h3>Rekap keandalan 1 tahun {year} ({recYear.bulanBerjalan} bulan berjalan)</h3>
+              <div className="fms-monthly-metrics">
+                <div className="fms-monthly-metric"><span>Keandalan rata-rata tahun {year}</span><strong>{pct(recYear.total.pct)}</strong><small>target {fmt(recYear.total.target, 1)}% · <b>{recYear.total.status}</b></small></div>
+                <div className="fms-monthly-metric"><span>Unplanned downtime setahun</span><strong>{fmt(recYear.total.unplanned, 2)} jam</strong><small>{recYear.total.kejadian} kejadian selesai</small></div>
+                <div className="fms-monthly-metric"><span>Planned maintenance setahun</span><strong>{fmt(recYear.total.planned, 2)} jam</strong><small>tidak mengurangi keandalan</small></div>
+                <div className="fms-monthly-metric"><span>Log downtime setahun</span><strong>{recYear.logs.length}</strong><small>{recYear.ongoingLogs.length} masih berlangsung (estimasi)</small></div>
+              </div>
+              <div className="fms-monthly-table-wrap">
+                <table className="fms-monthly-table">
+                  <thead><tr><th>No</th><th>Nama Alat</th><th>Hari/Bulan × Jam/Hari</th><th>Jam Terjadwal Setahun</th><th>Unplanned (Jam)</th><th>Planned (Jam)</th><th>Kejadian</th><th>Uptime (Jam)</th><th>Keandalan</th><th>Target</th><th>Status KPI</th></tr></thead>
+                  <tbody>
+                    {recYear.rows.map((r, i) => (
+                      <tr key={r.unitId}><td>{i + 1}</td><td><b>{r.nama}</b>{r.ruangan ? <><br /><small>{r.ruangan}</small></> : null}</td><td>{fmt(r.hariKerja)} × {fmt(r.jamPerHari)}</td><td>{fmt(r.terjadwal, 2)}</td><td>{fmt(r.unplanned, 2)}</td><td>{fmt(r.planned, 2)}</td><td>{r.kejadian}</td><td>{fmt(r.uptime, 2)}</td><td><b>{pct(r.pct)}</b></td><td>{fmt(r.target, 1)}%</td><td><b>{r.status}</b></td></tr>
+                    ))}
+                    <tr><td></td><td colSpan={2}><b>TOTAL / RATA-RATA UNIT RS</b></td><td><b>{fmt(recYear.total.terjadwal, 2)}</b></td><td><b>{fmt(recYear.total.unplanned, 2)}</b></td><td><b>{fmt(recYear.total.planned, 2)}</b></td><td><b>{recYear.total.kejadian}</b></td><td><b>{fmt(recYear.total.uptime, 2)}</b></td><td><b>{pct(recYear.total.pct)}</b></td><td>{fmt(recYear.total.target, 1)}%</td><td><b>{recYear.total.status}</b></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <h3>Rincian per bulan tahun {year}</h3>
+              <div className="fms-monthly-table-wrap">
+                <table className="fms-monthly-table">
+                  <thead><tr><th>Bulan</th><th>Jam Terjadwal</th><th>Unplanned (Jam)</th><th>Planned (Jam)</th><th>Kejadian</th><th>Uptime (Jam)</th><th>Keandalan</th><th>Catatan</th></tr></thead>
+                  <tbody>
+                    {recYear.months.map((m) => m.berjalan ? (
+                      <tr key={m.bulan}><td>{m.nama} {year}</td><td>{fmt(m.total.terjadwal, 2)}</td><td>{fmt(m.total.unplanned, 2)}</td><td>{fmt(m.total.planned, 2)}</td><td>{m.total.kejadian}</td><td>{fmt(m.total.uptime, 2)}</td><td><b>{pct(m.total.pct)}</b></td><td>{m.adaData ? '' : 'Tidak ada catatan downtime'}</td></tr>
+                    ) : (
+                      <tr key={m.bulan}><td>{m.nama} {year}</td><td colSpan={6}>Belum berjalan — tidak masuk total tahunan</td><td></td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="fms-monthly-help">Data tahunan diambil dari seluruh log KPI di Spreadsheet untuk tahun {year}, bukan hanya bulan yang tampil. Bulan tanpa catatan downtime tampil 0 jam downtime; bulan yang belum berjalan tidak masuk total tahunan. Log BERLANGSUNG belum masuk angka final.</p>
+            </>
+          )}
+
           <h3>Rekap keandalan {BULAN[month - 1]} {year}</h3>
           <div className="fms-monthly-table-wrap">
             <table className="fms-monthly-table">
@@ -893,16 +1104,16 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
           <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end', height: 142, padding: '22px 2px 0' }}>
             {trend.map((p, i) => (
               <div key={BULAN[i]} style={{ flex: 1, textAlign: 'center' }}>
-                <div style={{ fontSize: 10.5, color: '#64748b' }}>{fmt(p, 1)}%</div>
+                <div style={{ fontSize: 10.5, color: '#64748b' }}>{isFutureMonth(i) ? '—' : `${fmt(p, 1)}%`}</div>
                 <div
                   title={`${BULAN[i]} ${year}: ${pct(p)}`}
-                  style={{ height: Math.max(3, Math.min(100, p)), borderRadius: '6px 6px 0 0', background: p >= tot.target ? '#0f766e' : '#dc2626', opacity: i + 1 === month ? 1 : 0.55 }}
+                  style={{ height: isFutureMonth(i) ? 3 : Math.max(3, Math.min(100, p)), borderRadius: '6px 6px 0 0', background: isFutureMonth(i) ? '#cbd5e1' : p >= tot.target ? '#0f766e' : '#dc2626', opacity: i + 1 === month ? 1 : 0.55 }}
                 />
                 <div style={{ fontSize: 11, marginTop: 3, color: '#64748b' }}>{BULAN_SINGKAT[i]}</div>
               </div>
             ))}
           </div>
-          <p className="fms-monthly-help">Batang merah = di bawah target {fmt(tot.target, 1)}%. Bulan tanpa downtime tercatat tampil 100%.</p>
+          <p className="fms-monthly-help">Batang merah = di bawah target {fmt(tot.target, 1)}%. Bulan tanpa downtime tercatat tampil 100%; bulan yang belum berjalan tampil —.</p>
 
           <h3>Alat utilitas gedung &amp; pengaturan jam operasional</h3>
           {isAdmin ? (
@@ -1077,6 +1288,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
                 <button type="button" onClick={() => setForm(null)}>✕ Batal</button>
               </div>
               <div className="fms-monthly-main">
+                {error && <div className="fms-monthly-alert"><strong>Perlu perhatian</strong><span>{error}</span></div>}
                 <div className="fms-monthly-field fms-monthly-field-wide">
                   <span>Status alat</span>
                   <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontWeight: 400 }}>
@@ -1172,6 +1384,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
                 <button type="button" onClick={() => setFinish(null)}>✕ Batal</button>
               </div>
               <div className="fms-monthly-main">
+                {error && <div className="fms-monthly-alert"><strong>Perlu perhatian</strong><span>{error}</span></div>}
                 <div className="fms-monthly-grid">
                   <label className="fms-monthly-field">Tanggal Kembali Normal
                     <input type="date" value={finish.tanggal} onChange={(e) => setFinish({ ...finish, tanggal: e.target.value })} />
