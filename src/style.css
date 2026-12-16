@@ -2577,18 +2577,6 @@ body.fms-kpi-page-open #root main > *:not(.fms-kpi-page-host){display:none!impor
   }
   html.dark #root footer { color: var(--fms-a-muted); }
 
-  /* Penanda versi redesign (kecil, tidak menutupi kontrol) */
-  body::after {
-    content: "FMS MHKN · C Terang + A Gelap";
-    position: fixed; left: 12px; bottom: 10px; z-index: 40;
-    padding: 6px 12px; border-radius: 999px; pointer-events: none;
-    font-size: 11px; font-weight: 700; color: #fff;
-    background: linear-gradient(90deg, #0077c8, #00a99d);
-    box-shadow: 0 10px 24px -10px rgba(0, 75, 141, 0.55);
-  }
-  html.dark body::after { background: linear-gradient(90deg, #2ee59d, #0ea5a4); color: #04120d; }
-  @media (max-width: 1279px) { body::after { bottom: 76px; } }
-  @media print { body::after { display: none !important; } }
 }
 
 /* ==========================================================================
