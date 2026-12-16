@@ -53,3 +53,7 @@ Build produksi:
 ```bash
 npm run build
 ```
+
+## Hak Cipta
+
+© 2026 Selamet Efendi MHKN. Hak cipta dilindungi. Dilarang menghapus, mengubah, atau mengklaim kepemilikan tanpa izin pembuat. Pembuat: Selamet Efendi MHKN.
