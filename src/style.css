@@ -2661,3 +2661,118 @@ body.fms-kpi-page-open #root main > *:not(.fms-kpi-page-host){display:none!impor
   html:not(.dark) #root main .text-slate-400,html:not(.dark) #root main .text-slate-500{color:#4d6b8a !important}
   html.dark #root main .text-slate-400,html.dark #root main .text-slate-500{color:#9fd8bb !important}
 }
+
+/* ==========================================================================
+ * KOREKSI MENU SERAGAM + KONTRAS MENYELURUH — 2026-12-16
+ * Submenu menyatu sidebar (bukan panel putih), header/hero/tombol terbaca
+ * jelas di mode terang C Mayapada Blue dan gelap A Emerald Glass.
+ * ========================================================================== */
+@media screen {
+  /* --- Header atas: gradien penuh, kontrol kaca teks putih --- */
+  html:not(.dark) #root header:has(nav[aria-label="Navigasi Utama"]) {
+    background: linear-gradient(90deg, #004b8d, #0077c8 55%, #00a99d) !important;
+    color: #ffffff !important;
+  }
+  html.dark #root header:has(nav[aria-label="Navigasi Utama"]) {
+    background: linear-gradient(90deg, #052e22, #065f46 55%, #0d9488) !important;
+    color: #eafff4 !important;
+  }
+  #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child button:not(:first-child) {
+    background: rgba(255,255,255,.16) !important;
+    border: 1px solid rgba(255,255,255,.42) !important;
+    color: #ffffff !important;
+    box-shadow: none !important;
+  }
+  #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child button:not(:first-child) span,
+  #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child button:not(:first-child) svg { color: #ffffff !important; }
+  #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child button:not(:first-child):hover { background: rgba(255,255,255,.28) !important; }
+  /* Panel dropdown akun tetap panel sendiri, teks kontras */
+  html:not(.dark) #root header [role="menu"]:not(nav [role="menu"]) { background:#fff !important; }
+  html:not(.dark) #root header [role="menu"]:not(nav [role="menu"]) * { color:#0b2a4a !important; }
+  html:not(.dark) #root header [role="menu"]:not(nav [role="menu"]) .text-red-600 { color:#dc2626 !important; }
+  html.dark #root header [role="menu"]:not(nav [role="menu"]) { background:#07231a !important; }
+  html.dark #root header [role="menu"]:not(nav [role="menu"]) * { color:#eafff4 !important; }
+  html.dark #root header [role="menu"]:not(nav [role="menu"]) .text-red-600 { color:#fca5a5 !important; }
+
+  /* --- Sidebar + submenu seragam menyatu gradien --- */
+  @media (min-width: 1280px) {
+    html:not(.dark) #root nav[aria-label="Navigasi Utama"] [role="menu"] {
+      background: transparent !important; border: none !important;
+      border-left: 1.5px solid rgba(255,255,255,.38) !important;
+      box-shadow: none !important; border-radius: 0 !important;
+    }
+    html.dark #root nav[aria-label="Navigasi Utama"] [role="menu"] {
+      background: transparent !important; border: none !important;
+      border-left: 1.5px solid rgba(46,229,157,.4) !important;
+      box-shadow: none !important; border-radius: 0 !important;
+    }
+    #root nav[aria-label="Navigasi Utama"] [role="menuitem"],
+    #root nav[aria-label="Navigasi Utama"] [role="menuitem"] span,
+    #root nav[aria-label="Navigasi Utama"] [role="menuitem"] svg,
+    #root nav[aria-label="Navigasi Utama"] [role="menuitem"] div { color: rgba(255,255,255,.92) !important; }
+    #root nav[aria-label="Navigasi Utama"] [role="menuitem"]:hover { background: rgba(255,255,255,.16) !important; }
+    #root nav[aria-label="Navigasi Utama"] [role="menuitem"].bg-emerald-50,
+    #root nav[aria-label="Navigasi Utama"] [role="menuitem"][class*="bg-emerald-950"] {
+      background: linear-gradient(90deg, rgba(255,255,255,.28), rgba(255,255,255,.14)) !important;
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,.35) !important;
+    }
+    #root nav[aria-label="Navigasi Utama"] > div:first-child > button,
+    #root nav[aria-label="Navigasi Utama"] > div:first-child > div > button { color: rgba(255,255,255,.94) !important; }
+    #root nav[aria-label="Navigasi Utama"] > div:first-child button span,
+    #root nav[aria-label="Navigasi Utama"] > div:first-child button svg { color: inherit !important; }
+    #root nav[aria-label="Navigasi Utama"] > div:first-child > div > button[aria-expanded="true"] { background: rgba(255,255,255,.14) !important; color:#fff !important; }
+    #root nav[aria-label="Navigasi Utama"] > div:last-child,
+    #root nav[aria-label="Navigasi Utama"] > div:last-child * { color: rgba(255,255,255,.9) !important; }
+  }
+
+  /* --- Hero sambutan: semua teks & tombol terbaca --- */
+  .fms-home-welcome div, .fms-home-welcome p, .fms-home-welcome span, .fms-home-welcome h1, .fms-home-welcome h2 { color: #ffffff !important; }
+  .fms-home-welcome button {
+    background: rgba(255,255,255,.94) !important; color: #004b8d !important;
+    border: 1px solid rgba(255,255,255,.65) !important; box-shadow: 0 10px 22px -12px rgba(0,40,80,.55) !important;
+  }
+  .fms-home-welcome button span, .fms-home-welcome button svg { color: #004b8d !important; }
+  .fms-home-welcome button.text-rose-700, .fms-home-welcome button.text-rose-700 span, .fms-home-welcome button.text-rose-700 svg { color: #be123c !important; }
+  .fms-home-welcome button:hover { background: #ffffff !important; }
+  html.dark .fms-home-welcome button { background: rgba(234,255,244,.94) !important; color: #052e22 !important; }
+  html.dark .fms-home-welcome button span, html.dark .fms-home-welcome button svg { color: #052e22 !important; }
+  html.dark .fms-home-welcome button.text-rose-700, html.dark .fms-home-welcome button.text-rose-700 span { color: #be123c !important; }
+
+  /* --- Bar alat cepat: di bawah header, pill gelap terbaca --- */
+  .fms-quick-tools-bar { top: 68px !important; right: 16px !important; }
+  .fms-quick-tools-bar button { opacity: 1 !important; box-shadow: 0 12px 26px -12px rgba(0,40,80,.55) !important; }
+  @media (max-width: 1279px) { .fms-quick-tools-bar { top: auto !important; bottom: 84px !important; right: 12px !important; flex-wrap: wrap; justify-content: flex-end; max-width: 92vw; } }
+
+  /* --- Navigasi bawah HP seragam gradien --- */
+  html:not(.dark) #root nav[aria-label="Navigasi Mobile"] {
+    background: linear-gradient(90deg, #004b8d, #0077c8 55%, #00a99d) !important; border-top: none !important;
+  }
+  html.dark #root nav[aria-label="Navigasi Mobile"] {
+    background: linear-gradient(90deg, #052e22, #065f46 55%, #0d9488) !important; border-top: none !important;
+  }
+  #root nav[aria-label="Navigasi Mobile"] button, #root nav[aria-label="Navigasi Mobile"] button span, #root nav[aria-label="Navigasi Mobile"] button svg { color: rgba(255,255,255,.92) !important; }
+  #root nav[aria-label="Navigasi Mobile"] button .bg-emerald-50 { background: rgba(255,255,255,.28) !important; }
+
+  /* --- Teks muted/badge di konten tetap kontras --- */
+  html:not(.dark) #root main .text-slate-300, html:not(.dark) #root main .text-slate-400 { color:#55708d !important; }
+  html.dark #root main .text-slate-300, html.dark #root main .text-slate-400 { color:#a7dcc0 !important; }
+}
+@media screen {
+  /* Kontrol header kanan (div terakhir) — semua kaca teks putih */
+  #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child > div:last-child button {
+    background: rgba(255,255,255,.16) !important; border:1px solid rgba(255,255,255,.42) !important; color:#fff !important;
+  }
+  #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child > div:last-child button span,
+  #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child > div:last-child button svg { color:#fff !important; }
+  /* Submenu sidebar teks terang mengalahkan aturan dropdown akun */
+  html:not(.dark) #root header nav[aria-label="Navigasi Utama"] [role="menu"],
+  html.dark #root header nav[aria-label="Navigasi Utama"] [role="menu"] { background:transparent !important; box-shadow:none !important; }
+  html:not(.dark) #root header nav[aria-label="Navigasi Utama"] [role="menu"] *,
+  html.dark #root header nav[aria-label="Navigasi Utama"] [role="menu"] * { color:rgba(255,255,255,.94) !important; }
+  /* Hero: subteks & tombol menang atas aturan muted/panel gelap */
+  html:not(.dark) #root main .fms-home-welcome .text-slate-500,
+  html.dark #root main .fms-home-welcome .text-slate-500 { color:rgba(255,255,255,.92) !important; }
+  html.dark #root main .fms-home-welcome button { background:rgba(234,255,244,.94) !important; color:#052e22 !important; }
+  html.dark #root main .fms-home-welcome button span, html.dark #root main .fms-home-welcome button svg { color:#052e22 !important; }
+  html.dark #root main .fms-home-welcome button.text-rose-700, html.dark #root main .fms-home-welcome button.text-rose-700 span { color:#be123c !important; }
+}
