@@ -806,6 +806,22 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
             </div>
           </div>
 
+          <section className="fms-monthly-card" aria-label="Cara membaca KPI ini">
+            <h3>💡 Cara membaca KPI ini</h3>
+            <div className="fms-monthly-help">
+              <p><b>Hari/bulan</b> = jumlah hari alat dijadwalkan beroperasi dalam sebulan. <b>Jam/hari</b> = jumlah jam alat dijadwalkan beroperasi setiap hari. <b>Target %</b> = batas minimal keandalan yang harus dicapai (bawaan 98%).</p>
+              <p><b>Total jam terjadwal = Hari/bulan × Jam/hari</b><br />
+              <b>Keandalan % = (Total jam terjadwal − Jam unplanned downtime) ÷ Total jam terjadwal × 100%</b></p>
+              <p>Contoh Genset: 30 hari × 24 jam = <b>720 jam terjadwal</b> sebulan. Kalau unplanned downtime-nya 2 jam, keandalannya (720 − 2) ÷ 720 = <b>99,72%</b> — status <b>TERCAPAI</b> karena di atas target 98%.</p>
+              <ul>
+                <li>Alat 24 jam (Genset, Chiller, Lift, UPS, dll.) diisi <b>30 × 24</b>; sesuaikan hari/bulan untuk bulan 31 hari atau Februari. Alat jam kerja diisi sesuai jadwal operasinya, misalnya <b>26 × 12</b>.</li>
+                <li><b>Unplanned downtime</b> (alat rusak/berhenti mendadak) <b>mengurangi</b> keandalan. <b>Planned maintenance</b> (perawatan terjadwal) <b>tidak mengurangi</b> keandalan.</li>
+                <li>Log yang masih <b>BERLANGSUNG</b> belum masuk angka final rekap/cetak; baru dihitung setelah tombol <b>Selesai Sekarang</b> ditekan saat alat sudah normal.</li>
+                <li>Batas unplanned downtime agar tetap mencapai target 98%: alat 720 jam/bulan maksimal <b>14,4 jam</b>; alat 312 jam/bulan maksimal <b>6,24 jam</b>.</li>
+              </ul>
+            </div>
+          </section>
+
           <h3>Rekap keandalan {BULAN[month - 1]} {year}</h3>
           <div className="fms-monthly-table-wrap">
             <table className="fms-monthly-table">
