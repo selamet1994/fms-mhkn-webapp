@@ -3,4 +3,4 @@ Allow: /
 Disallow: /*?setup=1
 Disallow: /*?ops=1
 
-Sitemap: https://fmsgamhkn.my.id/sitemap.xml
+Sitemap: https://fmsmhkn.my.id/sitemap.xml

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fms-mhkn-shell-v69';
+const CACHE_NAME = 'fms-mhkn-shell-v70-c-terang-a-gelap';
 const PRECACHE_URLS = [
   './',
   './index.html',

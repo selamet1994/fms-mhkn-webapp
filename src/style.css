@@ -2407,3 +2407,186 @@ body.fms-kpi-page-open #root main > *:not(.fms-kpi-page-host){display:none!impor
   .fms-kpi-print th{background:#ecfdf5}
   @page fms-kpi{size:A4 landscape;margin:12mm}
 }
+
+/* ==========================================================================
+ * REDESIGN 2026-12-16 — Gabungan C Terang + A Gelap (pilihan Selamet Efendi)
+ * Terang: C Mayapada Blue Gradient · Gelap: A Emerald Glass Command Center
+ * Lapisan tema saja: fungsi/teks/link/ID/JS/backend tidak diubah.
+ * Toggle memakai tombol Gelap/Terang existing (html.dark, tersimpan perangkat).
+ * ========================================================================== */
+@media screen {
+  :root {
+    --fms-c-blue: #0077c8;
+    --fms-c-deep: #004b8d;
+    --fms-c-teal: #00a99d;
+    --fms-c-ink: #0b2a4a;
+    --fms-c-muted: #4d6b8a;
+    --fms-c-line: #d3e5f2;
+    --fms-a-bg: #04120d;
+    --fms-a-panel: rgba(16, 42, 32, 0.72);
+    --fms-a-line: rgba(46, 229, 157, 0.25);
+    --fms-a-mint: #2ee59d;
+    --fms-a-teal: #0ea5a4;
+    --fms-a-muted: #9fd8bb;
+  }
+
+  /* ---------- TERANG (C): latar & teks ---------- */
+  body {
+    background-color: #eaf3fb !important;
+    background-image:
+      radial-gradient(circle at 8% -8%, rgba(0, 119, 200, 0.16), transparent 42%),
+      radial-gradient(circle at 92% 0%, rgba(0, 169, 157, 0.14), transparent 40%),
+      linear-gradient(180deg, #eaf3fb 0%, #f4f9fd 55%, #eef7f4 100%) !important;
+    background-attachment: fixed !important;
+    color: var(--fms-c-ink);
+  }
+  #root main h1, #root main h2, #root main h3 { color: var(--fms-c-ink); letter-spacing: -0.01em; }
+
+  /* ---------- TERANG (C): header atas ---------- */
+  #root header {
+    background: linear-gradient(90deg, rgba(0, 75, 141, 0.97), rgba(0, 119, 200, 0.95) 55%, rgba(0, 169, 157, 0.93)) !important;
+    color: #eaf6ff !important;
+    border-bottom: none !important;
+    box-shadow: 0 14px 34px -12px rgba(0, 75, 141, 0.45) !important;
+  }
+  #root header button, #root header a, #root header span, #root header p { color: #eaf6ff; }
+  #root header button:hover { background: rgba(255, 255, 255, 0.14) !important; }
+
+  /* ---------- TERANG (C): sidebar desktop gradien biru ---------- */
+  @media (min-width: 1280px) {
+    #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child > button:first-child {
+      background: linear-gradient(180deg, #004b8d, #003a6e) !important;
+      border-right: none !important;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.16) !important;
+      color: #fff !important;
+    }
+    #root header:has(nav[aria-label="Navigasi Utama"]) > div.xl\:block {
+      background: linear-gradient(180deg, #004b8d 0%, #003a6e 100%) !important;
+      border-right: none !important;
+      box-shadow: 14px 0 34px -16px rgba(0, 58, 110, 0.55) !important;
+      backdrop-filter: none !important;
+    }
+    #root nav[aria-label="Navigasi Utama"] button { color: rgba(234, 246, 255, 0.88) !important; border-radius: 13px !important; }
+    #root nav[aria-label="Navigasi Utama"] button:hover { background: rgba(255, 255, 255, 0.13) !important; color: #fff !important; }
+    #root nav[aria-label="Navigasi Utama"] > div:first-child > button.text-emerald-700,
+    #root nav[aria-label="Navigasi Utama"] > div:first-child > div > button.text-emerald-700 {
+      background: linear-gradient(90deg, #0077c8, #00a99d) !important;
+      color: #fff !important;
+      box-shadow: 0 14px 30px -10px rgba(0, 119, 200, 0.65) !important;
+    }
+    #root nav[aria-label="Navigasi Utama"] [role="menu"] { border-left-color: rgba(255, 255, 255, 0.3) !important; }
+    #root nav[aria-label="Navigasi Utama"] [role="menuitem"] { color: rgba(234, 246, 255, 0.88) !important; }
+    #root nav[aria-label="Navigasi Utama"] [role="menuitem"]:hover { background: rgba(255, 255, 255, 0.13) !important; color: #fff !important; }
+    #root nav[aria-label="Navigasi Utama"] > div:last-child { background: rgba(255, 255, 255, 0.12) !important; color: #eaf6ff !important; }
+  }
+
+  /* ---------- TERANG (C): hero sambutan gradien ---------- */
+  .fms-home-welcome {
+    background: linear-gradient(120deg, #004b8d, #0077c8 45%, #00a99d) !important;
+    border: none !important;
+    border-radius: 32px !important;
+    color: #fff !important;
+    box-shadow: 0 22px 44px -16px rgba(0, 75, 141, 0.5) !important;
+  }
+  .fms-home-welcome h1, .fms-home-welcome h2, .fms-home-welcome p, .fms-home-welcome span { color: #fff !important; }
+
+  /* ---------- TERANG (C): kartu, tabel, input, tombol ---------- */
+  #root main .rounded-2xl, #root main .rounded-xl, #root main section {
+    border-color: var(--fms-c-line) !important;
+  }
+  #root main .rounded-2xl {
+    border-radius: 24px !important;
+    box-shadow: 0 14px 34px -14px rgba(0, 75, 141, 0.18) !important;
+  }
+  #root main table thead th { color: var(--fms-c-muted) !important; letter-spacing: 0.05em; }
+  #root main input, #root main select, #root main textarea {
+    border-color: var(--fms-c-line) !important;
+    border-radius: 14px !important;
+  }
+  #root main input:focus, #root main select:focus, #root main textarea:focus {
+    outline: 2px solid rgba(0, 119, 200, 0.45) !important;
+    border-color: var(--fms-c-blue) !important;
+  }
+  #root button.bg-emerald-600, #root button.bg-emerald-700, #root a.bg-emerald-600 {
+    background: linear-gradient(90deg, #0077c8, #00a99d) !important;
+    border-radius: 999px !important;
+    box-shadow: 0 12px 26px -10px rgba(0, 119, 200, 0.6) !important;
+  }
+  #root footer { color: var(--fms-c-muted); }
+
+  /* ---------- GELAP (A): latar emerald glass ---------- */
+  html.dark body {
+    background-color: var(--fms-a-bg) !important;
+    background-image:
+      radial-gradient(circle at 10% -10%, rgba(46, 229, 157, 0.16), transparent 42%),
+      radial-gradient(circle at 90% 0%, rgba(14, 165, 164, 0.14), transparent 40%),
+      linear-gradient(180deg, #04120d, #06231a 60%, #04120d) !important;
+    color: #eafff4;
+  }
+  html.dark #root main h1, html.dark #root main h2, html.dark #root main h3 { color: #eafff4; }
+  html.dark #root header {
+    background: linear-gradient(90deg, rgba(5, 46, 34, 0.97), rgba(6, 95, 70, 0.95) 55%, rgba(13, 148, 136, 0.92)) !important;
+    color: #eafff4 !important;
+    box-shadow: 0 16px 38px -14px rgba(0, 0, 0, 0.7) !important;
+  }
+  html.dark #root header button, html.dark #root header a, html.dark #root header span, html.dark #root header p { color: #eafff4; }
+
+  @media (min-width: 1280px) {
+    html.dark #root header:has(nav[aria-label="Navigasi Utama"]) > div:first-child > button:first-child {
+      background: linear-gradient(180deg, #052e22, #04120d) !important;
+      border-bottom-color: var(--fms-a-line) !important;
+    }
+    html.dark #root header:has(nav[aria-label="Navigasi Utama"]) > div.xl\:block {
+      background: linear-gradient(180deg, #052e22, #04120d) !important;
+      box-shadow: 16px 0 38px -16px rgba(0, 0, 0, 0.75) !important;
+    }
+    html.dark #root nav[aria-label="Navigasi Utama"] button { color: rgba(234, 255, 244, 0.88) !important; }
+    html.dark #root nav[aria-label="Navigasi Utama"] button:hover { background: rgba(46, 229, 157, 0.14) !important; color: #fff !important; }
+    html.dark #root nav[aria-label="Navigasi Utama"] > div:first-child > button.text-emerald-700,
+    html.dark #root nav[aria-label="Navigasi Utama"] > div:first-child > div > button.text-emerald-700 {
+      background: linear-gradient(90deg, #2ee59d, #0ea5a4) !important;
+      color: #04120d !important;
+      box-shadow: 0 14px 32px -10px rgba(46, 229, 157, 0.55) !important;
+    }
+    html.dark #root nav[aria-label="Navigasi Utama"] [role="menu"] { border-left-color: var(--fms-a-line) !important; }
+    html.dark #root nav[aria-label="Navigasi Utama"] [role="menuitem"] { color: rgba(234, 255, 244, 0.88) !important; }
+    html.dark #root nav[aria-label="Navigasi Utama"] [role="menuitem"]:hover { background: rgba(46, 229, 157, 0.14) !important; color: #fff !important; }
+  }
+
+  html.dark .fms-home-welcome {
+    background: linear-gradient(120deg, #052e22, #065f46 45%, #0d9488) !important;
+    border: 1px solid var(--fms-a-line) !important;
+    box-shadow: 0 22px 46px -16px rgba(0, 0, 0, 0.75) !important;
+  }
+  html.dark #root main .rounded-2xl, html.dark #root main .rounded-xl, html.dark #root main section {
+    background-color: var(--fms-a-panel) !important;
+    border-color: var(--fms-a-line) !important;
+    backdrop-filter: blur(10px);
+  }
+  html.dark #root main .rounded-2xl { box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.65) !important; }
+  html.dark #root main table thead th { color: var(--fms-a-muted) !important; }
+  html.dark #root main input, html.dark #root main select, html.dark #root main textarea {
+    background-color: rgba(4, 18, 13, 0.75) !important;
+    border-color: var(--fms-a-line) !important;
+    color: #eafff4 !important;
+  }
+  html.dark #root button.bg-emerald-600, html.dark #root button.bg-emerald-700, html.dark #root a.bg-emerald-600 {
+    background: linear-gradient(90deg, #2ee59d, #0ea5a4) !important;
+    color: #04120d !important;
+    box-shadow: 0 12px 28px -10px rgba(46, 229, 157, 0.55) !important;
+  }
+  html.dark #root footer { color: var(--fms-a-muted); }
+
+  /* Penanda versi redesign (kecil, tidak menutupi kontrol) */
+  body::after {
+    content: "FMS MHKN · C Terang + A Gelap";
+    position: fixed; left: 12px; bottom: 10px; z-index: 40;
+    padding: 6px 12px; border-radius: 999px; pointer-events: none;
+    font-size: 11px; font-weight: 700; color: #fff;
+    background: linear-gradient(90deg, #0077c8, #00a99d);
+    box-shadow: 0 10px 24px -10px rgba(0, 75, 141, 0.55);
+  }
+  html.dark body::after { background: linear-gradient(90deg, #2ee59d, #0ea5a4); color: #04120d; }
+  @media (max-width: 1279px) { body::after { bottom: 76px; } }
+  @media print { body::after { display: none !important; } }
+}
