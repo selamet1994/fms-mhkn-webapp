@@ -2776,3 +2776,135 @@ body.fms-kpi-page-open #root main > *:not(.fms-kpi-page-host){display:none!impor
   html.dark #root main .fms-home-welcome button span, html.dark #root main .fms-home-welcome button svg { color:#052e22 !important; }
   html.dark #root main .fms-home-welcome button.text-rose-700, html.dark #root main .fms-home-welcome button.text-rose-700 span { color:#be123c !important; }
 }
+
+/* ==========================================================================
+ * KPI KEANDALAN SERAGAM C TERANG + A GELAP — 2026-12-16
+ * Menu KPI mengikuti menu lain: hero gradien radius besar, kartu putih/
+ * glass radius 24, tombol pill gradien, tabel & form kontras terbaca.
+ * Hanya tampilan (.fms-kpi-page); fungsi KPI tidak diubah.
+ * ========================================================================== */
+@media screen {
+  /* Shell menyatu latar halaman seperti menu lain */
+  .fms-kpi-page .fms-monthly-shell.fms-kpi-page-shell {
+    background: transparent !important; border: none !important;
+    box-shadow: none !important; border-radius: 0 !important;
+  }
+  .fms-kpi-page .fms-monthly-main { padding: 14px 2px 28px !important; }
+  .fms-kpi-page .fms-monthly-main section { max-width: none !important; }
+
+  /* --- TERANG (C Mayapada Blue) --- */
+  html:not(.dark) .fms-kpi-page .fms-monthly-header {
+    background: linear-gradient(120deg, #004b8d, #0077c8 45%, #00a99d) !important;
+    border-radius: 32px !important; padding: 24px 26px !important;
+    box-shadow: 0 22px 44px -16px rgba(0,75,141,.5) !important; color: #fff !important;
+  }
+  html:not(.dark) .fms-kpi-page .fms-monthly-header h2,
+  html:not(.dark) .fms-kpi-page .fms-monthly-header p,
+  html:not(.dark) .fms-kpi-page .fms-monthly-header span,
+  html:not(.dark) .fms-kpi-page .fms-monthly-header div { color: #fff !important; }
+  html:not(.dark) .fms-kpi-page .fms-monthly-kicker { color: #bae6fd !important; }
+  html:not(.dark) .fms-kpi-page .fms-monthly-toolbar {
+    background: #fff !important; border: 1px solid #d3e5f2 !important;
+    border-radius: 24px !important; margin-top: 14px; padding: 14px 16px !important;
+    box-shadow: 0 14px 34px -14px rgba(0,75,141,.18) !important;
+  }
+  html:not(.dark) .fms-kpi-page .fms-monthly-toolbar label,
+  html:not(.dark) .fms-kpi-page .fms-monthly-field { color: #4d6b8a !important; }
+  html:not(.dark) .fms-kpi-page .fms-monthly-card,
+  html:not(.dark) .fms-kpi-page .fms-monthly-metric,
+  html:not(.dark) .fms-kpi-page .fms-monthly-table-wrap {
+    background: #fff !important; border: 1px solid #d3e5f2 !important;
+    border-radius: 24px !important; color: #0b2a4a !important;
+    box-shadow: 0 14px 34px -14px rgba(0,75,141,.16) !important;
+  }
+  html:not(.dark) .fms-kpi-page .fms-monthly-metric { border-top: 4px solid #0077c8 !important; padding: 16px !important; }
+  html:not(.dark) .fms-kpi-page .fms-monthly-metric span { color: #4d6b8a !important; }
+  html:not(.dark) .fms-kpi-page .fms-monthly-metric strong { color: #0b2a4a !important; font-size: 22px !important; }
+  html:not(.dark) .fms-kpi-page .fms-monthly-metric small,
+  html:not(.dark) .fms-kpi-page .fms-monthly-help { color: #4d6b8a !important; }
+  html:not(.dark) .fms-kpi-page .fms-monthly-main h3,
+  html:not(.dark) .fms-kpi-page .fms-monthly-main h4 { color: #0b2a4a !important; }
+  html:not(.dark) .fms-kpi-page .fms-monthly-table th {
+    background: #eaf3fb !important; color: #4d6b8a !important;
+    letter-spacing: .05em; text-transform: uppercase; font-size: 11px;
+  }
+  html:not(.dark) .fms-kpi-page .fms-monthly-table td { border-top-color: #e2eef7 !important; color: #0b2a4a !important; }
+  html:not(.dark) .fms-kpi-page button {
+    background: #fff !important; color: #0b2a4a !important;
+    border: 1px solid #d3e5f2 !important; border-radius: 999px !important;
+  }
+  html:not(.dark) .fms-kpi-page button:hover { border-color: #0077c8 !important; background: #eaf3fb !important; }
+  html:not(.dark) .fms-kpi-page button.primary,
+  html:not(.dark) .fms-kpi-page .fms-monthly-tabs button.active {
+    background: linear-gradient(90deg, #0077c8, #00a99d) !important; color: #fff !important;
+    border: none !important; box-shadow: 0 12px 26px -10px rgba(0,119,200,.6) !important;
+  }
+  html:not(.dark) .fms-kpi-page input, html:not(.dark) .fms-kpi-page select, html:not(.dark) .fms-kpi-page textarea {
+    background: #fff !important; color: #0b2a4a !important;
+    border: 1px solid #d3e5f2 !important; border-radius: 14px !important;
+  }
+  html:not(.dark) .fms-kpi-page input:focus, html:not(.dark) .fms-kpi-page select:focus, html:not(.dark) .fms-kpi-page textarea:focus {
+    outline: 2px solid rgba(0,119,200,.45) !important; border-color: #0077c8 !important;
+  }
+  html:not(.dark) .fms-kpi-page .fms-monthly-notice { background:#e6f7f4 !important; border-color:#99e5d8 !important; color:#065f46 !important; border-radius:16px !important; }
+  html:not(.dark) .fms-kpi-page .fms-monthly-alert { border-radius:24px !important; }
+
+  /* --- GELAP (A Emerald Glass) --- */
+  html.dark .fms-kpi-page .fms-monthly-header {
+    background: linear-gradient(120deg, #052e22, #065f46 45%, #0d9488) !important;
+    border: 1px solid rgba(46,229,157,.25) !important; border-radius: 32px !important;
+    padding: 24px 26px !important; box-shadow: 0 22px 46px -16px rgba(0,0,0,.75) !important; color: #eafff4 !important;
+  }
+  html.dark .fms-kpi-page .fms-monthly-header h2,
+  html.dark .fms-kpi-page .fms-monthly-header p,
+  html.dark .fms-kpi-page .fms-monthly-header span,
+  html.dark .fms-kpi-page .fms-monthly-header div { color: #eafff4 !important; }
+  html.dark .fms-kpi-page .fms-monthly-kicker { color: #6ee7b7 !important; }
+  html.dark .fms-kpi-page .fms-monthly-toolbar {
+    background: rgba(16,42,32,.72) !important; border: 1px solid rgba(46,229,157,.25) !important;
+    border-radius: 24px !important; margin-top: 14px; padding: 14px 16px !important;
+    backdrop-filter: blur(10px); box-shadow: 0 18px 40px -16px rgba(0,0,0,.65) !important;
+  }
+  html.dark .fms-kpi-page .fms-monthly-toolbar label,
+  html.dark .fms-kpi-page .fms-monthly-field { color: #9fd8bb !important; }
+  html.dark .fms-kpi-page .fms-monthly-card,
+  html.dark .fms-kpi-page .fms-monthly-metric,
+  html.dark .fms-kpi-page .fms-monthly-table-wrap {
+    background: rgba(16,42,32,.72) !important; border: 1px solid rgba(46,229,157,.25) !important;
+    border-radius: 24px !important; color: #eafff4 !important;
+    backdrop-filter: blur(10px); box-shadow: 0 18px 40px -16px rgba(0,0,0,.65) !important;
+  }
+  html.dark .fms-kpi-page .fms-monthly-metric { border-top: 4px solid #2ee59d !important; padding: 16px !important; }
+  html.dark .fms-kpi-page .fms-monthly-metric span { color: #9fd8bb !important; }
+  html.dark .fms-kpi-page .fms-monthly-metric strong { color: #eafff4 !important; font-size: 22px !important; }
+  html.dark .fms-kpi-page .fms-monthly-metric small,
+  html.dark .fms-kpi-page .fms-monthly-help { color: #9fd8bb !important; }
+  html.dark .fms-kpi-page .fms-monthly-main h3,
+  html.dark .fms-kpi-page .fms-monthly-main h4 { color: #eafff4 !important; }
+  html.dark .fms-kpi-page .fms-monthly-table th {
+    background: rgba(4,18,13,.75) !important; color: #9fd8bb !important;
+    letter-spacing: .05em; text-transform: uppercase; font-size: 11px;
+  }
+  html.dark .fms-kpi-page .fms-monthly-table td { border-top-color: rgba(46,229,157,.18) !important; color: #eafff4 !important; }
+  html.dark .fms-kpi-page button {
+    background: rgba(16,42,32,.85) !important; color: #eafff4 !important;
+    border: 1px solid rgba(46,229,157,.35) !important; border-radius: 999px !important;
+  }
+  html.dark .fms-kpi-page button:hover { background: rgba(46,229,157,.16) !important; }
+  html.dark .fms-kpi-page button.primary,
+  html.dark .fms-kpi-page .fms-monthly-tabs button.active {
+    background: linear-gradient(90deg, #2ee59d, #0ea5a4) !important; color: #04120d !important;
+    border: none !important; box-shadow: 0 12px 28px -10px rgba(46,229,157,.55) !important;
+  }
+  html.dark .fms-kpi-page input, html.dark .fms-kpi-page select, html.dark .fms-kpi-page textarea {
+    background: rgba(4,18,13,.75) !important; color: #eafff4 !important;
+    border: 1px solid rgba(46,229,157,.25) !important; border-radius: 14px !important;
+  }
+  html.dark .fms-kpi-page .fms-monthly-notice { background:rgba(6,95,70,.5) !important; border-color:rgba(46,229,157,.4) !important; color:#a7f3d0 !important; border-radius:16px !important; }
+  html.dark .fms-kpi-page .fms-monthly-alert { border-radius:24px !important; }
+
+  @media (max-width: 640px) {
+    .fms-kpi-page .fms-monthly-header { border-radius: 24px !important; padding: 18px !important; }
+    .fms-kpi-page .fms-monthly-toolbar { border-radius: 20px !important; }
+  }
+}
