@@ -15,6 +15,9 @@ const MonthlyReportModal = React.lazy(() =>
 const KpiKeandalanModal = React.lazy(() =>
   import('./KpiKeandalanModal').then((m) => ({ default: m.KpiKeandalanModal }))
 );
+const PermintaanPartModal = React.lazy(() =>
+  import('./PermintaanPartModal').then((m) => ({ default: m.PermintaanPartModal }))
+);
 
 interface FmsSnapshot {
   month?: string;
@@ -126,6 +129,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   const [assetQrOpen, setAssetQrOpen] = useState(false);
   const [monthlyReportOpen, setMonthlyReportOpen] = useState(false);
   const [kpiHost, setKpiHost] = useState<HTMLElement | null>(null);
+  const [partHost, setPartHost] = useState<HTMLElement | null>(null);
   const [assetQrCode, setAssetQrCode] = useState('');
   const [currentView, setCurrentView] = useState('');
 
@@ -238,6 +242,37 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
       setKpiHost(null);
     };
   }, [kpiPageOpen]);
+
+  // Permintaan Part / Barang: halaman menu biasa (view permintaan-part)
+  // di grup Aset & PPM, dirender penuh di area konten utama seperti KPI.
+  const partPageOpen = loggedIn && currentView === 'permintaan-part';
+  useEffect(() => {
+    if (!partPageOpen) {
+      setPartHost(null);
+      document.body.classList.remove('fms-part-page-open');
+      return;
+    }
+    document.body.classList.add('fms-part-page-open');
+    let host: HTMLElement | null = null;
+    const ensureHost = () => {
+      const main = document.querySelector('#root main');
+      if (!main) return;
+      if (!host) {
+        host = document.createElement('div');
+        host.className = 'fms-part-page-host';
+      }
+      if (host.parentElement !== main) main.appendChild(host);
+      setPartHost((prev) => (prev === host ? prev : host));
+    };
+    ensureHost();
+    const timer = window.setInterval(ensureHost, 600);
+    return () => {
+      window.clearInterval(timer);
+      document.body.classList.remove('fms-part-page-open');
+      host?.remove();
+      setPartHost(null);
+    };
+  }, [partPageOpen]);
 
   useEffect(() => {
     if (!loggedIn) return;
@@ -945,6 +980,13 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
             />
           </React.Suspense>,
           kpiHost
+        )}
+      {partPageOpen && partHost &&
+        createPortal(
+          <React.Suspense fallback={<div className="fms-monthly-notice">Memuat Permintaan Part…</div>}>
+            <PermintaanPartModal open page isAdmin={isAdmin} canWrite={loggedIn} userName={userName} />
+          </React.Suspense>,
+          partHost
         )}
       {assetQrOpen && (
         <React.Suspense fallback={null}>

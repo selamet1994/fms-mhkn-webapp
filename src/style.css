@@ -2896,3 +2896,29 @@ body.fms-kpi-page-open #root main > *:not(.fms-kpi-page-host){display:none!impor
     .fms-kpi-page .fms-monthly-toolbar { border-radius: 20px !important; }
   }
 }
+
+/* Permintaan Part / Barang (menu Aset & PPM, halaman penuh C terang + A gelap) */
+body.fms-part-page-open #root main > *:not(.fms-part-page-host){display:none!important}
+.fms-part-metric{text-align:left;cursor:pointer;font:inherit}
+.fms-part-list{display:flex;flex-direction:column;gap:10px}
+.fms-part-item{display:flex;gap:14px;align-items:flex-start;border:1px solid #e2e8f0;border-radius:18px;padding:14px;background:#fff}
+.fms-part-thumb{width:92px;height:92px;object-fit:cover;border-radius:14px;flex:0 0 auto}
+.fms-part-body{flex:1;min-width:0}
+.fms-part-title{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:4px}
+.fms-part-status,.fms-part-urgensi{font-size:10.5px;font-weight:800;letter-spacing:.03em;border-radius:999px;padding:3px 10px;text-transform:uppercase}
+.st-menunggu-persetujuan{background:#fef3c7;color:#92400e}
+.st-disetujui{background:#dbeafe;color:#1e40af}
+.st-ditolak{background:#fee2e2;color:#991b1b}
+.st-dipesan{background:#ede9fe;color:#5b21b6}
+.st-datang{background:#cffafe;color:#155e75}
+.st-selesai{background:#d1fae5;color:#065f46}
+.urg-rendah{background:#f1f5f9;color:#475569}
+.urg-sedang{background:#e0f2fe;color:#075985}
+.urg-tinggi{background:#ffedd5;color:#9a3412}
+.urg-darurat{background:#fee2e2;color:#991b1b}
+.fms-part-photo-preview{max-width:260px;max-height:200px;border-radius:14px;margin:8px 0;display:block}
+@media (max-width:640px){.fms-part-item{flex-direction:column}.fms-part-thumb{width:100%;height:160px}}
+@media screen{
+  html.dark .fms-part-page .fms-part-item{background:rgba(16,42,32,.72)!important;border-color:rgba(46,229,157,.25)!important;color:#eafff4!important}
+  html.dark .fms-part-page .fms-part-title b{color:#eafff4!important}
+}

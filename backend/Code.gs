@@ -104,6 +104,8 @@ const SHEET_MONTHLY_REPORTS = 'MonthlyReports';
 const MONTHLY_REPORT_HEADERS_ = ['period','status','payloadGzipBase64','updatedAt','updatedBy','createdAt'];
 const SHEET_KPI_DOWNTIME_LOGS = 'KPI_Downtime_Logs';
 const SHEET_KPI_CONFIG = 'KPI_Keandalan_Config';
+const SHEET_PERMINTAAN_PART = 'Permintaan_Part';
+const PERMINTAAN_PART_HEADERS_ = ['id','nomor','namaPart','spesifikasi','jumlah','satuan','alatRuangan','urgensi','tanggalDibutuhkan','peminta','fotoUrl','catatan','status','disetujuiOleh','alasanTolak','createdBy','createdAt','updatedAt','updatedBy'];
 const KPI_DOWNTIME_HEADERS_ = ['id','unitId','unitNama','tanggal','kategori','gejala','tindakan','jamMulai','tanggalSelesai','jamSelesai','durasiJam','status','penanganan','teknisi','contoh','createdBy','createdAt','updatedAt'];
 const KPI_CONFIG_HEADERS_ = ['unitId','nama','merk','serial','ruangan','hariKerja','jamPerHari','target','removed','updatedBy','updatedAt'];
 const FMS_ASSETS_HEADERS_ = [
@@ -516,7 +518,8 @@ const SPLIT_DB_GROUPS_ = {
       SHEET_PPM_PANEL_UNITS,
       SHEET_AS_BUILT_DRAWING,
       SHEET_VENDOR_BA,
-      SHEET_FMS_ASSETS
+      SHEET_FMS_ASSETS,
+      SHEET_PERMINTAAN_PART
     ]
   },
   BIOMEDIS_SDM: {
@@ -5985,6 +5988,172 @@ function saveKpiDeviceConfig(payload) {
   }
 }
 
+/* ============================================================================
+ * PERMINTAAN PART / BARANG
+ * Alur: Menunggu Persetujuan -> Disetujui -> Dipesan -> Datang -> Selesai
+ * (atau Ditolak). Baca: semua sesi login. Buat/edit/hapus permintaan sendiri
+ * selama Menunggu Persetujuan. Persetujuan & perubahan status: ADMIN.
+ * Data awal kosong; sheet dibuat otomatis saat menu pertama dibuka.
+ * ========================================================================== */
+const PART_STATUS_ = ['Menunggu Persetujuan', 'Disetujui', 'Ditolak', 'Dipesan', 'Datang', 'Selesai'];
+const PART_URGENSI_ = ['Rendah', 'Sedang', 'Tinggi', 'Darurat'];
+
+function partRows_() {
+  var sheet = ensureKpiSheet_(SHEET_PERMINTAAN_PART, PERMINTAAN_PART_HEADERS_);
+  return { sheet: sheet, rows: kpiSheetRows_(sheet, PERMINTAAN_PART_HEADERS_) };
+}
+
+function partMapRow_(r) {
+  return {
+    id: String(r.id), nomor: String(r.nomor || ''), namaPart: String(r.namaPart || ''),
+    spesifikasi: String(r.spesifikasi || ''), jumlah: Number(r.jumlah) || 0,
+    satuan: String(r.satuan || ''), alatRuangan: String(r.alatRuangan || ''),
+    urgensi: String(r.urgensi || 'Sedang'),
+    tanggalDibutuhkan: kpiValidDate_(r.tanggalDibutuhkan),
+    peminta: String(r.peminta || ''), fotoUrl: String(r.fotoUrl || ''),
+    catatan: String(r.catatan || ''),
+    status: PART_STATUS_.indexOf(String(r.status || '')) >= 0 ? String(r.status) : PART_STATUS_[0],
+    disetujuiOleh: String(r.disetujuiOleh || ''), alasanTolak: String(r.alasanTolak || ''),
+    createdBy: String(r.createdBy || ''), createdAt: String(r.createdAt || ''),
+    updatedAt: String(r.updatedAt || ''), updatedBy: String(r.updatedBy || '')
+  };
+}
+
+function getPermintaanPartData() {
+  requireVerifiedSession_('');
+  var data = partRows_();
+  var items = data.rows.map(partMapRow_).sort(function (a, b) {
+    return String(b.createdAt).localeCompare(String(a.createdAt));
+  });
+  return { ok: true, items: items };
+}
+
+function savePermintaanPart(payload) {
+  var session = assertWritableActorRole_('');
+  if (!payload || typeof payload !== 'object') throw new Error('Payload permintaan part tidak valid.');
+  var namaPart = kpiCleanText_(payload.namaPart, 200);
+  var jumlah = Number(payload.jumlah);
+  var satuan = kpiCleanText_(payload.satuan, 40);
+  var urgensi = PART_URGENSI_.indexOf(String(payload.urgensi || '')) >= 0 ? String(payload.urgensi) : 'Sedang';
+  var tanggal = kpiValidDate_(payload.tanggalDibutuhkan);
+  if (!namaPart) throw new Error('Nama part / barang wajib diisi.');
+  if (!(jumlah > 0 && jumlah <= 100000)) throw new Error('Jumlah harus lebih dari 0.');
+  if (!satuan) throw new Error('Satuan wajib diisi (pcs, set, liter, dll).');
+  if (!tanggal) throw new Error('Tanggal dibutuhkan wajib diisi dengan benar.');
+  var id = kpiCleanText_(payload.id, 80) ||
+    ('part' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var data = partRows_();
+    var existing = null;
+    for (var i = 0; i < data.rows.length; i++) {
+      if (String(data.rows[i].id) === id) { existing = data.rows[i]; break; }
+    }
+    if (existing && session.role !== 'ADMIN') {
+      if (String(existing.createdBy || '') !== session.username) {
+        throw new Error('Hanya admin atau peminta yang dapat mengubah permintaan ini.');
+      }
+      if (String(existing.status || '') !== PART_STATUS_[0]) {
+        throw new Error('Permintaan yang sudah diproses tidak dapat diubah; hubungi admin.');
+      }
+    }
+    var fotoUrl = kpiCleanText_(payload.fotoUrl, 2000);
+    if (fotoUrl && fotoUrl.indexOf('data:') === 0) {
+      fotoUrl = ensureDrivePhotoUrl_(fotoUrl, 'Permintaan Part', tanggal.slice(0, 7), 'part_' + id);
+    } else if (existing && !fotoUrl) {
+      fotoUrl = String(existing.fotoUrl || '');
+    }
+    var now = nowWibIso_();
+    var nomor = existing ? String(existing.nomor || '') : '';
+    if (!nomor) {
+      var ym = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyyMM');
+      var seq = data.rows.filter(function (r) {
+        return String(r.nomor || '').indexOf('PP-' + ym + '-') === 0;
+      }).length + 1;
+      nomor = 'PP-' + ym + '-' + ('000' + seq).slice(-4);
+    }
+    var rowValues = [id, nomor, namaPart, kpiCleanText_(payload.spesifikasi, 500), jumlah, satuan,
+      kpiCleanText_(payload.alatRuangan, 200), urgensi, tanggal,
+      kpiCleanText_(payload.peminta, 160) || session.username, fotoUrl,
+      kpiCleanText_(payload.catatan, 1000),
+      existing ? String(existing.status || PART_STATUS_[0]) : PART_STATUS_[0],
+      existing ? String(existing.disetujuiOleh || '') : '',
+      existing ? String(existing.alasanTolak || '') : '',
+      existing ? String(existing.createdBy || session.username) : session.username,
+      existing ? String(existing.createdAt || now) : now, now, session.username];
+    if (existing) {
+      data.sheet.getRange(existing._row, 1, 1, PERMINTAAN_PART_HEADERS_.length).setValues([rowValues]);
+    } else {
+      data.sheet.appendRow(rowValues);
+    }
+    SpreadsheetApp.flush();
+    return { ok: true, id: id, nomor: nomor, updatedAt: now };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function updatePermintaanPartStatus(payload) {
+  var session = requireVerifiedSession_('');
+  if (!session || session.role !== 'ADMIN') throw new Error(ACCESS_DENIED_ERR_);
+  if (!payload || typeof payload !== 'object') throw new Error('Payload status tidak valid.');
+  var id = kpiCleanText_(payload.id, 80);
+  var status = String(payload.status || '');
+  if (!id || PART_STATUS_.indexOf(status) < 0) throw new Error('Status permintaan tidak valid.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var data = partRows_();
+    for (var i = 0; i < data.rows.length; i++) {
+      var r = data.rows[i];
+      if (String(r.id) !== id) continue;
+      var now = nowWibIso_();
+      var rowValues = PERMINTAAN_PART_HEADERS_.map(function (h) { return r[h]; });
+      rowValues[PERMINTAAN_PART_HEADERS_.indexOf('status')] = status;
+      if (status === 'Disetujui' || status === 'Ditolak') {
+        rowValues[PERMINTAAN_PART_HEADERS_.indexOf('disetujuiOleh')] = session.username;
+      }
+      rowValues[PERMINTAAN_PART_HEADERS_.indexOf('alasanTolak')] =
+        status === 'Ditolak' ? kpiCleanText_(payload.alasanTolak, 500) : String(r.alasanTolak || '');
+      rowValues[PERMINTAAN_PART_HEADERS_.indexOf('updatedAt')] = now;
+      rowValues[PERMINTAAN_PART_HEADERS_.indexOf('updatedBy')] = session.username;
+      data.sheet.getRange(r._row, 1, 1, PERMINTAAN_PART_HEADERS_.length).setValues([rowValues]);
+      SpreadsheetApp.flush();
+      return { ok: true, id: id, status: status, updatedAt: now };
+    }
+    throw new Error('Permintaan part tidak ditemukan.');
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deletePermintaanPart(id) {
+  var session = assertWritableActorRole_('');
+  var cleanId = kpiCleanText_(id, 80);
+  if (!cleanId) throw new Error('ID permintaan tidak valid.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var data = partRows_();
+    for (var i = 0; i < data.rows.length; i++) {
+      var r = data.rows[i];
+      if (String(r.id) !== cleanId) continue;
+      if (session.role !== 'ADMIN' &&
+          (String(r.createdBy || '') !== session.username || String(r.status || '') !== PART_STATUS_[0])) {
+        throw new Error('Hanya admin atau peminta (selama Menunggu Persetujuan) yang dapat menghapus permintaan ini.');
+      }
+      data.sheet.deleteRow(r._row);
+      SpreadsheetApp.flush();
+      return { ok: true, id: cleanId };
+    }
+    return { ok: true, id: cleanId, alreadyGone: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
 function getRpcAllowlist_() {
   return {
     healthCheck: function () {
@@ -6113,7 +6282,11 @@ function getRpcAllowlist_() {
     getKpiKeandalanData: getKpiKeandalanData,
     saveKpiDowntimeLog: saveKpiDowntimeLog,
     deleteKpiDowntimeLog: deleteKpiDowntimeLog,
-    saveKpiDeviceConfig: saveKpiDeviceConfig
+    saveKpiDeviceConfig: saveKpiDeviceConfig,
+    getPermintaanPartData: getPermintaanPartData,
+    savePermintaanPart: savePermintaanPart,
+    updatePermintaanPartStatus: updatePermintaanPartStatus,
+    deletePermintaanPart: deletePermintaanPart
   };
 }
 
