@@ -2320,3 +2320,70 @@ html[data-fms-visitor="1"] a[download] {
   text-align: center;
   margin-top: 2px;
 }
+
+/* Laporan Bulanan FMSGA (admin, lazy module) */
+.fms-monthly-backdrop{position:fixed;inset:0;z-index:12000;background:rgba(2,6,23,.68);backdrop-filter:blur(5px);padding:12px;overflow:hidden}
+.fms-monthly-shell{height:100%;max-width:1180px;margin:0 auto;background:#f8fafc;color:#0f172a;border:1px solid #cbd5e1;border-radius:22px;box-shadow:0 28px 80px rgba(2,6,23,.35);display:flex;flex-direction:column;overflow:hidden;font-family:'DM Sans',system-ui,-apple-system,sans-serif}
+.fms-monthly-header{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;padding:18px 20px 12px;background:linear-gradient(120deg,#064e3b,#0f766e 55%,#0369a1);color:#fff}
+.fms-monthly-header h2{margin:2px 0 3px;font-size:clamp(20px,3vw,30px);line-height:1.1;font-family:'Plus Jakarta Sans',system-ui,sans-serif}
+.fms-monthly-header p{margin:0;color:#ccfbf1;font-size:12.5px}
+.fms-monthly-kicker{font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#99f6e4}
+.fms-monthly-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:end;padding:12px 16px;background:#fff;border-bottom:1px solid #e2e8f0}
+.fms-monthly-toolbar label{display:flex;flex-direction:column;gap:3px;font-size:11px;font-weight:700;color:#475569}
+.fms-monthly-toolbar input,.fms-monthly-toolbar select,.fms-monthly-field input,.fms-monthly-field textarea,.fms-monthly-field select,.fms-monthly-table input{border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a;padding:8px 10px;font:inherit;font-size:13px;min-height:38px;box-sizing:border-box}
+.fms-monthly-shell button{border:1px solid #cbd5e1;background:#fff;color:#0f172a;border-radius:999px;padding:8px 13px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;min-height:38px}
+.fms-monthly-shell button:hover{border-color:#14b8a6;background:#f0fdfa}
+.fms-monthly-shell button.primary{background:#047857;border-color:#047857;color:#fff}
+.fms-monthly-shell button:disabled{opacity:.55;cursor:wait}
+.fms-monthly-notice{margin:10px 16px 0;padding:10px 12px;border-radius:12px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-size:12.5px}
+.fms-monthly-detected{margin:8px 16px 0;padding:10px 12px;border-radius:12px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;font-size:12px;display:flex;gap:8px;flex-wrap:wrap}
+.fms-monthly-tabs{display:flex;gap:6px;overflow-x:auto;padding:12px 16px 4px;scrollbar-width:thin}
+.fms-monthly-tabs button{white-space:nowrap;flex:0 0 auto}
+.fms-monthly-tabs button.active{background:#0f766e;border-color:#0f766e;color:#fff}
+.fms-monthly-main{overflow-y:auto;overflow-x:hidden;padding:14px 16px 90px;min-height:0}
+.fms-monthly-main section{max-width:1040px;margin:0 auto}
+.fms-monthly-main h3{font-size:20px;margin:4px 0 14px}.fms-monthly-main h4{font-size:15px;margin:22px 0 10px}
+.fms-monthly-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px;margin:10px 0}
+.fms-monthly-field{display:flex;flex-direction:column;gap:4px;font-size:11.5px;font-weight:700;color:#475569;min-width:0}
+.fms-monthly-field-wide{margin:10px 0}.fms-monthly-field textarea{resize:vertical;line-height:1.45}
+.fms-monthly-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px;margin:14px 0}
+.fms-monthly-metric{background:#fff;border:1px solid #dbeafe;border-top:4px solid #14b8a6;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.fms-monthly-metric span{font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#64748b}
+.fms-monthly-metric strong{font-size:18px;overflow-wrap:anywhere}.fms-monthly-metric small{color:#64748b}
+.fms-monthly-card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:14px;margin:10px 0;box-shadow:0 4px 18px rgba(15,23,42,.04)}
+.fms-monthly-table-wrap{overflow-x:auto;border:1px solid #e2e8f0;border-radius:14px;background:#fff;margin:10px 0}
+.fms-monthly-table{width:100%;border-collapse:collapse;min-width:680px;font-size:12.5px}
+.fms-monthly-table th{background:#0f766e;color:#fff;text-align:left;padding:9px}
+.fms-monthly-table td{padding:7px;border-top:1px solid #e2e8f0;vertical-align:top}
+.fms-monthly-table input{width:100%;min-width:90px;padding:6px 8px;min-height:34px}
+.fms-monthly-check-bad{background:#fff7ed}
+.fms-monthly-help{color:#64748b;font-size:12.5px;line-height:1.55}
+.fms-monthly-photo-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px;margin:10px 0}
+.fms-monthly-photo{border:1px dashed #94a3b8;border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;background:#f8fafc}
+.fms-monthly-photo img{width:100%;height:180px;object-fit:cover;border-radius:10px}
+.fms-monthly-photo-empty{height:180px;display:grid;place-items:center;background:#e2e8f0;border-radius:10px;color:#64748b;font-size:12px}
+.fms-monthly-upload{display:inline-flex;justify-content:center;border:1px solid #99f6e4;background:#f0fdfa;color:#115e59;border-radius:999px;padding:8px 12px;font-size:12px;font-weight:800;cursor:pointer}
+.fms-monthly-upload input{display:none}
+.fms-monthly-alert{display:flex;flex-direction:column;gap:4px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:14px;padding:14px;margin:12px 0}
+.fms-monthly-actions{display:flex;flex-wrap:wrap;gap:9px;margin:14px 0}
+.fms-monthly-print{display:none}
+html.dark .fms-monthly-shell{background:#0f172a;color:#f1f5f9;border-color:#1e293b}
+html.dark .fms-monthly-toolbar,html.dark .fms-monthly-card,html.dark .fms-monthly-table-wrap,html.dark .fms-monthly-metric{background:#111c2e;border-color:#263449}
+html.dark .fms-monthly-toolbar label,html.dark .fms-monthly-field{color:#cbd5e1}
+html.dark .fms-monthly-toolbar input,html.dark .fms-monthly-toolbar select,html.dark .fms-monthly-field input,html.dark .fms-monthly-field textarea,html.dark .fms-monthly-field select,html.dark .fms-monthly-table input{background:#0b1220;color:#f8fafc;border-color:#334155}
+html.dark .fms-monthly-shell button{background:#162235;color:#e2e8f0;border-color:#334155}
+html.dark .fms-monthly-shell button.primary,html.dark .fms-monthly-tabs button.active{background:#0f766e;color:#fff}
+html.dark .fms-monthly-table td{border-color:#263449}html.dark .fms-monthly-photo{background:#0b1220;border-color:#334155}
+html.dark .fms-monthly-help,html.dark .fms-monthly-metric small{color:#94a3b8}
+@media(max-width:640px){.fms-monthly-backdrop{padding:0}.fms-monthly-shell{border-radius:0;border:none}.fms-monthly-header{padding:14px}.fms-monthly-toolbar,.fms-monthly-main{padding-left:12px;padding-right:12px}.fms-monthly-main{padding-bottom:110px}.fms-monthly-notice,.fms-monthly-detected{margin-left:12px;margin-right:12px}.fms-monthly-toolbar button{flex:1 1 auto}.fms-monthly-table{min-width:620px}}
+@media print{
+  body.fms-printing-monthly-report #root,body.fms-printing-monthly-report #fms-ops-root>*:not(.fms-monthly-backdrop){display:none!important}
+  body.fms-printing-monthly-report .fms-monthly-backdrop{position:static;background:#fff;padding:0;overflow:visible}
+  body.fms-printing-monthly-report .fms-monthly-shell{height:auto;max-width:none;border:none;box-shadow:none;border-radius:0;background:#fff;color:#0f172a;overflow:visible}
+  body.fms-printing-monthly-report .fms-monthly-header,body.fms-printing-monthly-report .fms-monthly-toolbar,body.fms-printing-monthly-report .fms-monthly-notice,body.fms-printing-monthly-report .fms-monthly-detected,body.fms-printing-monthly-report .fms-monthly-tabs,body.fms-printing-monthly-report .fms-monthly-main{display:none!important}
+  body.fms-printing-monthly-report .fms-monthly-print{display:block;padding:0;font-family:Calibri,Arial,sans-serif;color:#0f172a}
+  .fms-monthly-print h1{font-size:18pt;margin:0 0 4px}.fms-monthly-print h2{font-size:13pt;margin:16px 0 6px}.fms-monthly-print pre{white-space:pre-wrap;font:inherit}
+  .fms-monthly-print table{width:100%;border-collapse:collapse;margin:8px 0}.fms-monthly-print th,.fms-monthly-print td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top}.fms-monthly-print th{background:#ecfdf5}
+  @page{size:A4;margin:14mm}
+}
+body.fms-monthly-open .fms-quick-tools-bar,body.fms-monthly-open #fms-ops-fab{visibility:hidden!important;pointer-events:none!important}

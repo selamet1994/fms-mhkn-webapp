@@ -21,3 +21,7 @@ await callGas('saveReport', reportPayload);
 2. **Gelombang 2:** Inventory & Stok, Utilitas Energi (PDAM/kWh/Solar/Panel/Limbah), Ceklis Harian, Roster
 3. **Gelombang 3:** PPM HVAC/MEP/PANEL, Aset FMS, As-Built Drawing, Berita Acara Vendor, Uji Fungsi & Histori Alat
 4. **Gelombang 4:** Biomedis, SPO, Training, Technical Meeting, Kuis Mingguan, Admin & Audit Log
+
+## Laporan Bulanan FMSGA
+
+`MonthlyReportModal.tsx` adalah modul lazy khusus admin untuk menyusun laporan bulanan FMSGA: draft lokal per periode, cek data, ekspor JSON/CSV, cetak ringkasan A4, dan sinkronisasi draft ke sheet `MonthlyReports` melalui Apps Script. Panduan lengkap: `docs/monthly-report-fmsga.md`.

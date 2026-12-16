@@ -8,6 +8,9 @@ const EnergyToolsModal = React.lazy(() =>
 const AssetQrModal = React.lazy(() =>
   import('./AssetQrModal').then((m) => ({ default: m.AssetQrModal }))
 );
+const MonthlyReportModal = React.lazy(() =>
+  import('./MonthlyReportModal').then((m) => ({ default: m.MonthlyReportModal }))
+);
 
 interface FmsSnapshot {
   month?: string;
@@ -117,6 +120,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   }, [energyToolsOpen]);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [assetQrOpen, setAssetQrOpen] = useState(false);
+  const [monthlyReportOpen, setMonthlyReportOpen] = useState(false);
   const [assetQrCode, setAssetQrCode] = useState('');
   const [currentView, setCurrentView] = useState('');
 
@@ -162,6 +166,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         setSearchOpen(false);
         setReportOpen(false);
         setTasksOpen(false);
+        setMonthlyReportOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -228,6 +233,14 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
     const cur = getSnapshot();
     setSnap(cur);
     setReportOpen(true);
+    triggerLazyHydrationIfNeeded(cur, setSnap);
+  };
+
+  const openMonthlyReport = () => {
+    const cur = getSnapshot();
+    setSnap(cur);
+    setReportOpen(false);
+    setMonthlyReportOpen(true);
     triggerLazyHydrationIfNeeded(cur, setSnap);
   };
 
@@ -550,6 +563,26 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
             >
               ⚡ Tools IKE • SNI
             </button>
+            {loggedIn && currentView === 'reports' && (
+              <button
+                type="button"
+                onClick={openMonthlyReport}
+                title="Laporan Bulanan FMSGA — khusus admin, di menu Laporan"
+                style={{
+                  border: '1px solid rgba(45,212,191,0.55)',
+                  background: 'rgba(19,78,74,0.92)',
+                  color: '#ccfbf1',
+                  borderRadius: 999,
+                  padding: '5px 11px',
+                  fontSize: 11.5,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  backdropFilter: 'blur(8px)',
+                }}
+              >
+                Laporan Bulanan FMSGA
+              </button>
+            )}
             {loggedIn && (
               <button
                 type="button"
@@ -708,6 +741,9 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
               </div>
             </div>
             <div className="fms-ops-actions-row">
+              <button type="button" className="fms-btn-primary" onClick={openMonthlyReport}>
+                Buka Laporan Bulanan FMSGA
+              </button>
               <button
                 type="button"
                 className="fms-word-btn"
@@ -827,6 +863,25 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         </div>
       )}
 
+      {monthlyReportOpen && isAdmin && (
+        <React.Suspense fallback={null}>
+          <MonthlyReportModal
+            open={monthlyReportOpen}
+            userName={userName}
+            snapshotHint={{
+              month: summary.month,
+              reportsThisMonth: summary.repTotal,
+              portalTotal: summary.totalPortal,
+              portalOpen: summary.openPortal,
+              fmsAssets: (snap.fmsAssets || []).length,
+              biomedisAssets: summary.bioAssets,
+              checklistRecords: summary.chkTotal,
+              utilityLogs: (snap.kwhLogs || []).length + (snap.pdamLogs || []).length + (snap.solarLogs || []).length,
+            }}
+            onClose={() => setMonthlyReportOpen(false)}
+          />
+        </React.Suspense>
+      )}
       {assetQrOpen && (
         <React.Suspense fallback={null}>
           <AssetQrModal

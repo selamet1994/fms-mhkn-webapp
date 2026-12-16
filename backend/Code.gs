@@ -100,6 +100,8 @@ const VENDOR_BA_HEADERS_ = [
   'updatedAt'
 ];
 const SHEET_FMS_ASSETS = 'Aset_FMS';
+const SHEET_MONTHLY_REPORTS = 'MonthlyReports';
+const MONTHLY_REPORT_HEADERS_ = ['period','status','payloadGzipBase64','updatedAt','updatedBy','createdAt'];
 const FMS_ASSETS_HEADERS_ = [
   'id',
   'no',
@@ -477,7 +479,8 @@ const SPLIT_DB_GROUPS_ = {
       SHEET_DAILY_CHECKLIST,
       SHEET_TIKET_PORTAL,
       SHEET_UTILITY_TESTS,
-      SHEET_EQUIPMENT_HISTORY
+      SHEET_EQUIPMENT_HISTORY,
+      SHEET_MONTHLY_REPORTS
     ]
   },
   UTILITAS: {
@@ -5558,6 +5561,137 @@ function jsonResponse_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
+
+/* ============================================================================
+ * LAPORAN BULANAN FMSGA (admin-only)
+ * Draft disimpan sebagai JSON gzip+base64 agar muat dalam batas sel Sheets.
+ * Payload foto dataURL dibuang di server; hanya metadata/nama file yang disimpan.
+ * ========================================================================== */
+function requireMonthlyReportAdmin_() {
+  var session = requireVerifiedSession_('');
+  if (!session || session.role !== 'ADMIN') {
+    throw new Error(ACCESS_DENIED_ERR_);
+  }
+  return session;
+}
+
+function ensureMonthlyReportsSheet_() {
+  var targetSs = getSpreadsheetForSheet_(SHEET_MONTHLY_REPORTS, getSpreadsheet_());
+  var sheet = targetSs.getSheetByName(SHEET_MONTHLY_REPORTS);
+  if (!sheet) {
+    sheet = targetSs.insertSheet(SHEET_MONTHLY_REPORTS);
+    sheet.appendRow(MONTHLY_REPORT_HEADERS_);
+    try {
+      sheet.getRange(1, 1, 1, MONTHLY_REPORT_HEADERS_.length)
+        .setFontWeight('bold').setBackground('#047857').setFontColor('#ffffff');
+      sheet.setFrozenRows(1);
+    } catch (e) {}
+  } else {
+    ensureSheetHeaders_(sheet, MONTHLY_REPORT_HEADERS_);
+  }
+  return sheet;
+}
+
+function stripMonthlyReportPhotoData_(value) {
+  if (Array.isArray(value)) return value.map(stripMonthlyReportPhotoData_);
+  if (!value || typeof value !== 'object') return value;
+  var out = {};
+  Object.keys(value).forEach(function (key) {
+    if (key === 'beforeDataUrl' || key === 'afterDataUrl' || key === 'photoDataUrl') {
+      out[key] = '';
+    } else {
+      out[key] = stripMonthlyReportPhotoData_(value[key]);
+    }
+  });
+  return out;
+}
+
+function encodeMonthlyReportPayload_(draft) {
+  var json = JSON.stringify(stripMonthlyReportPhotoData_(draft || {}));
+  if (json.length > 450000) {
+    throw new Error('Draft laporan terlalu besar untuk disimpan ke Sheets. Kurangi teks/foto metadata lalu coba lagi.');
+  }
+  var gz = Utilities.gzip(Utilities.newBlob(json, 'application/json', 'monthly-report.json'));
+  return Utilities.base64Encode(gz.getBytes());
+}
+
+function decodeMonthlyReportPayload_(encoded) {
+  var bytes = Utilities.base64Decode(String(encoded || ''));
+  var blob = Utilities.newBlob(bytes, 'application/gzip', 'monthly-report.json.gz');
+  var json = Utilities.ungzip(blob).getDataAsString('UTF-8');
+  return JSON.parse(json);
+}
+
+function listMonthlyReportDrafts() {
+  requireMonthlyReportAdmin_();
+  var sheet = ensureMonthlyReportsSheet_();
+  var values = sheet.getDataRange().getValues();
+  var reports = [];
+  for (var i = 1; i < values.length; i++) {
+    if (!values[i][0]) continue;
+    reports.push({
+      period: String(values[i][0]),
+      status: String(values[i][1] || 'Draft'),
+      updatedAt: String(values[i][3] || ''),
+      updatedBy: String(values[i][4] || '')
+    });
+  }
+  reports.sort(function (a, b) { return String(b.period).localeCompare(String(a.period)); });
+  return { ok: true, reports: reports };
+}
+
+function getMonthlyReportDraft(period) {
+  requireMonthlyReportAdmin_();
+  var cleanPeriod = String(period || '').trim();
+  if (!/^\d{4}-\d{2}$/.test(cleanPeriod)) throw new Error('Periode laporan tidak valid.');
+  var sheet = ensureMonthlyReportsSheet_();
+  var values = sheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === cleanPeriod) {
+      return { ok: true, period: cleanPeriod, draft: decodeMonthlyReportPayload_(values[i][2]) };
+    }
+  }
+  throw new Error('Draft laporan periode ' + cleanPeriod + ' tidak ditemukan di backend.');
+}
+
+function saveMonthlyReportDraft(draft) {
+  var session = requireMonthlyReportAdmin_();
+  if (!draft || typeof draft !== 'object') throw new Error('Payload draft laporan tidak valid.');
+  var period = String(draft.period || '').trim();
+  if (!/^\d{4}-\d{2}$/.test(period)) throw new Error('Periode laporan tidak valid.');
+  var status = ['Draft','Siap Review','Final'].indexOf(String(draft.status || '')) >= 0 ? String(draft.status) : 'Draft';
+  var encoded = encodeMonthlyReportPayload_(draft);
+  if (encoded.length > 49000) {
+    throw new Error('Draft laporan terkompresi masih terlalu besar untuk satu sel Sheets. Ekspor JSON sebagai cadangan.');
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var sheet = ensureMonthlyReportsSheet_();
+    var values = sheet.getDataRange().getValues();
+    var now = nowWibIso_();
+    var rowIndex = -1;
+    var createdAt = now;
+    for (var i = 1; i < values.length; i++) {
+      if (String(values[i][0]) === period) {
+        rowIndex = i + 1;
+        createdAt = String(values[i][5] || now);
+        break;
+      }
+    }
+    var rowValues = [period, status, encoded, now, session.username, createdAt];
+    if (rowIndex > 0) {
+      sheet.getRange(rowIndex, 1, 1, MONTHLY_REPORT_HEADERS_.length).setValues([rowValues]);
+    } else {
+      sheet.appendRow(rowValues);
+    }
+    SpreadsheetApp.flush();
+    return { ok: true, period: period, status: status, updatedAt: now, updatedBy: session.username };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function getRpcAllowlist_() {
   return {
     healthCheck: function () {
@@ -5679,7 +5813,10 @@ function getRpcAllowlist_() {
     pushBmsTelemetry: pushBmsTelemetry,
     getBmsTelemetry: getBmsTelemetry,
     getBmsBridgeConfig: getBmsBridgeConfig,
-    saveBmsBridgeConfig: saveBmsBridgeConfig
+    saveBmsBridgeConfig: saveBmsBridgeConfig,
+    listMonthlyReportDrafts: listMonthlyReportDrafts,
+    getMonthlyReportDraft: getMonthlyReportDraft,
+    saveMonthlyReportDraft: saveMonthlyReportDraft
   };
 }
 
