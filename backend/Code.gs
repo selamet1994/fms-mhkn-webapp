@@ -2280,7 +2280,7 @@ function resolveReadSession_(sessionToken) {
 }
 
 function readCoreOperationalData_(ss, isVerifiedAdmin, defaultRange, isAuthenticated) {
-  var maskPii = !isAuthenticated;
+  var maskPii = !isVerifiedAdmin; // NIK/no HP/email hanya untuk admin terverifikasi
   const reports = readReportsByDateRange_(ss, defaultRange.startDate, defaultRange.endDate);
   const users = readUsersFromSheet_(ss, maskPii);
   const teams = readTeamsFromSheet_(ss);
@@ -4341,6 +4341,7 @@ function ensurePpmDriveFolderAndSheet_(category, yearNum, rowsList, allUnitsList
 
 function savePpmCategoryYear(category, yearNum, rowsList, actorRole) {
   assertWritableActorRole_(actorRole);
+  if (!Array.isArray(rowsList) || rowsList.length === 0) throw new Error('Data ringkasan PPM kosong ditolak agar data setahun tidak terhapus.');
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -4362,6 +4363,7 @@ function savePpmHvacYear(yearNum, rowsList, actorRole) {
 
 function savePpmCategoryMonthUnits(category, yearNum, monthIndex, rowsList, unitsList, actorRole) {
   assertWritableActorRole_(actorRole);
+  if ((!Array.isArray(rowsList) || rowsList.length === 0) && (!Array.isArray(unitsList) || unitsList.length === 0)) throw new Error('Data PPM kosong ditolak agar data bulan tidak terhapus.');
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -8961,6 +8963,7 @@ function saveBiomedisData(payload, actorRole) {
         }
       }
     }
+    if (outRows.length <= 1 && sh.getLastRow() > 1) throw new Error('Data Biomedis kosong ditolak agar data lama tidak terhapus.');
     sh.clearContents();
     sh.getRange(1, 1, outRows.length, 4).setValues(outRows);
     return { ok: true, biomedisData: readBiomedisDataFromSheet_(ss) || payload };
