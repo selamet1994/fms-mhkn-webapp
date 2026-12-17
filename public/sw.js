@@ -1,5 +1,5 @@
 /* © 2026 Selamet Efendi MHKN. Hak cipta dilindungi. Dilarang menghapus, mengubah, atau mengklaim kepemilikan tanpa izin pembuat. Pembuat: Selamet Efendi MHKN. */
-const CACHE_NAME = 'fms-mhkn-shell-v82-sinkron-ceklis-kwh';
+const CACHE_NAME = 'fms-mhkn-shell-v83-ppm-tugas-saya';
 const PRECACHE_URLS = [
   './',
   './index.html',

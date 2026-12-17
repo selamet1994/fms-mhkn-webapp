@@ -4395,6 +4395,85 @@ function savePpmHvacMonthUnits(yearNum, monthIndex, rowsList, unitsList, actorRo
   return savePpmCategoryMonthUnits('HVAC', yearNum, monthIndex, rowsList, unitsList, actorRole);
 }
 
+/**
+ * Penugasan PPM dari menu Tugas Saya (tim HVAC / Electrical).
+ * Mengubah HANYA sel teknisi, tanggal schedule, dan/atau status satu unit
+ * PPM yang sudah ada (tanpa duplikasi master PPM):
+ * - Admin/Kanit: membagi teknisi 1/2 dan hari (tanggal schedule).
+ * - Teknisi (user): menandai status Dikerjakan / kembali Terjadwal.
+ * Status Selesai tetap lewat form PPM + tanggal realisasi agar sinkron.
+ */
+function assignPpmTask(payload) {
+  var session = assertWritableActorRole_('');
+  if (!payload || typeof payload !== 'object') throw new Error('Payload penugasan PPM tidak valid.');
+  var cfg = getPpmConfig_(String(payload.category || 'HVAC').toUpperCase());
+  var yearNum = Number(payload.year) || currentWibYear_();
+  var monthIndex = Number(payload.monthIndex) || 0;
+  var unitId = String(payload.unitId || '').trim();
+  if (!unitId || monthIndex < 1 || monthIndex > 12) throw new Error('Unit PPM tidak valid.');
+
+  var hasAssign = payload.teknisi1 !== undefined || payload.teknisi2 !== undefined || payload.tanggalSchedule !== undefined;
+  if (hasAssign && session.role !== 'ADMIN') {
+    throw new Error('Hanya Admin/Kanit yang dapat membagi tugas PPM ke teknisi.');
+  }
+  var newStatus = payload.statusPreventive !== undefined ? String(payload.statusPreventive || '').trim() : '';
+  if (newStatus && newStatus !== 'Dikerjakan' && newStatus !== 'Terjadwal') {
+    throw new Error('Status dari Tugas Saya hanya Dikerjakan/Terjadwal; Selesai lewat form PPM.');
+  }
+  var newSchedule = payload.tanggalSchedule !== undefined ? String(payload.tanggalSchedule || '').trim() : '';
+  if (newSchedule && !/^\d{4}-\d{2}-\d{2}$/.test(newSchedule)) {
+    throw new Error('Tanggal schedule harus format YYYY-MM-DD.');
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    setupSheets_();
+    var ss = getSpreadsheet_();
+    var sheet = ss.getSheetByName(cfg.unitsSheetName);
+    if (!sheet) throw new Error('Sheet unit PPM ' + cfg.category + ' tidak ditemukan.');
+    var data = sheet.getDataRange().getValues();
+    if (data.length < 2) throw new Error('Data unit PPM kosong.');
+    var headerIdx = {};
+    for (var h = 0; h < data[0].length; h++) {
+      var label = String(data[0][h] || '').trim();
+      if (label) headerIdx[label] = h;
+    }
+    var rowIdx = -1;
+    for (var r = 1; r < data.length; r++) {
+      if (Number(data[r][0]) === yearNum && Number(data[r][1]) === monthIndex && String(data[r][3] || '') === unitId) {
+        rowIdx = r;
+        break;
+      }
+    }
+    if (rowIdx < 0) throw new Error('Unit PPM tidak ditemukan untuk penugasan ini.');
+
+    function setCell(header, value) {
+      var col = headerIdx[header];
+      if (typeof col !== 'number') throw new Error('Kolom ' + header + ' tidak ada di sheet PPM.');
+      sheet.getRange(rowIdx + 1, col + 1).setValue(value);
+    }
+    if (payload.teknisi1 !== undefined) setCell('TEKNISI 1', String(payload.teknisi1 || '').trim().slice(0, 120));
+    if (payload.teknisi2 !== undefined) setCell('TEKNISI 2', String(payload.teknisi2 || '').trim().slice(0, 120));
+    if (payload.tanggalSchedule !== undefined) setCell('TANGGAL SCEDULE', newSchedule);
+    if (newStatus) setCell('STATUS PREVENTIVE', newStatus);
+    if (typeof headerIdx['UpdatedAt'] === 'number') {
+      sheet.getRange(rowIdx + 1, headerIdx['UpdatedAt'] + 1).setValue(Date.now());
+    }
+    SpreadsheetApp.flush();
+    return {
+      ok: true,
+      saved: true,
+      category: cfg.category,
+      year: yearNum,
+      monthIndex: monthIndex,
+      unitId: unitId
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function setupPpmCategoryDriveFolder(category, yearNum, rowsList, allUnitsList, actorRole) {
   assertWritableActorRole_(actorRole);
   const lock = LockService.getScriptLock();
@@ -6306,6 +6385,7 @@ function getRpcAllowlist_() {
     savePpmHvacYear: savePpmHvacYear,
     savePpmCategoryMonthUnits: savePpmCategoryMonthUnits,
     savePpmHvacMonthUnits: savePpmHvacMonthUnits,
+    assignPpmTask: assignPpmTask,
     setupPpmCategoryDriveFolder: setupPpmCategoryDriveFolder,
     setupPpmDriveFolder: setupPpmDriveFolder,
     installYearlyPpmTrigger: installYearlyPpmTrigger,

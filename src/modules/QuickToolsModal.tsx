@@ -18,6 +18,9 @@ const KpiKeandalanModal = React.lazy(() =>
 const PermintaanPartModal = React.lazy(() =>
   import('./PermintaanPartModal').then((m) => ({ default: m.PermintaanPartModal }))
 );
+const PpmTugasSection = React.lazy(() =>
+  import('./PpmTugasSection').then((m) => ({ default: m.PpmTugasSection }))
+);
 
 interface FmsSnapshot {
   month?: string;
@@ -31,9 +34,9 @@ interface FmsSnapshot {
   pdamLogs?: Array<Record<string, unknown>>;
   kwhLogs?: Array<Record<string, unknown>>;
   solarLogs?: Array<Record<string, unknown>>;
-  ppmHvacPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number }> }>;
-  ppmMepPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number }> }>;
-  ppmPanelPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number }> }>;
+  ppmHvacPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number; monthIndex?: number; units?: Array<Record<string, unknown>> }> }>;
+  ppmMepPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number; monthIndex?: number; units?: Array<Record<string, unknown>> }> }>;
+  ppmPanelPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number; monthIndex?: number; units?: Array<Record<string, unknown>> }> }>;
 }
 
 interface SearchHit {
@@ -538,7 +541,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
           <button
             type="button"
             onClick={openTasks}
-            title="Tugas Saya Hari Ini (Ceklis, Tiket Portal & Operan)"
+            title="Tugas Saya Hari Ini (PPM HVAC/Electrical, Ceklis, Tiket Portal & Operan)"
             style={{
               border: '1px solid rgba(56,189,248,0.45)',
               background: 'rgba(12,74,110,0.85)',
@@ -860,17 +863,38 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
 
       {tasksOpen && (
         <div className="fms-ops-backdrop" role="dialog" aria-modal="true" aria-label="Tugas Saya Hari Ini">
-          <div className="fms-ops-modal" style={{ maxWidth: 560 }}>
+          <div className="fms-ops-modal" style={{ maxWidth: 980 }}>
             <div className="fms-ops-header">
               <div>
                 <h2>Tugas Hari Ini ({myTasks.today})</h2>
-                <p>{userName ? `Teknisi: ${userName}` : 'Ringkasan kerja lapangan'}</p>
+                <p>{userName ? `Teknisi: ${userName}` : 'Ringkasan kerja lapangan'} · PPM tim HVAC &amp; Electrical, ceklis, tiket, operan</p>
               </div>
               <button type="button" className="fms-ops-close" onClick={() => setTasksOpen(false)}>
                 ✕
               </button>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 360, overflowY: 'auto' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '72vh', overflowY: 'auto' }}>
+              <React.Suspense fallback={<div className="fms-ops-box"><small>Memuat tugas PPM…</small></div>}>
+                <PpmTugasSection
+                  snap={snap}
+                  isAdmin={isAdmin}
+                  userName={userName}
+                  onNavigate={(view) => {
+                    setTasksOpen(false);
+                    navigateToView(view);
+                  }}
+                  onRefresh={() => {
+                    const syncFn = (window as unknown as { __FMS_SYNC__?: (opts?: unknown) => Promise<unknown> | void }).__FMS_SYNC__;
+                    if (typeof syncFn === 'function') {
+                      Promise.resolve(syncFn({ hydrateModules: true, forceModules: true }))
+                        .then(() => setSnap(getSnapshot()))
+                        .catch(() => setSnap(getSnapshot()));
+                    } else {
+                      setSnap(getSnapshot());
+                    }
+                  }}
+                />
+              </React.Suspense>
               <div className="fms-ops-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <span className="fms-ops-kicker">Ceklis 20 Sistem Hari Ini</span>
