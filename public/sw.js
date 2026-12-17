@@ -1,5 +1,5 @@
 /* © 2026 Selamet Efendi MHKN. Hak cipta dilindungi. Dilarang menghapus, mengubah, atau mengklaim kepemilikan tanpa izin pembuat. Pembuat: Selamet Efendi MHKN. */
-const CACHE_NAME = 'fms-mhkn-shell-v79-permintaan-part-per-bulan';
+const CACHE_NAME = 'fms-mhkn-shell-v80-label-merah-downtime';
 const PRECACHE_URLS = [
   './',
   './index.html',

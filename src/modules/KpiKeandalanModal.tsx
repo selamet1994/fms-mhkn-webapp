@@ -950,12 +950,12 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
 
         <div className="fms-monthly-main">
           {ongoingAll.length > 0 && (
-            <section className="fms-monthly-card" style={{ borderColor: '#d97706' }}>
-              <h3>⏳ Downtime Berlangsung ({ongoingAll.length} alat)</h3>
+            <section className="fms-monthly-card fms-kpi-ongoing">
+              <h3>🔴 Downtime Berlangsung ({ongoingAll.length} alat) <span className="fms-kpi-ongoing-badge">BERLANGSUNG</span></h3>
               <p className="fms-monthly-help">Jam mulai sudah dicatat; jam selesai diisi setelah alat normal. Angka di bawah ESTIMASI berjalan dan belum masuk rekap final.</p>
               {ongoingAll.map((l) => (
-                <div key={l.id} className="fms-monthly-card">
-                  <b>{l.unitNama || deviceName(l.unitId)} — {l.kategori}</b> <span>BERLANGSUNG</span>
+                <div key={l.id} className="fms-monthly-card fms-kpi-ongoing-item">
+                  <b>{l.unitNama || deviceName(l.unitId)} — {l.kategori}</b> <span className="fms-kpi-ongoing-badge">● BERLANGSUNG</span>
                   <div className="fms-monthly-help">
                     Mulai {fmtDateId(l.tanggal)} pukul {l.jamMulai || '-'} · <b>ESTIMASI berjalan: {elapsedText(l, nowMs)}</b>
                     <br />Gejala: {l.gejala || '-'}{l.teknisi ? ` · ${l.teknisi}` : ''}
