@@ -2,16 +2,16 @@ import React, { useMemo, useState } from 'react';
 import { callGas } from '../services/gasBridge';
 
 /**
- * PPM di Tugas Saya — pembagian tugas PPM ke tim HVAC & Electrical.
- * Sumber data: master PPM existing (HVAC / MEP / PANEL) dari snapshot,
+ * PPM di Tugas Saya — pembagian tugas PPM ke tim HVAC, Electrical & Sipil.
+ * Sumber data: master PPM existing (HVAC / MEP / PANEL / SIPIL) dari snapshot,
  * tanpa duplikasi. Penugasan menulis teknisi + tanggal schedule langsung
  * ke unit PPM yang sama lewat RPC assignPpmTask, sehingga realisasi di
  * form PPM otomatis sinkron dengan status di sini.
- * Pemetaan tim: HVAC -> HVAC, PANEL & MEP -> Electrical.
+ * Pemetaan tim: HVAC -> HVAC, PANEL & MEP -> Electrical, SIPIL -> Sipil.
  */
 
-type PpmCategory = 'HVAC' | 'MEP' | 'PANEL';
-type PpmTeam = 'HVAC' | 'Electrical';
+type PpmCategory = 'HVAC' | 'MEP' | 'PANEL' | 'SIPIL';
+type PpmTeam = 'HVAC' | 'Electrical' | 'Sipil';
 type PpmStatus = 'Belum' | 'Dikerjakan' | 'Selesai' | 'Terlambat';
 
 interface PpmUnit extends Record<string, unknown> {
@@ -27,6 +27,7 @@ export interface PpmTugasSnapshot {
   ppmHvacPlans?: Record<string, PpmPlanYear>;
   ppmMepPlans?: Record<string, PpmPlanYear>;
   ppmPanelPlans?: Record<string, PpmPlanYear>;
+  ppmSipilPlans?: Record<string, PpmPlanYear>;
   reports?: Array<Record<string, unknown>>;
   portalTickets?: Array<Record<string, unknown>>;
 }
@@ -52,13 +53,14 @@ interface PpmTask {
 }
 
 const CATEGORY_VIEW: Record<PpmCategory, string> = {
-  HVAC: 'ppm-hvac',
-  MEP: 'ppm-mep',
-  PANEL: 'ppm-panel',
+  HVAC: 'ppm-hvac:HVAC',
+  MEP: 'ppm-hvac:MEP',
+  PANEL: 'ppm-hvac:PANEL',
+  SIPIL: 'ppm-hvac:SIPIL',
 };
 
 function teamOf(category: PpmCategory): PpmTeam {
-  return category === 'HVAC' ? 'HVAC' : 'Electrical';
+  return category === 'HVAC' ? 'HVAC' : category === 'SIPIL' ? 'Sipil' : 'Electrical';
 }
 
 function str(v: unknown): string {
@@ -127,6 +129,7 @@ export function collectPpmTasks(snap: PpmTugasSnapshot, today: string): PpmTask[
     ['HVAC', snap.ppmHvacPlans],
     ['MEP', snap.ppmMepPlans],
     ['PANEL', snap.ppmPanelPlans],
+    ['SIPIL', snap.ppmSipilPlans],
   ];
   const tasks: PpmTask[] = [];
   sources.forEach(([category, plans]) => {
@@ -398,7 +401,7 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
           `<tr><td>${i + 1}</td><td>${esc(fmtTanggal(t.tanggalSchedule))}</td><td>${esc(t.team)}</td><td>${esc(t.category)}</td><td>${esc(t.nama)}${t.kode ? ` (${esc(t.kode)})` : ''}</td><td>${esc(t.lokasi)}</td><td>${esc(t.teknisi1)}${t.teknisi2 ? ` / ${esc(t.teknisi2)}` : ''}</td><td>${esc(t.status)}</td></tr>`
       )
       .join('');
-    const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Penugasan PPM ${weekStartYmd}</title><style>@page{size:A4 landscape;margin:12mm}body{font-family:Arial,sans-serif;color:#0f172a;font-size:11px}h1{font-size:16px;margin:0 0 2px}p{margin:0 0 10px;color:#475569}table{width:100%;border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:5px 7px;text-align:left;vertical-align:top}th{background:#e0f2fe}.ttd{margin-top:26px;display:flex;gap:60px}.ttd div{min-width:180px}.ttd .nama{margin-top:52px;font-weight:700;text-decoration:underline}</style></head><body><h1>PENUGASAN PPM — TIM HVAC &amp; ELECTRICAL</h1><p>Mayapada Hospital Kuningan · Minggu ${esc(fmtTanggal(weekStartYmd))} s.d. ${esc(fmtTanggal(weekEndYmd))} · ${visible.length} tugas</p><table><thead><tr><th>No</th><th>Hari/Tanggal</th><th>Tim</th><th>Kategori</th><th>Peralatan</th><th>Lokasi</th><th>Teknisi</th><th>Status</th></tr></thead><tbody>${rows || '<tr><td colspan="8">Tidak ada tugas PPM pada filter ini.</td></tr>'}</tbody></table><div class="ttd"><div>Dibagi oleh,<div class="nama">Selamet Efendi</div>Kepala Unit FMS</div></div><script>window.onload=function(){window.print()}<\/script></body></html>`;
+    const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Penugasan PPM ${weekStartYmd}</title><style>@page{size:A4 landscape;margin:12mm}body{font-family:Arial,sans-serif;color:#0f172a;font-size:11px}h1{font-size:16px;margin:0 0 2px}p{margin:0 0 10px;color:#475569}table{width:100%;border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:5px 7px;text-align:left;vertical-align:top}th{background:#e0f2fe}.ttd{margin-top:26px;display:flex;gap:60px}.ttd div{min-width:180px}.ttd .nama{margin-top:52px;font-weight:700;text-decoration:underline}</style></head><body><h1>PENUGASAN PPM — TIM HVAC, ELECTRICAL &amp; SIPIL</h1><p>Mayapada Hospital Kuningan · Minggu ${esc(fmtTanggal(weekStartYmd))} s.d. ${esc(fmtTanggal(weekEndYmd))} · ${visible.length} tugas</p><table><thead><tr><th>No</th><th>Hari/Tanggal</th><th>Tim</th><th>Kategori</th><th>Peralatan</th><th>Lokasi</th><th>Teknisi</th><th>Status</th></tr></thead><tbody>${rows || '<tr><td colspan="8">Tidak ada tugas PPM pada filter ini.</td></tr>'}</tbody></table><div class="ttd"><div>Dibagi oleh,<div class="nama">Selamet Efendi</div>Kepala Unit FMS</div></div><script>window.onload=function(){window.print()}<\/script></body></html>`;
     const win = window.open('', '_blank');
     if (!win) {
       setMessage('Pop-up cetak terblokir browser. Izinkan pop-up lalu coba lagi.');
@@ -421,7 +424,7 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
     <div className="fms-ops-box" style={{ gap: 8 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <span className="fms-ops-kicker">
-          PPM Minggu Ini — Tim HVAC &amp; Electrical ({weekTasks.length})
+          PPM Minggu Ini — Tim HVAC, Electrical &amp; Sipil ({weekTasks.length})
         </span>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button type="button" className="fms-btn-secondary" onClick={() => setWeekOffset((w) => w - 1)}>
@@ -445,6 +448,7 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
           <option value="Semua">Semua Tim</option>
           <option value="HVAC">Tim HVAC</option>
           <option value="Electrical">Tim Electrical</option>
+          <option value="Sipil">Tim Sipil</option>
         </select>
         <select style={inputStyle} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'Semua' | PpmStatus)} aria-label="Filter status">
           <option value="Semua">Semua Status</option>
@@ -528,7 +532,7 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
         {visible.length === 0 ? (
           <small>
             Tidak ada tugas PPM pada minggu/filter ini. PPM bulan berjalan yang belum dijadwalkan harinya akan tampil di
-            sini untuk dibagi Kanit ke tim HVAC/Electrical.
+            sini untuk dibagi Kanit ke tim HVAC/Electrical/Sipil.
           </small>
         ) : (
           visible.map((t) => (
@@ -563,8 +567,8 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
                       fontWeight: 800,
                       padding: '2px 8px',
                       borderRadius: 999,
-                      background: t.team === 'HVAC' ? 'rgba(14,165,233,0.16)' : 'rgba(245,158,11,0.18)',
-                      color: t.team === 'HVAC' ? '#0369a1' : '#b45309',
+                      background: t.team === 'HVAC' ? 'rgba(14,165,233,0.16)' : t.team === 'Sipil' ? 'rgba(234,88,12,0.16)' : 'rgba(245,158,11,0.18)',
+                      color: t.team === 'HVAC' ? '#0369a1' : t.team === 'Sipil' ? '#c2410c' : '#b45309',
                     }}
                   >
                     {t.team} · {t.category}
@@ -610,7 +614,7 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
           Cetak Rekap A4
         </button>
         <small style={{ alignSelf: 'center' }}>
-          Status Selesai otomatis dari realisasi form PPM. HVAC = PPM HVAC, Electrical = PPM PANEL &amp; MEP.
+          Status Selesai otomatis dari realisasi form PPM. HVAC = PPM HVAC, Electrical = PPM PANEL &amp; MEP, Sipil = PPM SIPIL.
         </small>
       </div>
     </div>

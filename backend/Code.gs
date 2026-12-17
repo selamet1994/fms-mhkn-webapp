@@ -42,6 +42,8 @@ const SHEET_PPM_MEP = 'PPM_MEP';
 const SHEET_PPM_MEP_UNITS = 'PPM_MEP_Units';
 const SHEET_PPM_PANEL = 'PPM_PANEL';
 const SHEET_PPM_PANEL_UNITS = 'PPM_PANEL_Units';
+const SHEET_PPM_SIPIL = 'PPM_SIPIL';
+const SHEET_PPM_SIPIL_UNITS = 'PPM_SIPIL_Units';
 const SHEET_UTILITY_TESTS = 'Uji_Fungsi';
 const SHEET_EQUIPMENT_HISTORY = 'Histori_Alat';
 const SHEET_PANEL_KWH = 'KWH_Panel';
@@ -189,13 +191,14 @@ const PHOTO_DRIVE_ROOT_NAME = 'FMS_MHKN_Lampiran_Foto';
 const PPM_DRIVE_ROOT_NAME = 'FMS MHKN - Jadwal PPM HVAC';
 const PPM_MEP_DRIVE_ROOT_NAME = 'FMS MHKN - Jadwal PPM MEP';
 const PPM_PANEL_DRIVE_ROOT_NAME = 'FMS MHKN - Jadwal PPM PANEL';
+const PPM_SIPIL_DRIVE_ROOT_NAME = 'FMS MHKN - Jadwal PPM SIPIL';
 const PPM_MONTH_NAMES_ = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
 ];
 const PPM_DEFAULT_TARGETS_ = [40, 54, 35, 40, 54, 35, 40, 54, 35, 40, 54, 35];
 const PPM_2026_ACHIEVEMENTS_ = [0, 0, 0, 0, 0, 0, 0, 6, 10, 34, 46, 26];
-const PPM_CATEGORIES_LIST_ = ['HVAC', 'MEP', 'PANEL'];
+const PPM_CATEGORIES_LIST_ = ['HVAC', 'MEP', 'PANEL', 'SIPIL'];
 const PPM_CONFIGS_ = {
   HVAC: {
     category: 'HVAC',
@@ -241,6 +244,21 @@ const PPM_CONFIGS_ = {
     targets2026: [79, 10, 79, 10, 79, 10, 79, 10, 79, 10, 79, 10],
     achievements2026: [0, 0, 19, 0, 11, 0, 0, 0, 0, 10, 40, 0],
     propPrefix: 'PPM_PANEL'
+  },
+  SIPIL: {
+    category: 'SIPIL',
+    sheetName: SHEET_PPM_SIPIL,
+    unitsSheetName: SHEET_PPM_SIPIL_UNITS,
+    driveRootName: PPM_SIPIL_DRIVE_ROOT_NAME,
+    subfolderPrefix: 'PPM SIPIL ',
+    filePrefix: 'PPM_SIPIL_MHKN_',
+    summaryTabName: 'Jadwal_PPM_SIPIL',
+    checklistTabName: 'Checklist_Schedule_SIPIL',
+    unitTypeHeader: 'NAMA ITEM SIPIL',
+    areaColHeader: 'Unit / Area SIPIL',
+    targets2026: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    achievements2026: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    propPrefix: 'PPM_SIPIL'
   }
 };
 const PPM_UNIT_HEADERS_ = [
@@ -454,6 +472,10 @@ const PPM_PANEL_UNIT_KEYS_ = [
   'fotoDokumentasi'
 ];
 
+const PPM_SIPIL_UNIT_HEADERS_ = ['NO','KODE ASET','NAMA ITEM SIPIL','LOKASI','PERIODE','TANGGAL SCEDULE','TANGGAL REALISASI','STATUS PREVENTIVE','KONDISI','TEKNISI 1','TEKNISI 2','CHECK STRUKTUR / DINDING','CHECK PLAFON','CHECK LANTAI','CHECK PINTU / JENDELA','CHECK ATAP / DAK','CHECK KEBOCORAN / WATERPROOFING','CHECK DRAINASE / SANITASI','CHECK CAT / FINISHING','TINDAKAN PREVENTIVE','ANALISA KERUSAKAN','FOTO DOKUMENTASI'];
+
+const PPM_SIPIL_UNIT_KEYS_ = ['no','kodeUnit','namaAlat','lokasi','periodeService','tanggalSchedule','tanggalRealisasi','statusPreventive','kondisi','teknisi1','teknisi2','checkStrukturDinding','checkPlafon','checkLantai','checkPintuJendela','checkAtapDak','checkKebocoran','checkDrainaseSanitasi','checkCatFinishing','tindakanPreventive','analisaKerusakan','fotoDokumentasi'];
+
 // Opsional: isi dengan ID Google Spreadsheet lama jika menggunakan script standalone dan ingin memigrasi data dari Sheet lama tertentu.
 // Jika ENABLE_FIVE_SPREADSHEET_SPLIT = true, seluruh database otomatis dipecah ke 5 file Spreadsheet privat di folder Google Drive "Database_FMS_MHKN".
 const SPREADSHEET_ID = '';
@@ -516,6 +538,8 @@ const SPLIT_DB_GROUPS_ = {
       SHEET_PPM_MEP_UNITS,
       SHEET_PPM_PANEL,
       SHEET_PPM_PANEL_UNITS,
+      SHEET_PPM_SIPIL,
+      SHEET_PPM_SIPIL_UNITS,
       SHEET_AS_BUILT_DRAWING,
       SHEET_VENDOR_BA,
       SHEET_FMS_ASSETS,
@@ -2532,6 +2556,7 @@ function getModuleData(moduleGroup, sessionToken) {
       ppmHvacByYear: readPpmByYear_(ss, 'HVAC'),
       ppmMepByYear: readPpmByYear_(ss, 'MEP'),
       ppmPanelByYear: readPpmByYear_(ss, 'PANEL'),
+      ppmSipilByYear: readPpmByYear_(ss, 'SIPIL'),
       utilityTestLogs: readUtilityTestLogsFromSheet_(ss),
       equipmentHistory: readEquipmentHistoryFromSheet_(ss),
       dailyChecklistRecords: readDailyChecklistByDateRange_(
@@ -2591,6 +2616,7 @@ function getAllData(sessionToken) {
     ppmHvacByYear: readPpmByYear_(ss, 'HVAC'),
     ppmMepByYear: readPpmByYear_(ss, 'MEP'),
     ppmPanelByYear: readPpmByYear_(ss, 'PANEL'),
+    ppmSipilByYear: readPpmByYear_(ss, 'SIPIL'),
     utilityTestLogs: readUtilityTestLogsFromSheet_(ss),
     equipmentHistory: readEquipmentHistoryFromSheet_(ss),
     panelKwhLogs: readPanelKwhLogsFromSheet_(ss),
@@ -3810,6 +3836,7 @@ function getPpmUnitHeadersForCategory_(category) {
   var key = String(category || 'HVAC').toUpperCase();
   if (key === 'MEP') return PPM_MEP_UNIT_HEADERS_.slice();
   if (key === 'PANEL') return PPM_PANEL_UNIT_HEADERS_.slice();
+  if (key === 'SIPIL') return PPM_SIPIL_UNIT_HEADERS_.slice();
   return PPM_UNIT_HEADERS_.slice();
 }
 
@@ -3817,6 +3844,7 @@ function getPpmUnitKeysForCategory_(category) {
   var key = String(category || 'HVAC').toUpperCase();
   if (key === 'MEP') return PPM_MEP_UNIT_KEYS_.slice();
   if (key === 'PANEL') return PPM_PANEL_UNIT_KEYS_.slice();
+  if (key === 'SIPIL') return PPM_SIPIL_UNIT_KEYS_.slice();
   return PPM_UNIT_KEYS_.slice();
 }
 
@@ -4494,6 +4522,7 @@ function setupPpmCategoryDriveFolder(category, yearNum, rowsList, allUnitsList, 
     var ppmRes = { ok: true };
     if (cfg.category === 'MEP') ppmRes.ppmMepByYear = readPpmByYear_(ss, 'MEP');
     else if (cfg.category === 'PANEL') ppmRes.ppmPanelByYear = readPpmByYear_(ss, 'PANEL');
+    else if (cfg.category === 'SIPIL') ppmRes.ppmSipilByYear = readPpmByYear_(ss, 'SIPIL');
     else ppmRes.ppmHvacByYear = readPpmByYear_(ss, 'HVAC');
     return ppmRes;
   } finally {
@@ -4560,7 +4589,8 @@ function installYearlyPpmTrigger(actorRole) {
       ok: true,
       ppmHvacByYear: readPpmByYear_(ss, 'HVAC'),
       ppmMepByYear: readPpmByYear_(ss, 'MEP'),
-      ppmPanelByYear: readPpmByYear_(ss, 'PANEL')
+      ppmPanelByYear: readPpmByYear_(ss, 'PANEL'),
+      ppmSipilByYear: readPpmByYear_(ss, 'SIPIL')
     };
   } finally {
     lock.releaseLock();
@@ -12354,7 +12384,7 @@ function buildFmsAiContext_(question, monthOverride) {
   if (wantPpm) {
     try {
       var ppmSummary = {};
-      ['HVAC', 'MEP', 'PANEL'].forEach(function (cat) {
+      ['HVAC', 'MEP', 'PANEL', 'SIPIL'].forEach(function (cat) {
         var byYear = readPpmByYear_(ss, cat) || {};
         var yObj = byYear[activeYear];
         var rows = (yObj && Array.isArray(yObj.rows)) ? yObj.rows : [];

@@ -37,6 +37,7 @@ interface FmsSnapshot {
   ppmHvacPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number; monthIndex?: number; units?: Array<Record<string, unknown>> }> }>;
   ppmMepPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number; monthIndex?: number; units?: Array<Record<string, unknown>> }> }>;
   ppmPanelPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number; monthIndex?: number; units?: Array<Record<string, unknown>> }> }>;
+  ppmSipilPlans?: Record<string, { rows?: Array<{ target?: number; achievement?: number; monthIndex?: number; units?: Array<Record<string, unknown>> }> }>;
 }
 
 interface SearchHit {
@@ -489,6 +490,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
       ppmHvac: calcPpm(snap.ppmHvacPlans),
       ppmMep: calcPpm(snap.ppmMepPlans),
       ppmPanel: calcPpm(snap.ppmPanelPlans),
+      ppmSipil: calcPpm(snap.ppmSipilPlans),
       solarLit,
       solarPct: Math.round((solarLit / solarCap) * 100),
       bioAssets: (snap.biomedisData?.assets || []).length,
@@ -541,7 +543,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
           <button
             type="button"
             onClick={openTasks}
-            title="Tugas Saya Hari Ini (PPM HVAC/Electrical, Ceklis, Tiket Portal & Operan)"
+            title="Tugas Saya Hari Ini (PPM HVAC/Electrical/Sipil, Ceklis, Tiket Portal & Operan)"
             style={{
               border: '1px solid rgba(56,189,248,0.45)',
               background: 'rgba(12,74,110,0.85)',
@@ -820,7 +822,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
               <div className="fms-ops-box">
                 <span className="fms-ops-kicker">PPM Gedung (YTD)</span>
                 <strong>HVAC {summary.ppmHvac.pct}% · MEP {summary.ppmMep.pct}%</strong>
-                <small>Panel {summary.ppmPanel.pct}%</small>
+                <small>Panel {summary.ppmPanel.pct}% · Sipil {summary.ppmSipil.pct}%</small>
               </div>
               <div className="fms-ops-box">
                 <span className="fms-ops-kicker">Biomedis &amp; Gudang</span>
@@ -867,7 +869,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
             <div className="fms-ops-header">
               <div>
                 <h2>Tugas Hari Ini ({myTasks.today})</h2>
-                <p>{userName ? `Teknisi: ${userName}` : 'Ringkasan kerja lapangan'} · PPM tim HVAC &amp; Electrical, ceklis, tiket, operan</p>
+                <p>{userName ? `Teknisi: ${userName}` : 'Ringkasan kerja lapangan'} · PPM tim HVAC, Electrical &amp; Sipil, ceklis, tiket, operan</p>
               </div>
               <button type="button" className="fms-ops-close" onClick={() => setTasksOpen(false)}>
                 ✕
