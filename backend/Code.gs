@@ -1568,7 +1568,7 @@ function setupSheets_(force) {
   var dcHeaders = [
     'id', 'bulan', 'tahun', 'tanggal', 'shift', 'pic', 'kategori',
     'statusKondisi', 'dokumentasi', 'fotoDokumentasi', 'ttdPetugas',
-    'remarks', 'detailJson', 'isExample', 'createdAt', 'updatedAt'
+    'remarks', 'detailJson', 'isExample', 'createdAt', 'updatedAt', 'jam'
   ];
   var dcSheet = ss.getSheetByName(SHEET_DAILY_CHECKLIST);
   if (!dcSheet) {
@@ -2050,8 +2050,9 @@ function readDailyChecklistByDateRange_(ss, startDate, endDate) {
       remarks: String(d[11] || ''),
       detail: parsedDetail,
       isExample: String(d[13] || '').toLowerCase() === 'true',
-      createdAt: Number(d[14]) || Date.now(),
-      updatedAt: d[15] ? Number(d[15]) : undefined
+      createdAt: Number(d[14]) || 0,
+      updatedAt: d[15] ? Number(d[15]) : undefined,
+      jam: String(d[16] || '') || (Number(d[14]) ? Utilities.formatDate(new Date(Number(d[14])), APP_TIMEZONE_, 'HH:mm') : '')
     });
   }
   out.sort(function (a, b) { return b.createdAt - a.createdAt; });
@@ -5340,6 +5341,8 @@ function saveDailyChecklistRecord(obj, actorRole) {
     }
 
     const effectiveId = matchedIdx > -1 ? String(data[matchedIdx][0]) : String(obj.id);
+    const effectiveCreatedAt = (matchedIdx > -1 && data[matchedIdx][14]) ? Number(data[matchedIdx][14]) : (Number(obj.createdAt) || Date.now());
+    const jamVal = Utilities.formatDate(new Date(effectiveCreatedAt), APP_TIMEZONE_, 'HH:mm');
     const detailToSave = (obj.detail && typeof obj.detail === 'object')
       ? JSON.parse(JSON.stringify(obj.detail))
       : {};
@@ -5401,8 +5404,9 @@ function saveDailyChecklistRecord(obj, actorRole) {
       sanitizeSheetText_(obj.remarks || '', 1000),
       JSON.stringify(detailToSave),
       obj.isExample ? 'true' : 'false',
-      (matchedIdx > -1 && data[matchedIdx][14]) ? data[matchedIdx][14] : (obj.createdAt || Date.now()),
-      obj.updatedAt || Date.now()
+      effectiveCreatedAt,
+      obj.updatedAt || Date.now(),
+      jamVal
     ];
 
     var prevWasAbnormal = matchedIdx > -1 && String(data[matchedIdx][7] || 'Normal').trim().toLowerCase() !== 'normal';
