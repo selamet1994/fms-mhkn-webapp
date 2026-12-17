@@ -128,6 +128,7 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [statusFilter, setStatusFilter] = useState('semua');
+  const [bulanPengajuan, setBulanPengajuan] = useState(() => todayWib().slice(0, 7)); // YYYY-MM
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<PartItem | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -218,20 +219,30 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
     }
   }, [load]);
 
+  const itemMonth = (i: PartItem): string => {
+    const c = String(i.createdAt || '').match(/^(\d{4})-(\d{2})/);
+    if (c) return `${c[1]}-${c[2]}`;
+    const n = String(i.nomor || '').match(/PP-(\d{4})(\d{2})-/);
+    return n ? `${n[1]}-${n[2]}` : '';
+  };
+  const monthItems = useMemo(
+    () => items.filter((i) => itemMonth(i) === bulanPengajuan),
+    [items, bulanPengajuan]
+  );
   const counts = useMemo(() => {
     const map: Record<string, number> = {};
-    STATUS.forEach((s) => { map[s] = items.filter((i) => i.status === s).length; });
+    STATUS.forEach((s) => { map[s] = monthItems.filter((i) => i.status === s).length; });
     return map;
-  }, [items]);
+  }, [monthItems]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return items.filter((i) =>
+    return monthItems.filter((i) =>
       (statusFilter === 'semua' || i.status === statusFilter) &&
       (!q || [i.nomor, i.namaPart, i.spesifikasi, i.alatRuangan, i.peminta, i.status, i.urgensi]
         .join(' ').toLowerCase().includes(q))
     );
-  }, [items, statusFilter, query]);
+  }, [monthItems, statusFilter, query]);
 
   const openForm = (item?: PartItem) => {
     setEditing(item || null);
@@ -295,10 +306,8 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
     String(i.hargaSatuan || 0), String(i.jumlah * (i.hargaSatuan || 0)),
   ]);
 
-  const periodeLabel = () => {
-    const t = todayWib();
-    return `${BULAN[Number(t.slice(5, 7)) - 1]} ${t.slice(0, 4)}`;
-  };
+  const periodeLabel = () => `${BULAN[Number(bulanPengajuan.slice(5, 7)) - 1]} ${bulanPengajuan.slice(0, 4)}`;
+  const periodeFile = () => `${BULAN[Number(bulanPengajuan.slice(5, 7)) - 1]}-${bulanPengajuan.slice(0, 4)}`;
 
   const printA4 = () => {
     const rows = shown.map((i, idx) => `<tr>
@@ -343,12 +352,12 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `PENGAJUAN-Permintaan-Barang-FMS-MHKN-${todayWib()}.xlsx`;
+      a.download = `PENGAJUAN-Permintaan-Barang-FMS-MHKN-${periodeFile()}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-      setNotice(`File Excel format PENGAJUAN diunduh (${shown.length} baris).`);
+      setNotice(`File Excel PENGAJUAN periode ${periodeLabel()} diunduh (${shown.length} baris).`);
     } catch (e) {
       setError(`Download Excel gagal (${e instanceof Error ? e.message : String(e)}). Coba lagi atau gunakan Cetak A4.`);
     }
@@ -358,9 +367,9 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
     const q = (v: string) => `"${String(v).replace(/"/g, '""').replace(/^([=+\-@])/, "'$1")}"`;
     const head = ['No', 'Nomor', 'Nama Part', 'Spesifikasi / Merk', 'Jumlah', 'Alat / Ruangan', 'Urgensi', 'Tanggal Dibutuhkan', 'Peminta', 'Status', 'Catatan', 'Harga Satuan', 'Total Estimasi'];
     const rows = [head, ...tableRows(shown)];
-    downloadFile(`Permintaan-Part-FMS-MHKN-${todayWib()}.csv`,
+    downloadFile(`Permintaan-Part-FMS-MHKN-${periodeFile()}.csv`,
       `﻿${rows.map((r) => r.map(q).join(';')).join('\r\n')}`, 'text/csv;charset=utf-8');
-    setNotice(`CSV permintaan part diunduh (${shown.length} baris).`);
+    setNotice(`CSV permintaan part periode ${periodeLabel()} diunduh (${shown.length} baris).`);
   };
 
   if (!open) return null;
@@ -378,6 +387,10 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
 
         <div className="fms-monthly-toolbar">
           {canWrite && <button type="button" className="primary" onClick={() => openForm()}>＋ Buat Permintaan</button>}
+          <label>
+            Bulan pengajuan
+            <input type="month" value={bulanPengajuan} onChange={(e) => setBulanPengajuan(e.target.value || todayWib().slice(0, 7))} />
+          </label>
           <label>
             Status
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
@@ -476,9 +489,9 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
           )}
 
           <section className="fms-monthly-card" aria-label="Daftar permintaan part">
-            <h3>Daftar Permintaan ({shown.length})</h3>
+            <h3>Daftar Permintaan {periodeLabel()} ({shown.length}) · Total Estimasi RAB {fmtRupiah(shown.reduce((sum, i) => sum + i.jumlah * (i.hargaSatuan || 0), 0))}</h3>
             {shown.length === 0 && (
-              <p className="fms-monthly-help">Belum ada permintaan{statusFilter !== 'semua' ? ` berstatus ${statusFilter}` : ''}. {canWrite ? 'Klik ＋ Buat Permintaan untuk membuat yang pertama.' : ''}</p>
+              <p className="fms-monthly-help">Belum ada permintaan pada {periodeLabel()}{statusFilter !== 'semua' ? ` berstatus ${statusFilter}` : ''}. {canWrite ? 'Klik ＋ Buat Permintaan untuk membuat yang pertama.' : ''}</p>
             )}
             <div className="fms-part-list">
               {shown.map((item) => {
