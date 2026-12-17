@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { callGas } from '../services/gasBridge';
+import { buildPengajuanXlsx } from './permintaanPartXlsx';
 
 /**
  * Permintaan Part / Barang — halaman menu biasa di grup Aset & PPM
@@ -23,6 +24,7 @@ interface PartItem {
   peminta: string;
   fotoUrl: string;
   catatan: string;
+  hargaSatuan: number;
   status: string;
   disetujuiOleh: string;
   alasanTolak: string;
@@ -79,6 +81,9 @@ function downloadFile(name: string, content: string, mime: string): void {
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
+function fmtRupiah(n: number): string {
+  return `Rp ${(Number(n) || 0).toLocaleString('id-ID')}`;
+}
 function statusClass(status: string): string {
   return `fms-part-status st-${status.toLowerCase().replace(/[^a-z]+/g, '-')}`;
 }
@@ -128,7 +133,7 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState({
     namaPart: '', spesifikasi: '', jumlah: '1', satuan: 'pcs', alatRuangan: '',
-    urgensi: 'Sedang', tanggalDibutuhkan: todayWib(), peminta: userName, fotoUrl: '', catatan: '',
+    urgensi: 'Sedang', tanggalDibutuhkan: todayWib(), peminta: userName, fotoUrl: '', catatan: '', hargaSatuan: '',
   });
   const flushing = useRef(false);
 
@@ -234,10 +239,10 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
       namaPart: item.namaPart, spesifikasi: item.spesifikasi, jumlah: String(item.jumlah || 1),
       satuan: item.satuan || 'pcs', alatRuangan: item.alatRuangan, urgensi: item.urgensi || 'Sedang',
       tanggalDibutuhkan: item.tanggalDibutuhkan || todayWib(), peminta: item.peminta || userName,
-      fotoUrl: item.fotoUrl || '', catatan: item.catatan || '',
+      fotoUrl: item.fotoUrl || '', catatan: item.catatan || '', hargaSatuan: item.hargaSatuan ? String(item.hargaSatuan) : '',
     } : {
       namaPart: '', spesifikasi: '', jumlah: '1', satuan: 'pcs', alatRuangan: '',
-      urgensi: 'Sedang', tanggalDibutuhkan: todayWib(), peminta: userName, fotoUrl: '', catatan: '',
+      urgensi: 'Sedang', tanggalDibutuhkan: todayWib(), peminta: userName, fotoUrl: '', catatan: '', hargaSatuan: '',
     });
     setFormOpen(true);
   };
@@ -247,15 +252,17 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
     const jumlah = Number(String(form.jumlah).replace(',', '.'));
     if (!(jumlah > 0)) { setError('Jumlah harus lebih dari 0.'); return; }
     if (!form.tanggalDibutuhkan) { setError('Tanggal dibutuhkan wajib diisi.'); return; }
+    const hargaSatuan = Number(String(form.hargaSatuan || '0').replace(/[^0-9.,]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')) || 0;
+    if (hargaSatuan < 0) { setError('Estimasi harga satuan tidak boleh negatif.'); return; }
     setError('');
     const id = editing?.id || `part${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-    const payload = { ...form, id, jumlah };
+    const payload = { ...form, id, jumlah, hargaSatuan };
     const optimisticItem: PartItem = {
       id, nomor: editing?.nomor || '(menunggu nomor)', namaPart: form.namaPart.trim(),
       spesifikasi: form.spesifikasi, jumlah, satuan: form.satuan, alatRuangan: form.alatRuangan,
       urgensi: form.urgensi, tanggalDibutuhkan: form.tanggalDibutuhkan,
       peminta: form.peminta || userName, fotoUrl: form.fotoUrl.startsWith('data:') ? '' : form.fotoUrl,
-      catatan: form.catatan, status: editing?.status || 'Menunggu Persetujuan',
+      catatan: form.catatan, hargaSatuan, status: editing?.status || 'Menunggu Persetujuan',
       disetujuiOleh: editing?.disetujuiOleh || '', alasanTolak: editing?.alasanTolak || '',
       createdBy: editing?.createdBy || userName, createdAt: editing?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -285,37 +292,71 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
   const tableRows = (list: PartItem[]) => list.map((i, idx) => [
     String(idx + 1), i.nomor, i.namaPart, i.spesifikasi, `${i.jumlah} ${i.satuan}`,
     i.alatRuangan, i.urgensi, fmtDateId(i.tanggalDibutuhkan), i.peminta, i.status, i.catatan,
+    String(i.hargaSatuan || 0), String(i.jumlah * (i.hargaSatuan || 0)),
   ]);
 
+  const periodeLabel = () => {
+    const t = todayWib();
+    return `${BULAN[Number(t.slice(5, 7)) - 1]} ${t.slice(0, 4)}`;
+  };
+
   const printA4 = () => {
-    const rows = tableRows(shown).map((r) => `<tr>${r.map((c) => `<td>${escHtml(c)}</td>`).join('')}</tr>`).join('');
-    const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Permintaan Part / Barang FMS MHKN</title><style>@page{size:A4 landscape;margin:12mm}body{font-family:Calibri,Arial,sans-serif;color:#0f172a;font-size:10.5pt;margin:0}h1{font-size:16pt;margin:0 0 4px}table{width:100%;border-collapse:collapse;margin:10px 0;font-size:9pt}th,td{border:1px solid #cbd5e1;padding:5px 6px;text-align:left;vertical-align:top}th{background:#e0f2fe}.sign{display:flex;gap:60px;margin-top:36px}.sign div{min-width:200px}</style></head><body>
-      <h1>Permintaan Part / Barang — FMS Mayapada Hospital Kuningan</h1>
-      <p>Dicetak ${fmtDateId(todayWib())} · ${shown.length} permintaan${statusFilter !== 'semua' ? ` · status ${escHtml(statusFilter)}` : ''}</p>
-      <table><thead><tr><th>No</th><th>Nomor</th><th>Nama Part</th><th>Spesifikasi / Merk</th><th>Jumlah</th><th>Alat / Ruangan</th><th>Urgensi</th><th>Tanggal Dibutuhkan</th><th>Peminta</th><th>Status</th><th>Catatan</th></tr></thead><tbody>${rows || '<tr><td colspan="11">Belum ada permintaan.</td></tr>'}</tbody></table>
-      <p><b>Sumber data:</b> menu Permintaan Part pada Spreadsheet FMS MHKN.</p>
-      <div class="sign"><div>Mengetahui,<br><br><br><b>Selamet Efendi</b><br>Kepala Unit FMS</div><div>Peminta,<br><br><br>(............................)</div></div>
+    const rows = shown.map((i, idx) => `<tr>
+      <td class="c">${idx + 1}</td><td>${escHtml(i.namaPart)}</td><td>${escHtml(i.spesifikasi)}</td>
+      <td class="c">${i.fotoUrl ? `<img src="${escHtml(i.fotoUrl)}" alt="">` : '-'}</td>
+      <td>${escHtml([i.alatRuangan, i.catatan].filter(Boolean).join(' — '))}</td>
+      <td class="c">${i.jumlah}</td><td class="c">${escHtml(i.satuan)}</td>
+      <td class="r">${(i.hargaSatuan || 0).toLocaleString('id-ID')}</td>
+      <td class="r">${(i.jumlah * (i.hargaSatuan || 0)).toLocaleString('id-ID')}</td></tr>`).join('');
+    const grand = shown.reduce((sum, i) => sum + i.jumlah * (i.hargaSatuan || 0), 0);
+    const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>PENGAJUAN Permintaan Barang FMS MHKN</title><style>@page{size:A4 landscape;margin:12mm}body{font-family:Calibri,Arial,sans-serif;color:#0f172a;font-size:10.5pt;margin:0}h1{font-size:16pt;margin:0 0 6px;text-align:center}.meta{font-size:12pt;font-weight:700;margin:2px 0}table{width:100%;border-collapse:collapse;margin:10px 0;font-size:9.5pt}th,td{border:1px solid #94a3b8;padding:5px 6px;text-align:left;vertical-align:middle}th{background:#0b6e8c;color:#fff;text-align:center}td.c{text-align:center}td.r{text-align:right}td img{max-width:110px;max-height:72px;object-fit:contain}.total td{font-weight:700}.sign{margin-top:28px;margin-left:55%}.sign .name{margin-top:64px;font-weight:700}</style></head><body>
+      <h1>MAYAPADA HOSPITAL KUNINGAN (MHKN)</h1>
+      <p class="meta">Periode : ${periodeLabel()}</p>
+      <p class="meta">Unit : FMS - Maintenance</p>
+      <table><thead>
+      <tr><th rowspan="2">NO</th><th rowspan="2">NAMA BARANG</th><th rowspan="2">SPESIFIKASI</th><th rowspan="2">GAMBAR</th><th rowspan="2">KETERANGAN</th><th colspan="4">ESTIMASI RAB</th></tr>
+      <tr><th>QTY</th><th>SAT.</th><th>HARGA SAT.</th><th>TOTAL</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="9">Belum ada permintaan.</td></tr>'}
+      <tr class="total"><td colspan="8" style="text-align:right">TOTAL ESTIMASI RAB =</td><td class="r">${grand.toLocaleString('id-ID')}</td></tr>
+      </tbody></table>
+      <div class="sign">Kuningan, ${fmtDateId(todayWib())}<br>Diajukan Oleh,<div class="name">Selamet Efendi<br><span style="font-weight:400">Kepala Unit FMS</span></div></div>
       </body></html>`;
     const win = window.open('', '_blank');
     if (!win) { setError('Jendela cetak diblokir browser. Izinkan pop-up lalu coba lagi.'); return; }
     win.document.write(html);
     win.document.close();
     win.focus();
-    window.setTimeout(() => win.print(), 350);
+    window.setTimeout(() => win.print(), 600);
   };
 
-  const downloadExcel = () => {
-    const head = ['No', 'Nomor', 'Nama Part', 'Spesifikasi / Merk', 'Jumlah', 'Alat / Ruangan', 'Urgensi', 'Tanggal Dibutuhkan', 'Peminta', 'Status', 'Catatan'];
-    const rows = tableRows(shown).map((r) => `<tr>${r.map((c) => `<td>${escHtml(c)}</td>`).join('')}</tr>`).join('');
-    downloadFile(`Permintaan-Part-FMS-MHKN-${todayWib()}.xls`,
-      `<html><head><meta charset="utf-8"></head><body><h2>Permintaan Part / Barang — FMS Mayapada Hospital Kuningan</h2><table border="1"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></body></html>`,
-      'application/vnd.ms-excel;charset=utf-8');
-    setNotice(`File Excel permintaan part diunduh (${shown.length} baris).`);
+  const downloadExcel = async () => {
+    try {
+      setNotice('Menyiapkan file Excel format PENGAJUAN…');
+      const blob = await buildPengajuanXlsx(
+        shown.map((i) => ({
+          namaPart: i.namaPart, spesifikasi: i.spesifikasi,
+          keterangan: [i.alatRuangan, i.catatan].filter(Boolean).join(' — '),
+          jumlah: i.jumlah, satuan: i.satuan, hargaSatuan: i.hargaSatuan || 0, fotoUrl: i.fotoUrl || '',
+        })),
+        periodeLabel(), fmtDateId(todayWib())
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `PENGAJUAN-Permintaan-Barang-FMS-MHKN-${todayWib()}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      setNotice(`File Excel format PENGAJUAN diunduh (${shown.length} baris).`);
+    } catch (e) {
+      setError(`Download Excel gagal (${e instanceof Error ? e.message : String(e)}). Coba lagi atau gunakan Cetak A4.`);
+    }
   };
 
   const downloadCsv = () => {
     const q = (v: string) => `"${String(v).replace(/"/g, '""').replace(/^([=+\-@])/, "'$1")}"`;
-    const head = ['No', 'Nomor', 'Nama Part', 'Spesifikasi / Merk', 'Jumlah', 'Alat / Ruangan', 'Urgensi', 'Tanggal Dibutuhkan', 'Peminta', 'Status', 'Catatan'];
+    const head = ['No', 'Nomor', 'Nama Part', 'Spesifikasi / Merk', 'Jumlah', 'Alat / Ruangan', 'Urgensi', 'Tanggal Dibutuhkan', 'Peminta', 'Status', 'Catatan', 'Harga Satuan', 'Total Estimasi'];
     const rows = [head, ...tableRows(shown)];
     downloadFile(`Permintaan-Part-FMS-MHKN-${todayWib()}.csv`,
       `﻿${rows.map((r) => r.map(q).join(';')).join('\r\n')}`, 'text/csv;charset=utf-8');
@@ -348,8 +389,8 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
             Cari
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Nama part, nomor, ruangan…" />
           </label>
-          <button type="button" onClick={printA4}>Cetak A4</button>
-          <button type="button" onClick={downloadExcel}>Unduh Excel (.xls)</button>
+          <button type="button" onClick={printA4}>Cetak A4 PENGAJUAN</button>
+          <button type="button" onClick={() => void downloadExcel()}>Unduh Excel PENGAJUAN (.xlsx)</button>
           <button type="button" onClick={downloadCsv}>Unduh CSV</button>
           <button type="button" onClick={() => void load()} disabled={loading}>{loading ? 'Memuat…' : '↻ Muat Ulang'}</button>
         </div>
@@ -391,6 +432,11 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
                 </label>
                 <label className="fms-monthly-field">Jumlah *
                   <input type="number" min="0" step="any" value={form.jumlah} onChange={(e) => setForm({ ...form, jumlah: e.target.value })} />
+                </label>
+                <label className="fms-monthly-field">Estimasi harga satuan (Rp)
+                  <input type="number" min="0" step="any" inputMode="numeric" value={form.hargaSatuan}
+                    onChange={(e) => setForm({ ...form, hargaSatuan: e.target.value })} placeholder="mis. 150000" />
+                  <small>Total estimasi: {fmtRupiah((Number(String(form.jumlah).replace(',', '.')) || 0) * (Number(form.hargaSatuan) || 0))}</small>
                 </label>
                 <label className="fms-monthly-field">Satuan *
                   <input list="fms-part-satuan" value={form.satuan} onChange={(e) => setForm({ ...form, satuan: e.target.value })} />
@@ -450,6 +496,7 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
                       </div>
                       <div className="fms-monthly-help">
                         {item.nomor} · {item.jumlah} {item.satuan}
+                        {item.hargaSatuan ? ` · ${fmtRupiah(item.hargaSatuan)}/${item.satuan} · Total ${fmtRupiah(item.jumlah * item.hargaSatuan)}` : ''}
                         {item.spesifikasi ? ` · ${item.spesifikasi}` : ''}
                         {item.alatRuangan ? ` · ${item.alatRuangan}` : ''}
                         <br />Dibutuhkan {fmtDateId(item.tanggalDibutuhkan)} · Peminta: {item.peminta || '-'}

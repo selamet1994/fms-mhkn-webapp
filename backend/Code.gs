@@ -105,7 +105,7 @@ const MONTHLY_REPORT_HEADERS_ = ['period','status','payloadGzipBase64','updatedA
 const SHEET_KPI_DOWNTIME_LOGS = 'KPI_Downtime_Logs';
 const SHEET_KPI_CONFIG = 'KPI_Keandalan_Config';
 const SHEET_PERMINTAAN_PART = 'Permintaan_Part';
-const PERMINTAAN_PART_HEADERS_ = ['id','nomor','namaPart','spesifikasi','jumlah','satuan','alatRuangan','urgensi','tanggalDibutuhkan','peminta','fotoUrl','catatan','status','disetujuiOleh','alasanTolak','createdBy','createdAt','updatedAt','updatedBy'];
+const PERMINTAAN_PART_HEADERS_ = ['id','nomor','namaPart','spesifikasi','jumlah','satuan','alatRuangan','urgensi','tanggalDibutuhkan','peminta','fotoUrl','catatan','status','disetujuiOleh','alasanTolak','createdBy','createdAt','updatedAt','updatedBy','hargaSatuan'];
 const KPI_DOWNTIME_HEADERS_ = ['id','unitId','unitNama','tanggal','kategori','gejala','tindakan','jamMulai','tanggalSelesai','jamSelesai','durasiJam','status','penanganan','teknisi','contoh','createdBy','createdAt','updatedAt'];
 const KPI_CONFIG_HEADERS_ = ['unitId','nama','merk','serial','ruangan','hariKerja','jamPerHari','target','removed','updatedBy','updatedAt'];
 const FMS_ASSETS_HEADERS_ = [
@@ -6011,7 +6011,7 @@ function partMapRow_(r) {
     urgensi: String(r.urgensi || 'Sedang'),
     tanggalDibutuhkan: kpiValidDate_(r.tanggalDibutuhkan),
     peminta: String(r.peminta || ''), fotoUrl: String(r.fotoUrl || ''),
-    catatan: String(r.catatan || ''),
+    catatan: String(r.catatan || ''), hargaSatuan: Number(r.hargaSatuan) || 0,
     status: PART_STATUS_.indexOf(String(r.status || '')) >= 0 ? String(r.status) : PART_STATUS_[0],
     disetujuiOleh: String(r.disetujuiOleh || ''), alasanTolak: String(r.alasanTolak || ''),
     createdBy: String(r.createdBy || ''), createdAt: String(r.createdAt || ''),
@@ -6040,6 +6040,8 @@ function savePermintaanPart(payload) {
   if (!(jumlah > 0 && jumlah <= 100000)) throw new Error('Jumlah harus lebih dari 0.');
   if (!satuan) throw new Error('Satuan wajib diisi (pcs, set, liter, dll).');
   if (!tanggal) throw new Error('Tanggal dibutuhkan wajib diisi dengan benar.');
+  var hargaSatuan = Number(payload.hargaSatuan) || 0;
+  if (!(hargaSatuan >= 0 && hargaSatuan <= 100000000000)) throw new Error('Estimasi harga satuan tidak valid.');
   var id = kpiCleanText_(payload.id, 80) ||
     ('part' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
   var lock = LockService.getScriptLock();
@@ -6081,7 +6083,7 @@ function savePermintaanPart(payload) {
       existing ? String(existing.disetujuiOleh || '') : '',
       existing ? String(existing.alasanTolak || '') : '',
       existing ? String(existing.createdBy || session.username) : session.username,
-      existing ? String(existing.createdAt || now) : now, now, session.username];
+      existing ? String(existing.createdAt || now) : now, now, session.username, hargaSatuan];
     if (existing) {
       data.sheet.getRange(existing._row, 1, 1, PERMINTAAN_PART_HEADERS_.length).setValues([rowValues]);
     } else {

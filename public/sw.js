@@ -1,5 +1,5 @@
 /* © 2026 Selamet Efendi MHKN. Hak cipta dilindungi. Dilarang menghapus, mengubah, atau mengklaim kepemilikan tanpa izin pembuat. Pembuat: Selamet Efendi MHKN. */
-const CACHE_NAME = 'fms-mhkn-shell-v77-permintaan-part';
+const CACHE_NAME = 'fms-mhkn-shell-v78-permintaan-part-pengajuan';
 const PRECACHE_URLS = [
   './',
   './index.html',
