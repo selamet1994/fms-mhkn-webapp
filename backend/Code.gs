@@ -4848,6 +4848,7 @@ function savePanelKwhLog(obj, actorRole) {
       }
     }
 
+    const prevChecklistObj = matchedIdx > -1 ? dailyChecklistRowToObj_(data[matchedIdx]) : null;
     const effectiveId = matchedIdx > -1 ? String(data[matchedIdx][0]) : String(obj.id);
     const rowValues = [
       effectiveId,
@@ -5172,6 +5173,89 @@ function syncDebitAirLimbahSheet_(ss) {
   }
 }
 
+
+function checklistJamGas_(obj) {
+  var detail = (obj && obj.detail && typeof obj.detail === 'object') ? obj.detail : {};
+  var raw = String((obj && obj.jam) || detail.jam || detail.jam_pencatatan || '').trim();
+  var m = raw.match(/^(\d{1,2})[:.](\d{2})/);
+  if (m) {
+    var hh = Math.min(23, Math.max(0, Number(m[1]) || 0));
+    var mm = Math.min(59, Math.max(0, Number(m[2]) || 0));
+    return (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
+  }
+  var ts = Number(obj && obj.createdAt) || 0;
+  if (ts > 0) return Utilities.formatDate(new Date(ts), APP_TIMEZONE_, 'HH:mm');
+  return '06:00';
+}
+
+function isAutoKwhChecklistRow_(row) {
+  if (!row) return false;
+  return String(row[0] || '').indexOf('kwh-dc-') === 0 ||
+    String(row[10] || '').indexOf('Auto dari Ceklis Harian Pagi (PLN Meter)') === 0;
+}
+
+function dailyChecklistRowToObj_(row) {
+  var detail = {};
+  try { detail = row[12] ? JSON.parse(String(row[12])) : {}; } catch (err) { detail = {}; }
+  return {
+    id: String(row[0] || ''),
+    bulan: formatSheetMonth_(row[1]),
+    tahun: Number(row[2]) || undefined,
+    tanggal: formatSheetDate_(row[3]),
+    shift: String(row[4] || ''),
+    pic: stripLeadingQuote_(row[5]),
+    kategori: String(row[6] || ''),
+    statusKondisi: String(row[7] || 'Normal'),
+    remarks: stripLeadingQuote_(row[11]),
+    detail: detail,
+    isExample: String(row[13] || '').toLowerCase() === 'true',
+    createdAt: Number(row[14]) || 0,
+    updatedAt: Number(row[15]) || 0,
+    jam: String(row[16] || '')
+  };
+}
+
+function isEligiblePlnChecklist_(obj) {
+  if (!obj || obj.isExample) return false;
+  if (String(obj.kategori || '') !== 'PLN_METER') return false;
+  if (!isMorningChecklistShiftGas_(obj.shift)) return false;
+  if (!formatSheetDate_(obj.tanggal)) return false;
+  var detail = (obj.detail && typeof obj.detail === 'object') ? obj.detail : {};
+  var wbp = parseLocaleDecimalGas_(detail.kwh_wbp);
+  var lwbp = parseLocaleDecimalGas_(detail.kwh_lwbp);
+  return !isNaN(wbp) && !isNaN(lwbp) && !(wbp <= 0 && lwbp <= 0);
+}
+
+function reconcileKwhAutoForDate_(ss, tanggal) {
+  var dateKey = formatSheetDate_(tanggal);
+  if (!dateKey) return;
+  var dcSheet = ss.getSheetByName(SHEET_DAILY_CHECKLIST);
+  var latest = null;
+  if (dcSheet) {
+    var dcRows = dcSheet.getDataRange().getValues();
+    for (var i = 1; i < dcRows.length; i++) {
+      if (!dcRows[i][0]) continue;
+      var candidate = dailyChecklistRowToObj_(dcRows[i]);
+      if (candidate.tanggal !== dateKey || !isEligiblePlnChecklist_(candidate)) continue;
+      var stamp = Number(candidate.updatedAt || candidate.createdAt) || 0;
+      var latestStamp = latest ? (Number(latest.updatedAt || latest.createdAt) || 0) : -1;
+      if (!latest || stamp >= latestStamp) latest = candidate;
+    }
+  }
+  if (latest) {
+    syncMorningChecklistToUtilitySheet_(ss, latest);
+    return;
+  }
+  var kwhSheet = ss.getSheetByName(SHEET_KWH);
+  if (!kwhSheet) return;
+  var kData = kwhSheet.getDataRange().getValues();
+  for (var k = kData.length - 1; k >= 1; k--) {
+    if (isAutoKwhChecklistRow_(kData[k]) && formatSheetDate_(kData[k][1]) === dateKey) {
+      kwhSheet.deleteRow(k + 1);
+    }
+  }
+}
+
 function syncMorningChecklistToUtilitySheet_(ss, obj) {
   if (!obj || obj.isExample) return;
   if (!isMorningChecklistShiftGas_(obj.shift)) return;
@@ -5193,7 +5277,8 @@ function syncMorningChecklistToUtilitySheet_(ss, obj) {
     var targetId = 'kwh-dc-' + tanggal;
     var matchIdx = -1;
     for (var i = 1; i < kData.length; i++) {
-      if (String(kData[i][0]) === targetId || formatSheetDate_(kData[i][1]) === tanggal) {
+      if (String(kData[i][0]) === targetId ||
+          (isAutoKwhChecklistRow_(kData[i]) && formatSheetDate_(kData[i][1]) === tanggal)) {
         matchIdx = i;
         break;
       }
@@ -5202,11 +5287,11 @@ function syncMorningChecklistToUtilitySheet_(ss, obj) {
     var kRow = [
       prevK ? String(prevK[0]) : targetId,
       "'" + tanggal,
-      "'" + (prevK ? (formatSheetTime_(prevK[2]) || '06:00') : '06:00'),
+      "'" + checklistJamGas_(obj),
       pic,
       wbp,
       lwbp,
-      (!isNaN(kvarh) && kvarh >= 0) ? kvarh : (prevK ? (Number(prevK[6]) || 0) : 0),
+      (!isNaN(kvarh) && kvarh >= 0) ? kvarh : 0,
       prevK ? (Number(prevK[7]) || 2000) : 2000,
       prevK ? (Number(prevK[8]) || 1433.25) : 1433.25,
       prevK ? (Number(prevK[9]) || 955.5) : 955.5,
@@ -5425,13 +5510,25 @@ function saveDailyChecklistRecord(obj, actorRole) {
       }
     }
 
-    // Auto-sync Shift Pagi PLN_METER / GWT_PUMP / GENSET into Listrik_KWH / Air_PDAM / Tangki_Solar
-    if (kategoriVal === 'PLN_METER' || kategoriVal === 'GWT_PUMP' || kategoriVal === 'GENSET') {
-      try {
-        syncMorningChecklistToUtilitySheet_(ss, obj);
-      } catch (utilSyncErr) {
-        // Keep primary save intact even if utility mirror fails
+    // Auto-sync Shift Pagi PLN_METER / GWT_PUMP / GENSET into Listrik_KWH / Air_PDAM / Tangki_Solar.
+    // PLN direkonsiliasi dari sheet ceklis agar edit stand/tanggal/jam/PIC, pindah tanggal,
+    // ganti shift/kategori, atau nilai tidak valid ikut mengubah/menghapus baris Auto KWH lama.
+    try {
+      var affectedKwhDates = {};
+      if (prevChecklistObj && prevChecklistObj.kategori === 'PLN_METER') {
+        affectedKwhDates[formatSheetDate_(prevChecklistObj.tanggal)] = true;
       }
+      if (kategoriVal === 'PLN_METER') {
+        affectedKwhDates[formatSheetDate_(tanggalVal)] = true;
+      }
+      Object.keys(affectedKwhDates).forEach(function (dateKey) {
+        if (dateKey) reconcileKwhAutoForDate_(ss, dateKey);
+      });
+      if (kategoriVal === 'GWT_PUMP' || kategoriVal === 'GENSET') {
+        syncMorningChecklistToUtilitySheet_(ss, obj);
+      }
+    } catch (utilSyncErr) {
+      // Keep primary save intact even if utility mirror fails
     }
 
     SpreadsheetApp.flush();
@@ -5454,9 +5551,11 @@ function deleteDailyChecklistRecord(id, actorRole) {
     const sheet = ss.getSheetByName(SHEET_DAILY_CHECKLIST);
     const data = sheet.getDataRange().getValues();
     var deletedKategori = '';
+    var deletedChecklistObj = null;
     for (var i = 1; i < data.length; i++) {
       if (String(data[i][0]) === String(id)) {
         deletedKategori = String(data[i][6] || '');
+        deletedChecklistObj = dailyChecklistRowToObj_(data[i]);
         trashDriveFilesFromRowValues_(data[i]);
         sheet.deleteRow(i + 1);
         break;
@@ -5466,6 +5565,11 @@ function deleteDailyChecklistRecord(id, actorRole) {
       try {
         syncDebitAirLimbahSheet_(ss);
       } catch (debitErr) {}
+    }
+    if (deletedChecklistObj && deletedKategori === 'PLN_METER') {
+      try {
+        reconcileKwhAutoForDate_(ss, deletedChecklistObj.tanggal);
+      } catch (kwhSyncErr) {}
     }
     SpreadsheetApp.flush();
     appendAuditLog_({
