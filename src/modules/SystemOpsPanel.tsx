@@ -169,6 +169,26 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
     }
   };
 
+  const handleToggleGuestLogin = async () => {
+    const enabled = Boolean(status?.guestLoginEnabled);
+    setBusyAction('guest-login');
+    try {
+      const res = await callGas<{ ok: boolean; guestLoginEnabled: boolean; message?: string }>(
+        'setGuestLoginEnabled',
+        !enabled
+      );
+      setNotice({
+        kind: 'ok',
+        text: res?.message || (enabled ? 'Login akun Tamu dinonaktifkan.' : 'Login akun Tamu diaktifkan kembali.'),
+      });
+      await loadStatus();
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Gagal mengubah login akun Tamu.' });
+    } finally {
+      setBusyAction('');
+    }
+  };
+
   const handleRefreshBmkg = async () => {
     setBusyAction('bmkg');
     setNotice({ kind: 'info', text: 'Mengambil data cuaca terbaru dari API resmi BMKG...' });
@@ -1021,6 +1041,28 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
             onClick={handleRefreshBmkg}
           >
             {busyAction === 'bmkg' ? 'Mengambil...' : 'Refresh BMKG Live'}
+          </button>
+        </div>
+
+        <div className="fms-ops-divider" />
+
+        <div>
+          <label className="fms-setup-label">Akun Tamu Bersama</label>
+          <p className="fms-ops-email-meta">
+            Status login Tamu: <strong>{status?.guestLoginEnabled ? 'AKTIF' : 'NONAKTIF'}</strong>.
+            Akun dan data historis tidak dihapus. Mode TV memakai satu login petugas jaga / akun TV khusus.
+          </p>
+          <button
+            type="button"
+            className="fms-btn-secondary"
+            disabled={Boolean(busyAction)}
+            onClick={handleToggleGuestLogin}
+          >
+            {busyAction === 'guest-login'
+              ? 'Menyimpan...'
+              : status?.guestLoginEnabled
+                ? 'Nonaktifkan Login Akun Tamu'
+                : 'Aktifkan Kembali Login Akun Tamu'}
           </button>
         </div>
 

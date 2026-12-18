@@ -76,6 +76,7 @@ export interface SystemOpsStatus {
   version: string;
   splitDb: boolean;
   requireLoginForRead: boolean;
+  guestLoginEnabled?: boolean;
   sensitiveDocPrivateMode: boolean;
   geminiOcrConfigured: boolean;
   aiAgent?: AiAgentConfig;

@@ -1097,6 +1097,14 @@ function passwordPolicyEnforced_() {
     return PropertiesService.getScriptProperties().getProperty('FMS_PASSWORD_POLICY_ENFORCED') !== '0';
   } catch (e) { return true; }
 }
+// Akun Tamu bersama dinonaktifkan atas keputusan Kepala Unit FMS (18 Des 2026).
+// Bawaan NONAKTIF; Admin dapat mengaktifkan kembali via System Ops (tercatat audit).
+var GUEST_LOGIN_PROP_KEY_ = 'FMS_GUEST_LOGIN_ENABLED';
+function guestLoginEnabled_() {
+  try {
+    return PropertiesService.getScriptProperties().getProperty(GUEST_LOGIN_PROP_KEY_) === '1';
+  } catch (e) { return false; }
+}
 function sessionVersionFromRow_(row, isNewSchema) {
   if (!isNewSchema || !row) return 0;
   var v = Number(row[14]);
@@ -1150,14 +1158,14 @@ function invalidateUserAuthCache_(username) {
   try {
     var norm = String(username || '').trim().toLowerCase();
     if (!norm) return;
-    CacheService.getScriptCache().remove('fms_usr_auth_v3_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48));
+    CacheService.getScriptCache().remove('fms_usr_auth_v4_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48));
   } catch (e) {}
 }
 
 function getLiveUserAuthState_(username) {
   var norm = String(username || '').trim().toLowerCase();
   if (!norm) return { ok: false, role: '', sessionVersion: 0, passwordStatus: null };
-  var cacheKey = 'fms_usr_auth_v3_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48);
+  var cacheKey = 'fms_usr_auth_v4_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48);
   var cache = null;
   try {
     cache = CacheService.getScriptCache();
@@ -1186,7 +1194,7 @@ function getLiveUserAuthState_(username) {
       if (String(rows[i][uCol] || '').trim().toLowerCase() === norm) {
         var st = isNewSchema ? normalizeUserStatus_(rows[i][7]) : 'Aktif';
         var knownRole = normalizeKnownUserRole_(rows[i][rCol]);
-        if (st !== 'Nonaktif' && knownRole) {
+        if (st !== 'Nonaktif' && knownRole && !(knownRole === 'tamu' && !guestLoginEnabled_())) {
           state = {
             ok: true,
             role: knownRole.toUpperCase(),
@@ -6623,6 +6631,7 @@ function getRpcAllowlist_() {
         version: BACKEND_API_VERSION_,
         bmsEnabled: BMS_ENABLED_,
         ppmOfficialStart: PPM_OFFICIAL_START_,
+    guestLoginEnabled: guestLoginEnabled_(),
         passwordStatus: __currentRpcSession_ ? (__currentRpcSession_.passwordStatus || null) : null,
         builtinQuiz: isAdminSession ? BUILTIN_WEEKLY_QUESTION_TUPLES_ : publicBuiltinQuizTuples_()
       };
@@ -6734,6 +6743,7 @@ function getRpcAllowlist_() {
     removeWeeklyQuizAutoTrigger: removeWeeklyQuizAutoTrigger,
     getBmkgWeather: getBmkgWeather,
     getSystemOpsStatus: getSystemOpsStatus,
+    setGuestLoginEnabled: setGuestLoginEnabled,
     backupAllDatabasesToDrive: backupAllDatabasesToDrive,
     archiveOldOperationalRows: archiveOldOperationalRows,
     listArchiveYears: listArchiveYears,
@@ -7995,6 +8005,9 @@ function authenticateUser(username, plainPassword) {
         return { ok: false, error: 'Role akun Anda tidak dikenal. Hubungi Kepala Unit FMS untuk memperbaikinya.' };
       }
 
+      if (knownRole === 'tamu' && !guestLoginEnabled_()) {
+        return { ok: false, error: 'Akun Tamu bersama telah dinonaktifkan. Silakan login dengan akun petugas Anda.' };
+      }
       try {
         if (authCache) authCache.remove(failKey);
       } catch (ce2) {}
@@ -12701,6 +12714,46 @@ function purgeArchivedActiveRows(payload, actorRole) {
   }
 }
 
+function setGuestLoginEnabled(enabled) {
+  var session = assertAdminActorRole_();
+  var target = enabled === true || String(enabled).toLowerCase() === 'true' || String(enabled) === '1';
+  var props = PropertiesService.getScriptProperties();
+  var before = guestLoginEnabled_();
+  props.setProperty(GUEST_LOGIN_PROP_KEY_, target ? '1' : '0');
+  // Invalidasi cache auth semua akun peran tamu agar sesi lama langsung gugur/berlaku.
+  try {
+    var ss = getSpreadsheet_();
+    var uSheet = ss.getSheetByName(SHEET_USERS);
+    if (uSheet && uSheet.getLastRow() > 1) {
+      var rows = uSheet.getDataRange().getValues();
+      var isNewSchema = rows.length > 0 && String(rows[0][0] || '').trim().toLowerCase() === 'id';
+      var uCol = isNewSchema ? 3 : 0;
+      var rCol = isNewSchema ? 5 : 2;
+      for (var i = 1; i < rows.length; i++) {
+        if (normalizeKnownUserRole_(rows[i][rCol]) === 'tamu') {
+          invalidateUserAuthCache_(rows[i][uCol]);
+        }
+      }
+    }
+  } catch (e) {}
+  appendAuditLog_({
+    actorUsername: session.username,
+    actorName: session.username,
+    actorRole: 'admin',
+    module: 'AUTH',
+    action: target ? 'GUEST_LOGIN_ENABLED' : 'GUEST_LOGIN_DISABLED',
+    targetId: 'akun-tamu',
+    summary: 'Login akun Tamu bersama ' + (target ? 'DIAKTIFKAN kembali' : 'DINONAKTIFKAN') + ' oleh Admin (sebelumnya ' + (before ? 'aktif' : 'nonaktif') + '). Akun & data historis tidak dihapus.'
+  });
+  return {
+    ok: true,
+    guestLoginEnabled: target,
+    message: target
+      ? 'Login akun Tamu bersama diaktifkan kembali.'
+      : 'Login akun Tamu bersama dinonaktifkan. Sesi Tamu lama ditolak; Mode TV memakai login petugas/akun TV khusus.'
+  };
+}
+
 function getSystemOpsStatus(actorRole) {
   assertAdminActorRole_(actorRole);
   var props = PropertiesService.getScriptProperties();
@@ -12719,6 +12772,7 @@ function getSystemOpsStatus(actorRole) {
     requireLoginForRead: REQUIRE_LOGIN_FOR_READ,
     bmsEnabled: BMS_ENABLED_,
     ppmOfficialStart: PPM_OFFICIAL_START_,
+    guestLoginEnabled: guestLoginEnabled_(),
     sensitiveDocPrivateMode: SENSITIVE_DOC_PRIVATE_MODE,
     geminiOcrConfigured: Boolean(props.getProperty('GEMINI_API_KEY')),
     aiAgent: readAiAgentConfig_(false),
