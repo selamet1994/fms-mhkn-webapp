@@ -7782,7 +7782,7 @@ function appendAuditLog(entry, actorRole) {
 // ============================================================================
 
 const DAILY_EMAIL_CONFIG_PROP_KEY_ = 'FMS_DAILY_EMAIL_CONFIG_V1';
-const DAILY_EMAIL_WEB_URL_ = 'https://fms.is-cool.dev/';
+const DAILY_EMAIL_WEB_URL_ = 'https://fmsmhkn.my.id/';
 
 function sanitizeEmailList_(raw) {
   var parts = String(raw || '').split(/[\n,;]+/);

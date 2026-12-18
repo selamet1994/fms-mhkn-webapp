@@ -17,7 +17,7 @@ Paket ini menghubungkan **Schneider Electric EcoStruxure Building Operation (EBO
 ---
 
 ## Tahap 2 — Buat Token BMS di Webapp FMS MHKN
-1. Buka `https://fmsgamhkn.my.id` → login sebagai **Admin**.
+1. Buka `https://fmsmhkn.my.id` → login sebagai **Admin**.
 2. Klik tombol **Admin Ops** (pojok kanan bawah).
 3. Gulir ke bagian **Integrasi BMS EcoStruxure 2.0 (100% Read-Only)**.
 4. Klik **Buat Token BMS Bridge**, lalu klik **Salin Token**.
@@ -43,7 +43,7 @@ Paket ini menghubungkan **Schneider Electric EcoStruxure Building Operation (EBO
    - Skrip akan memindai seluruh sistem EBO secara read-only dan menyimpan daftar point ke `bms_points.json` (otomatis dikelompokkan: *Electrical / PM2200*, *Chiller*, *HVAC / AHU*, *Pompa & Tangki*, *Fire Alarm*, *MEP & Gas Medis*).
 2. Klik dua kali **`2-tes-kirim-sekali.bat`**:
    - Jika muncul `[SUKSES] Terkirim ke Webapp FMS! ... point`, berarti koneksi berhasil!
-3. Buka `https://fmsgamhkn.my.id` → klik tombol **`● Live BMS`** (pojok kiri atas) → seluruh data sistem BMS Anda akan tampil live!
+3. Buka `https://fmsmhkn.my.id` → klik tombol **`● Live BMS`** (pojok kiri atas) → seluruh data sistem BMS Anda akan tampil live!
 
 ---
 

@@ -1,7 +1,7 @@
 # Laporan Audit Menyeluruh Web App FMS MHKN (`fms-mhkn-webapp`)
 
 - **Tanggal Audit:** 10 Desember 2026
-- **Target Live:** `https://fms.is-cool.dev` (Desktop `1440×900` & Simulasi Android Mobile WebView `390×844`)
+- **Target Live:** `https://fmsmhkn.my.id` (Desktop `1440×900` & Simulasi Android Mobile WebView `390×844`)
 - **Workspace Diaudit:** `fms-mhkn-webapp` (`index.html`, `src/`, `public/`, `backend/Code.gs`)
 - **Status TypeScript (`tsc --noEmit`):** Lulus (`0` error kompilasi)
 - **Status Konsol Browser (Non-Biomedis):** `0` JavaScript console error & `0` failed HTTP request pada seluruh modul selain Biomedis.

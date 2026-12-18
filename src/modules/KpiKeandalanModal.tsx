@@ -759,7 +759,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
     const cleanup = () => document.body.classList.remove('fms-printing-kpi');
     window.addEventListener('afterprint', cleanup, { once: true });
     window.setTimeout(() => window.print(), 60);
-    setNotice('Jendela cetak diblokir browser, memakai cetak halaman ini. Izinkan pop-up untuk fmsgamhkn.my.id agar Cetak Rekap A4 tampil penuh.');
+    setNotice('Jendela cetak diblokir browser, memakai cetak halaman ini. Izinkan pop-up untuk fmsmhkn.my.id agar Cetak Rekap A4 tampil penuh.');
   };
 
   const excelTable = (title: string, headers: string[], rows: Array<Array<string | number>>) =>
@@ -847,7 +847,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
     </body></html>`;
     const win = window.open('', '_blank');
     if (win) { win.document.open(); win.document.write(html); win.document.close(); win.focus(); window.setTimeout(() => win.print(), 250); return; }
-    setNotice('Jendela cetak diblokir browser. Izinkan pop-up untuk fmsgamhkn.my.id agar Cetak A4 Tahunan tampil penuh.');
+    setNotice('Jendela cetak diblokir browser. Izinkan pop-up untuk fmsmhkn.my.id agar Cetak A4 Tahunan tampil penuh.');
   };
 
   const downloadExcelYear = () => {
