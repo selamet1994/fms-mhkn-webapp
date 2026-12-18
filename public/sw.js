@@ -1,5 +1,5 @@
 /* © 2026 Selamet Efendi MHKN. Hak cipta dilindungi. Dilarang menghapus, mengubah, atau mengklaim kepemilikan tanpa izin pembuat. Pembuat: Selamet Efendi MHKN. */
-const CACHE_NAME = 'fms-mhkn-shell-v84-ppm-sipil';
+const CACHE_NAME = 'fms-mhkn-shell-v85-pwa-install';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const PRECACHE_URLS = [
   './icon-192.png',
   './icon-512.png',
   './manifest.webmanifest',
+  './pwa-install.js',
   './legacy/app.css',
   './legacy/app.js',
   './legacy/builtin-quiz.json',
