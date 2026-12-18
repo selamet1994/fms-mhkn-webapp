@@ -15,8 +15,40 @@ const BMKG_ADM4_KUNINGAN_TIMUR = '31.74.02.1006';
 const REQUIRE_LOGIN_FOR_READ = true;
 var __currentRpcSession_ = null;
 var __isHttpCall_ = false;
+// Hanya true bila handler dipanggil event trigger terpasang yang triggerUid-nya
+// cocok dengan trigger proyek (lihat enterVerifiedTriggerContext_).
+// Panggilan google.script.run / RPC / menu TIDAK otomatis dianggap trigger.
+var __verifiedTriggerContext_ = false;
 function isAutomatedBackgroundTrigger_() {
-  return !__isHttpCall_ && !__currentRpcSession_;
+  return __verifiedTriggerContext_ === true;
+}
+function isVerifiedTriggerEvent_(eventArg, handlerName) {
+  if (!eventArg || typeof eventArg !== 'object' || Array.isArray(eventArg)) return false;
+  var uid = String(eventArg.triggerUid || '').trim();
+  if (!uid) return false;
+  try {
+    var triggers = ScriptApp.getProjectTriggers();
+    for (var i = 0; i < triggers.length; i++) {
+      if (
+        triggers[i].getHandlerFunction() === handlerName &&
+        String(triggers[i].getUniqueId() || '') === uid
+      ) {
+        return true;
+      }
+    }
+  } catch (e) {
+    try { Logger.log('[FMS] Verifikasi triggerUid gagal untuk ' + handlerName + ': ' + (e && e.message ? e.message : e)); } catch (le) {}
+  }
+  return false;
+}
+function enterVerifiedTriggerContext_(eventArg, handlerName) {
+  if (isVerifiedTriggerEvent_(eventArg, handlerName)) {
+    __verifiedTriggerContext_ = true;
+    return true;
+  }
+  // Panggilan bersarang dari handler trigger sah (mis. rangkuman email -> Telegram)
+  // mewarisi konteks trigger yang sudah terverifikasi pada eksekusi yang sama.
+  return __verifiedTriggerContext_ === true;
 }
 const SHEETS_SETUP_CACHE_KEY_ = 'FMS_SHEETS_VERIFIED_V11_VENDOR_BA';
 var __sheetsSetupDone_ = false;
@@ -990,11 +1022,17 @@ function currentWibYear_() {
   return Number(Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy')) || new Date().getFullYear();
 }
 
-function normalizeUserRole_(raw) {
+function normalizeKnownUserRole_(raw) {
   var r = String(raw === undefined || raw === null ? '' : raw).trim().toLowerCase();
   if (r === 'admin') return 'admin';
+  if (r === 'user') return 'user';
   if (r === 'tamu' || r === 'guest' || r === 'viewer') return 'tamu';
-  return 'user';
+  return '';
+}
+// Legacy/display saja: role tak dikenal ditampilkan sebagai 'user'.
+// JANGAN pakai untuk keputusan auth; auth memakai normalizeKnownUserRole_ (fail-closed).
+function normalizeUserRole_(raw) {
+  return normalizeKnownUserRole_(raw) || 'user';
 }
 
 var SESSION_SECRET_PROP_KEY_ = 'FMS_MHKN_SESSION_HMAC_SECRET_V1';
@@ -1031,9 +1069,13 @@ function timingSafeEqualServer_(a, b) {
 }
 
 function issueSessionToken_(username, role) {
+  var knownRole = normalizeKnownUserRole_(role);
+  if (!knownRole) {
+    throw new Error('Role akun tidak dikenal. Hubungi Kepala Unit FMS.');
+  }
   var payloadObj = {
     u: String(username || '').trim().toLowerCase(),
-    r: normalizeUserRole_(role).toUpperCase(),
+    r: knownRole.toUpperCase(),
     exp: Date.now() + SESSION_TTL_MS_
   };
   var payloadB64 = Utilities.base64EncodeWebSafe(JSON.stringify(payloadObj)).replace(/=+$/, '');
@@ -1045,14 +1087,14 @@ function invalidateUserAuthCache_(username) {
   try {
     var norm = String(username || '').trim().toLowerCase();
     if (!norm) return;
-    CacheService.getScriptCache().remove('fms_usr_auth_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48));
+    CacheService.getScriptCache().remove('fms_usr_auth_v2_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48));
   } catch (e) {}
 }
 
 function getLiveUserAuthState_(username) {
   var norm = String(username || '').trim().toLowerCase();
   if (!norm) return { ok: false, role: '' };
-  var cacheKey = 'fms_usr_auth_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48);
+  var cacheKey = 'fms_usr_auth_v2_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48);
   var cache = null;
   try {
     cache = CacheService.getScriptCache();
@@ -1068,7 +1110,9 @@ function getLiveUserAuthState_(username) {
     var ss = getSpreadsheet_();
     var uSheet = ss.getSheetByName(SHEET_USERS);
     if (!uSheet || uSheet.getLastRow() <= 1) {
-      return { ok: true, role: '' };
+      // Fail-closed: Users hilang/kosong tidak boleh menghidupkan sesi lama.
+      // Tidak di-cache agar pemulihan data langsung berlaku pada cek berikutnya.
+      return { ok: false, role: '' };
     }
     var rows = uSheet.getDataRange().getValues();
     var isNewSchema = rows.length > 0 && String(rows[0][0] || '').trim().toLowerCase() === 'id';
@@ -1078,8 +1122,9 @@ function getLiveUserAuthState_(username) {
     for (var i = 1; i < rows.length; i++) {
       if (String(rows[i][uCol] || '').trim().toLowerCase() === norm) {
         var st = isNewSchema ? normalizeUserStatus_(rows[i][7]) : 'Aktif';
-        if (st !== 'Nonaktif') {
-          state = { ok: true, role: normalizeUserRole_(rows[i][rCol]).toUpperCase() };
+        var knownRole = normalizeKnownUserRole_(rows[i][rCol]);
+        if (st !== 'Nonaktif' && knownRole) {
+          state = { ok: true, role: knownRole.toUpperCase() };
         }
         break;
       }
@@ -1089,7 +1134,10 @@ function getLiveUserAuthState_(username) {
     } catch (ce2) {}
     return state;
   } catch (err) {
-    return { ok: true, role: '' };
+    // Fail-closed saat Users tidak terbaca; tidak di-cache agar gangguan
+    // sesaat tidak mengunci user lebih lama dari gangguan itu sendiri.
+    try { Logger.log('[FMS] Cek status user gagal (sesi ditolak): ' + (err && err.message ? err.message : err)); } catch (le) {}
+    return { ok: false, role: '' };
   }
 }
 
@@ -1109,12 +1157,14 @@ function verifySessionToken_(token) {
       return null;
     }
     var normUser = String(parsed.u).trim().toLowerCase();
-    var verifiedRole = normalizeUserRole_(parsed.r).toUpperCase();
+    if (!normalizeKnownUserRole_(parsed.r)) return null;
     var liveState = getLiveUserAuthState_(normUser);
-    if (!liveState.ok) return null;
+    // Role sesi selalu dari data Users terkini; token lama tidak jadi cadangan
+    // bila user terhapus/nonaktif/role-nya tidak dikenal.
+    if (!liveState.ok || !liveState.role) return null;
     return {
       username: normUser,
-      role: liveState.role || verifiedRole
+      role: liveState.role
     };
   } catch (e) {
     return null;
@@ -1170,6 +1220,30 @@ function filterQuizSubmissionsForSession_(list, verifiedSession) {
   });
 }
 
+function sanitizeQuizQuestionsForSession_(list, verifiedSession) {
+  if (!Array.isArray(list)) return [];
+  if (verifiedSession && verifiedSession.role === 'ADMIN') return list;
+  // Non-admin (termasuk TAMU) tidak menerima kunci jawaban/pembahasan soal kustom.
+  // Skor tetap dihitung ulang di server saat submit (saveWeeklyQuizSubmission).
+  return list.map(function (q) {
+    var copy = {};
+    for (var k in q) {
+      if (Object.prototype.hasOwnProperty.call(q, k)) copy[k] = q[k];
+    }
+    delete copy.correctIndex;
+    copy.explanation = '';
+    return copy;
+  });
+}
+
+function publicBuiltinQuizTuples_() {
+  // Tuple bawaan tanpa indeks kunci (posisi 5) dan tanpa pembahasan (posisi 6),
+  // untuk bootstrap tanpa sesi admin.
+  return BUILTIN_WEEKLY_QUESTION_TUPLES_.map(function (t) {
+    return [t[0], t[1], t[2], t[3], t[4], null, ''];
+  });
+}
+
 function assertWritableActorRole_(actorRoleOrToken) {
   var session = requireVerifiedSession_(actorRoleOrToken);
   if (session.role === 'TAMU') {
@@ -1215,7 +1289,8 @@ function doGet(e) {
         })
       ).setMimeType(ContentService.MimeType.JSON);
     }
-    setupSheets_();
+    // Tanpa setupSheets_(): membuka URL web app (tanpa login) tidak boleh
+    // membuat/mengubah sheet. Setup berjalan lewat login/fungsi terotorisasi.
     var output = createHtmlOutputSafe_();
     var ppmQrParam = (e && e.parameter && e.parameter.ppm_qr) ? String(e.parameter.ppm_qr).trim() : '';
     var injectParts = [
@@ -2305,6 +2380,13 @@ function maskPortalTicketsPii_(list) {
   });
 }
 
+function portalTicketsForSession_(ss, session) {
+  var list = readPortalTicketsFromSheet_(ss);
+  // No HP/email pelapor hanya untuk admin terverifikasi (termasuk owner menu);
+  // USER dan konteks trigger menerima versi tersamar pada nilai return.
+  return session && session.role === 'ADMIN' ? list : maskPortalTicketsPii_(list);
+}
+
 function resolveReadSession_(sessionToken) {
   var verified = verifySessionToken_(sessionToken) || __currentRpcSession_ || null;
   if (REQUIRE_LOGIN_FOR_READ && !verified && !(!__isHttpCall_ && isScriptOwnerInteractiveRun_())) {
@@ -2527,9 +2609,9 @@ function readPanelKwhLogsFromSheet_(ss) {
 }
 
 function getCoreData(sessionToken) {
+  const verifiedSession = resolveReadSession_(sessionToken);
   setupSheets_();
   const ss = getSpreadsheet_();
-  const verifiedSession = resolveReadSession_(sessionToken);
   const isVerifiedAdmin = Boolean(verifiedSession && verifiedSession.role === 'ADMIN');
   const defaultRange = getDefaultRecentDateRange_(DEFAULT_HISTORY_WINDOW_DAYS_);
   const core = readCoreOperationalData_(ss, isVerifiedAdmin, defaultRange, Boolean(verifiedSession));
@@ -2587,16 +2669,19 @@ function getModuleData(moduleGroup, sessionToken) {
         readWeeklyQuizSubmissionsFromSheet_(ss),
         verifiedSession
       ),
-      weeklyQuizQuestions: readWeeklyQuizQuestionsFromSheet_(ss)
+      weeklyQuizQuestions: sanitizeQuizQuestionsForSession_(
+        readWeeklyQuizQuestionsFromSheet_(ss),
+        verifiedSession
+      )
     };
   }
   throw new Error('Grup modul tidak dikenal: ' + group);
 }
 
 function getAllData(sessionToken) {
+  const verifiedSession = resolveReadSession_(sessionToken);
   setupSheets_();
   const ss = getSpreadsheet_();
-  const verifiedSession = resolveReadSession_(sessionToken);
   const isVerifiedAdmin = Boolean(verifiedSession && verifiedSession.role === 'ADMIN');
   const defaultRange = getDefaultRecentDateRange_(DEFAULT_HISTORY_WINDOW_DAYS_);
   const core = readCoreOperationalData_(ss, isVerifiedAdmin, defaultRange, Boolean(verifiedSession));
@@ -2637,7 +2722,10 @@ function getAllData(sessionToken) {
       readWeeklyQuizSubmissionsFromSheet_(ss),
       verifiedSession
     ),
-    weeklyQuizQuestions: readWeeklyQuizQuestionsFromSheet_(ss),
+    weeklyQuizQuestions: sanitizeQuizQuestionsForSession_(
+      readWeeklyQuizQuestionsFromSheet_(ss),
+      verifiedSession
+    ),
     auditLogs: core.auditLogs,
     historyWindow: core.historyWindow
   };
@@ -2927,7 +3015,10 @@ function updateOwnProfile(profileObj, actorRole) {
       throw new Error('Akun user tidak ditemukan di database.');
     }
     var existing = data[matchedIdx];
-    var existingRole = normalizeUserRole_(isNewSchema ? existing[5] : existing[2]);
+    var existingRole = normalizeKnownUserRole_(isNewSchema ? existing[5] : existing[2]);
+    if (!existingRole) {
+      throw new Error('Role akun tidak dikenal. Hubungi Kepala Unit FMS.');
+    }
     if (existingRole === 'tamu') {
       throw new Error(GUEST_DENIED_ERR_);
     }
@@ -2971,7 +3062,8 @@ function updateOwnProfile(profileObj, actorRole) {
       targetId: safeUserObj.username,
       summary: requestedNewPass ? 'Memperbarui profil & mengganti password sendiri' : 'Memperbarui profil pribadi'
     });
-    var updatedUsers = readUsersFromSheet_(ss, false);
+    // Non-admin menerima daftar user tersamar PII (NIK kosong), sama seperti getCoreData.
+    var updatedUsers = readUsersFromSheet_(ss, session.role !== 'ADMIN');
     var matchedUpdated = null;
     for (var j = 0; j < updatedUsers.length; j++) {
       if (String(updatedUsers[j].username || '').trim().toLowerCase() === targetUsername.toLowerCase()) {
@@ -2988,7 +3080,7 @@ function updateOwnProfile(profileObj, actorRole) {
         pin: '',
         role: safeUserObj.role,
         nama_lengkap: safeUserObj.nama_lengkap,
-        nik: safeUserObj.nik,
+        nik: session.role === 'ADMIN' ? safeUserObj.nik : '',
         jabatan: safeUserObj.jabatan,
         status: safeUserObj.status,
         tim: safeUserObj.tim,
@@ -4534,7 +4626,11 @@ function setupPpmDriveFolder(yearNum, rowsList, allUnitsList, actorRole) {
   return setupPpmCategoryDriveFolder('HVAC', yearNum, rowsList, allUnitsList, actorRole);
 }
 
-function autoRenewPpmHvacYearly() {
+function autoRenewPpmHvacYearly(triggerEvent) {
+  if (!enterVerifiedTriggerContext_(triggerEvent, 'autoRenewPpmHvacYearly')) {
+    // Dipanggil manual/google.script.run: wajib admin (atau owner di editor/menu).
+    assertAdminActorRole_('');
+  }
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -6379,7 +6475,12 @@ function getRpcAllowlist_() {
       return { ok: true, version: BACKEND_API_VERSION_, splitDb: ENABLE_FIVE_SPREADSHEET_SPLIT, timestamp: nowWibIso_() };
     },
     getBootstrapConfig: function () {
-      return { ok: true, version: BACKEND_API_VERSION_, builtinQuiz: BUILTIN_WEEKLY_QUESTION_TUPLES_ };
+      var isAdminSession = Boolean(__currentRpcSession_ && __currentRpcSession_.role === 'ADMIN');
+      return {
+        ok: true,
+        version: BACKEND_API_VERSION_,
+        builtinQuiz: isAdminSession ? BUILTIN_WEEKLY_QUESTION_TUPLES_ : publicBuiltinQuizTuples_()
+      };
     },
     authenticateUser: authenticateUser,
     getCoreData: getCoreData,
@@ -6621,7 +6722,7 @@ function handleRpcPost_(payload) {
   var args = Array.isArray(payload.args) ? payload.args.slice() : [];
   var token = String(payload.sessionToken || '').trim();
   var verified = token ? verifySessionToken_(token) : null;
-  if (token && !verified && fnName !== 'authenticateUser' && fnName !== 'healthCheck' && fnName !== 'getBootstrapConfig') {
+  if (token && !verified && fnName !== 'authenticateUser' && fnName !== 'healthCheck' && fnName !== 'getBootstrapConfig' && fnName !== 'getBmkgWeather') {
     __isHttpCall_ = false;
     return jsonResponse_({
       ok: false,
@@ -7273,9 +7374,48 @@ function upsertPortalTicketsToSheet_(sheet, incomingItems, mode) {
  *   juga menarik email 30 hari terakhir (termasuk yang sudah terbaca) agar data tidak 0.
  * - Jika dipanggil trigger 5 menit, menarik email unread + email 2 hari terakhir (aman walau sempat dibuka di HP).
  */
+var PORTAL_GMAIL_ALLOWED_SENDERS_PROP_ = 'FMS_PORTAL_GMAIL_ALLOWED_SENDERS';
+
+function getPortalGmailAllowedSenders_() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(PORTAL_GMAIL_ALLOWED_SENDERS_PROP_);
+    return String(raw || '')
+      .split(/[\n,;]+/)
+      .map(function (x) { return String(x || '').trim().toLowerCase(); })
+      .filter(function (x) { return x.indexOf('@') !== -1 && !/\s/.test(x); });
+  } catch (e) {
+    return [];
+  }
+}
+
+function extractEmailAddress_(raw) {
+  var text = String(raw || '').trim().toLowerCase();
+  var angled = text.match(/<([^<>\s]+@[^<>\s]+)>/);
+  if (angled) return angled[1];
+  var plain = text.match(/[^\s<>]+@[^\s<>]+/);
+  return plain ? plain[0].replace(/[.,;]+$/, '') : '';
+}
+
+function isPortalGmailSenderAllowed_(fromRaw, allowlist) {
+  if (!allowlist || allowlist.length === 0) return true;
+  var sender = extractEmailAddress_(fromRaw);
+  if (!sender) return false;
+  for (var i = 0; i < allowlist.length; i++) {
+    var entry = allowlist[i];
+    if (entry === sender) return true;
+    // Entri domain: '@mayapadahospital.com' atau '*@mayapadahospital.com'
+    var domain = entry.indexOf('*@') === 0 ? entry.slice(1) : entry;
+    if (domain.charAt(0) === '@' && sender.slice(sender.length - domain.length) === domain) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function syncTiketDariGmail(forceRecent, actorRole) {
-  if (!isAutomatedBackgroundTrigger_()) {
-    assertWritableActorRole_(actorRole);
+  var callerSession = null;
+  if (!enterVerifiedTriggerContext_(forceRecent, 'syncTiketDariGmail')) {
+    callerSession = assertWritableActorRole_(actorRole);
   }
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
@@ -7292,6 +7432,20 @@ function syncTiketDariGmail(forceRecent, actorRole) {
     var latestByTicket = {};
     var messagesToMarkRead = [];
     var skipped = 0;
+    var skippedSender = 0;
+    // Allowlist pengirim dari Script Properties FMS_PORTAL_GMAIL_ALLOWED_SENDERS
+    // (pisah koma/baris; alamat persis atau domain '@contoh.com').
+    // Kosong = mode kompatibilitas: tiket legit tidak terputus, tetapi dicatat
+    // peringatan agar admin segera mengisinya dengan pengirim portal resmi.
+    var allowedSenders = getPortalGmailAllowedSenders_();
+    var senderAllowlistConfigured = allowedSenders.length > 0;
+    if (!senderAllowlistConfigured) {
+      try {
+        Logger.log('[FMS] PERINGATAN: ' + PORTAL_GMAIL_ALLOWED_SENDERS_PROP_ +
+          ' kosong; sync tiket Gmail menerima pengirim apa pun yang cocok query. ' +
+          'Isi Script Property tersebut dengan alamat/domain pengirim portal resmi.');
+      } catch (le) {}
+    }
 
     for (var t = 0; t < threads.length; t++) {
       var messages = threads[t].getMessages();
@@ -7305,6 +7459,16 @@ function syncTiketDariGmail(forceRecent, actorRole) {
           // Untuk trigger berkala, tetap proses email 2 hari terakhir agar update status portal tidak terlewat
           var msgAgeMs = Date.now() - msgDateMs;
           if (msgAgeMs > 2 * 24 * 60 * 60 * 1000) continue;
+        }
+        if (senderAllowlistConfigured) {
+          var fromRaw = '';
+          try { fromRaw = msg.getFrom() || ''; } catch (e) {}
+          if (!isPortalGmailSenderAllowed_(fromRaw, allowedSenders)) {
+            // Tidak ditandai read: bila allowlist keliru, email legit masih
+            // bisa diproses ulang setelah allowlist diperbaiki.
+            skippedSender++;
+            continue;
+          }
         }
         var subject = '';
         try { subject = msg.getSubject() || ''; } catch (e) {}
@@ -7392,7 +7556,12 @@ function syncTiketDariGmail(forceRecent, actorRole) {
       inserted: upsertRes.inserted,
       updated: upsertRes.updated,
       skipped: skipped,
-      portalTickets: readPortalTicketsFromSheet_(ss)
+      skippedSender: skippedSender,
+      senderAllowlistConfigured: senderAllowlistConfigured,
+      senderAllowlistWarning: senderAllowlistConfigured
+        ? ''
+        : 'Allowlist pengirim Gmail (' + PORTAL_GMAIL_ALLOWED_SENDERS_PROP_ + ') belum diisi; sync masih menerima pengirim apa pun yang cocok query.',
+      portalTickets: portalTicketsForSession_(ss, callerSession)
     };
   } catch (err) {
     throw new Error('Gagal menyinkronkan tiket Gmail: ' + (err && err.message ? err.message : err));
@@ -7450,7 +7619,7 @@ function removeTriggerGmail(actorRole) {
 }
 
 function importPortalTicketsBatch(ticketsArray, actorRole) {
-  assertWritableActorRole_(actorRole);
+  var callerSession = assertWritableActorRole_(actorRole);
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -7465,7 +7634,7 @@ function importPortalTicketsBatch(ticketsArray, actorRole) {
       inserted: upsertRes.inserted,
       updated: upsertRes.updated,
       total: list.length,
-      portalTickets: readPortalTicketsFromSheet_(ss)
+      portalTickets: portalTicketsForSession_(ss, callerSession)
     };
   } finally {
     lock.releaseLock();
@@ -7473,7 +7642,7 @@ function importPortalTicketsBatch(ticketsArray, actorRole) {
 }
 
 function updatePortalTicketAction(ticketObj, actorRole) {
-  assertWritableActorRole_(actorRole || (ticketObj && ticketObj.actorRole));
+  var callerSession = assertWritableActorRole_(actorRole || (ticketObj && ticketObj.actorRole));
   var obj = ticketObj || {};
   var monthKey = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyy-MM');
   var fotoUrl = String(obj.fotoBuktiUrl || '').trim();
@@ -7511,11 +7680,24 @@ function updatePortalTicketAction(ticketObj, actorRole) {
       waktuUpdate: nowWibIso_(),
       syncedToReportId: obj.syncedToReportId !== undefined ? String(obj.syncedToReportId || '') : undefined
     };
+    if (callerSession.role !== 'ADMIN') {
+      // Non-admin melihat no HP/email tersamar; simpan nilai sheet apa adanya
+      // agar edit status oleh USER tidak menghapus PII pelapor.
+      var existingRows = sheet.getDataRange().getValues();
+      var targetNo = normalizeTicketNo_(updatedTicket.noTiket);
+      for (var ei = 1; ei < existingRows.length; ei++) {
+        if (normalizeTicketNo_(existingRows[ei][0]) === targetNo) {
+          updatedTicket.noHp = String(existingRows[ei][10] || '').replace(/^'+/, '');
+          updatedTicket.emailPelapor = String(existingRows[ei][11] || '');
+          break;
+        }
+      }
+    }
     upsertPortalTicketsToSheet_(sheet, [updatedTicket], 'manual');
     return {
       ok: true,
       noTiket: String(updatedTicket.noTiket || ''),
-      portalTickets: readPortalTicketsFromSheet_(ss)
+      portalTickets: portalTicketsForSession_(ss, callerSession)
     };
   } finally {
     lock.releaseLock();
@@ -7550,7 +7732,7 @@ function deletePortalTicket(noTiket, actorRole) {
     return {
       ok: true,
       deleted: String(noTiket || ''),
-      portalTickets: readPortalTicketsFromSheet_(ss)
+      portalTickets: portalTicketsForSession_(ss, adminSession)
     };
   } finally {
     lock.releaseLock();
@@ -7642,6 +7824,10 @@ function authenticateUser(username, plainPassword) {
       if (status === 'Nonaktif') {
         return { ok: false, error: 'Akun Anda berstatus Nonaktif. Hubungi Kepala Unit FMS.' };
       }
+      var knownRole = normalizeKnownUserRole_(isNewSchema ? data[i][5] : data[i][2]);
+      if (!knownRole) {
+        return { ok: false, error: 'Role akun Anda tidak dikenal. Hubungi Kepala Unit FMS untuk memperbaikinya.' };
+      }
 
       try {
         if (authCache) authCache.remove(failKey);
@@ -7658,7 +7844,7 @@ function authenticateUser(username, plainPassword) {
         }
       }
 
-      var uRole = normalizeUserRole_(isNewSchema ? data[i][5] : data[i][2]);
+      var uRole = knownRole;
       var uName = String(isNewSchema ? (data[i][1] || rowUser) : (data[i][3] || rowUser));
       appendAuditLog_({
         actorUsername: rowUser,
@@ -7759,12 +7945,60 @@ function appendAuditLog_(entry) {
   }
 }
 
+function getUserDisplayName_(username) {
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = ss.getSheetByName(SHEET_USERS);
+    if (!sheet || sheet.getLastRow() <= 1) return '';
+    var rows = sheet.getDataRange().getValues();
+    var isNewSchema = rows.length > 0 && String(rows[0][0] || '').trim().toLowerCase() === 'id';
+    var uCol = isNewSchema ? 3 : 0;
+    var nCol = isNewSchema ? 1 : 3;
+    var target = String(username || '').trim().toLowerCase();
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][uCol] || '').trim().toLowerCase() === target) {
+        return String(rows[i][nCol] || '').trim();
+      }
+    }
+  } catch (e) {}
+  return '';
+}
+
 function appendAuditLog(entry, actorRole) {
   var session = requireVerifiedSession_(actorRole || (entry && entry.sessionToken));
+  if (session.role === 'TAMU') {
+    // Tamu hanya-lihat: audit tidak ditulis. Dikembalikan sebagai skipped
+    // (bukan error auth) agar sesi tamu tidak terputus oleh panggilan latar ini.
+    return { ok: true, skipped: true, auditLogs: [] };
+  }
+  if (session.role !== 'ADMIN' && session.role !== 'USER') {
+    throw new Error(ACCESS_DENIED_ERR_);
+  }
+  try {
+    var rateCache = CacheService.getScriptCache();
+    if (rateCache) {
+      var rateKey = 'fms_audit_rate_' +
+        String(session.username || '').replace(/[^a-z0-9_.-]/gi, '').slice(0, 40) +
+        '_' + Math.floor(Date.now() / 60000);
+      var rateCount = Number(rateCache.get(rateKey) || '0');
+      if (rateCount >= 60) {
+        throw new Error('Terlalu banyak catatan audit dalam 1 menit. Coba lagi sebentar.');
+      }
+      rateCache.put(rateKey, String(rateCount + 1), 70);
+    }
+  } catch (rateErr) {
+    if (rateErr && String(rateErr.message || '').indexOf('Terlalu banyak catatan audit') !== -1) {
+      throw rateErr;
+    }
+    // Cache tidak tersedia: audit tetap berjalan (bukan alasan memutus operasional).
+  }
   var safeEntry = entry || {};
   appendAuditLog_({
     actorUsername: session.username,
-    actorName: safeEntry.actorName || session.username,
+    // Nama pelaku dari data Users, bukan klaim client (kecuali sesi owner editor).
+    actorName: session.username === 'owner'
+      ? (safeEntry.actorName || session.username)
+      : (getUserDisplayName_(session.username) || session.username),
     actorRole: session.role.toLowerCase(),
     module: safeEntry.module || 'SISTEM',
     action: safeEntry.action || 'INFO',
@@ -8643,7 +8877,7 @@ function notifyTelegramLowStockItem_(invRow, nextStock) {
 }
 
 function sendShiftChecklistReminderTelegram(actorRole) {
-  var isAutomated = isAutomatedBackgroundTrigger_();
+  var isAutomated = enterVerifiedTriggerContext_(actorRole, 'sendShiftChecklistReminderTelegram');
   if (!isAutomated) assertAdminActorRole_(actorRole);
   var cfg = readDailyEmailConfig_();
   if (!cfg.telegramBotToken || !cfg.telegramChatId) {
@@ -8937,9 +9171,10 @@ function handleTelegramWebhook_(update) {
 
 const TG_LAST_UPDATE_ID_PROP_KEY_ = 'FMS_TG_LAST_UPDATE_ID_V1';
 
-function pollTelegramCommands() {
-  if (__isHttpCall_) {
-    assertAdminActorRole_();
+function pollTelegramCommands(triggerEvent) {
+  if (!enterVerifiedTriggerContext_(triggerEvent, 'pollTelegramCommands')) {
+    // Bukan trigger sah (mis. google.script.run): wajib admin/owner editor.
+    assertAdminActorRole_('');
   }
   var cfg = readDailyEmailConfig_();
   if (!cfg.tgWebhookActive || !cfg.telegramBotToken || !cfg.telegramChatId) return { ok: true, processed: 0 };
@@ -9074,7 +9309,9 @@ function removeTelegramWebhook(actorRole) {
 }
 
 function sendDailyTelegramDigest(overrideToken, overrideChatId, actorRole) {
-  var isAutomatedTrigger = isAutomatedBackgroundTrigger_();
+  // Sah sebagai trigger bila event trigger terverifikasi, atau bersarang dari
+  // sendDailyFmsReminderEmail yang dipicu trigger sah (konteks terverifikasi).
+  var isAutomatedTrigger = enterVerifiedTriggerContext_(overrideToken, 'sendDailyTelegramDigest');
   if (!isAutomatedTrigger) {
     assertAdminActorRole_(actorRole);
   }
@@ -9119,7 +9356,7 @@ function sendDailyTelegramDigest(overrideToken, overrideChatId, actorRole) {
 
 function sendDailyFmsReminderEmail(recipientOverride, actorRole) {
   try {
-    var isAutomatedTrigger = isAutomatedBackgroundTrigger_();
+    var isAutomatedTrigger = enterVerifiedTriggerContext_(recipientOverride, 'sendDailyFmsReminderEmail');
     if (!isAutomatedTrigger) {
       assertAdminActorRole_(actorRole);
     }
@@ -10027,59 +10264,247 @@ function readWeeklyQuizQuestionsFromSheet_(ss) {
   return list;
 }
 
+// --- Skor kuis dihitung ulang di server -------------------------------------
+// Frontend mengacak urutan opsi secara deterministik dari
+// weekKey+team+username+id soal; server meniru acakan yang sama untuk
+// memeriksa jawaban tanpa mengirim kunci jawaban ke non-admin.
+function quizHashSeed_(text) {
+  var h = 2166136261;
+  var str = String(text || '');
+  for (var i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function quizSeededRandom_(seed) {
+  var t = seed >>> 0;
+  return function () {
+    t = (t + 1831565813) >>> 0;
+    var r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function quizShuffledIndices_(count, seedText) {
+  var arr = [];
+  for (var i = 0; i < count; i++) arr.push(i);
+  var rand = quizSeededRandom_(quizHashSeed_(seedText));
+  for (var j = arr.length - 1; j > 0; j--) {
+    var k = Math.floor(rand() * (j + 1));
+    var tmp = arr[j];
+    arr[j] = arr[k];
+    arr[k] = tmp;
+  }
+  return arr;
+}
+
+function quizAnswerKeyMap_(ss) {
+  var map = {};
+  // Soal bawaan: pemetaan id sama seperti frontend
+  // (40 soal pertama FMS/Biomedis minggu 1-4, berikutnya set kedua q6-q10).
+  for (var idx = 0; idx < BUILTIN_WEEKLY_QUESTION_TUPLES_.length; idx++) {
+    var c = idx % 40;
+    var team = c < 20 ? 'FMS' : 'BIOMEDIS';
+    var week = Math.floor((c % 20) / 5) + 1;
+    var qnum = (idx < 40 ? 0 : 5) + (idx % 5) + 1;
+    var id = (team === 'FMS' ? 'fms' : 'bio') + '-w' + week + '-q' + qnum;
+    var tuple = BUILTIN_WEEKLY_QUESTION_TUPLES_[idx];
+    var correct = Number(tuple[5]);
+    map[id] = {
+      correctIndex: Number.isInteger(correct) && correct >= 0 && correct < 4 ? correct : 0,
+      optionCount: 4,
+      team: team,
+      weekNumber: week
+    };
+  }
+  // Soal kustom dari sheet (data internal, tidak dikirim ke non-admin).
+  var custom = readWeeklyQuizQuestionsFromSheet_(ss);
+  for (var i = 0; i < custom.length; i++) {
+    var q = custom[i];
+    var opts = (Array.isArray(q.options) ? q.options : [])
+      .map(function (o) { return String(o || '').trim(); })
+      .filter(Boolean);
+    var optionCount = Math.max(4, opts.length);
+    var cIdx = Number(q.correctIndex);
+    // Id kustom yang sama dengan soal bawaan diabaikan frontend (bawaan menang).
+    if (!map[String(q.id)]) {
+      map[String(q.id)] = {
+        correctIndex: Number.isInteger(cIdx) && cIdx >= 0 && cIdx < optionCount ? cIdx : 0,
+        optionCount: optionCount,
+        team: q.team === 'BIOMEDIS' ? 'BIOMEDIS' : 'FMS',
+        weekNumber: Number(q.weekNumber) || 1
+      };
+    }
+  }
+  return map;
+}
+
+function getQuizSubmitterProfile_(ss, username) {
+  var sheet = ss.getSheetByName(SHEET_USERS);
+  if (!sheet || sheet.getLastRow() <= 1) return null;
+  var rows = sheet.getDataRange().getValues();
+  var isNewSchema = rows.length > 0 && String(rows[0][0] || '').trim().toLowerCase() === 'id';
+  var uCol = isNewSchema ? 3 : 0;
+  var target = String(username || '').trim().toLowerCase();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][uCol] || '').trim().toLowerCase() === target) {
+      return {
+        nama: String(isNewSchema ? (rows[i][1] || target) : (rows[i][3] || target)).trim(),
+        nik: isNewSchema ? String(rows[i][2] || '') : '',
+        tim: String(isNewSchema ? (rows[i][9] || '') : (rows[i][4] || '')).trim()
+      };
+    }
+  }
+  return null;
+}
+
 function saveWeeklyQuizSubmission(sub, actorRole) {
-  assertWritableActorRole_(actorRole);
-  if (!sub || typeof sub !== 'object' || !sub.id) {
+  var session = assertWritableActorRole_(actorRole);
+  if (!sub || typeof sub !== 'object' || Array.isArray(sub) || !sub.id) {
     throw new Error('Data kuis mingguan tidak valid.');
   }
+  var isOwnerSession = session.username === 'owner';
+  var claimedUsername = String(sub.username || '').trim().toLowerCase();
+  if (!isOwnerSession && claimedUsername && claimedUsername !== session.username) {
+    throw new Error('Akses Ditolak: Hasil kuis hanya dapat disimpan atas nama akun yang sedang login.');
+  }
+  var submitterUsername = isOwnerSession ? claimedUsername : session.username;
+  if (!submitterUsername) {
+    throw new Error('Data kuis mingguan tidak valid: username kosong.');
+  }
+  var team = String(sub.team || 'FMS').trim().toUpperCase() === 'BIOMEDIS' ? 'BIOMEDIS' : 'FMS';
+  var weekKeyMatch = String(sub.weekKey || '').trim().match(/^(\d{4}-\d{2})-W([1-4])$/);
+  var month = weekKeyMatch ? weekKeyMatch[1] : String(sub.month || '').trim();
+  var weekNumber = weekKeyMatch ? Number(weekKeyMatch[2]) : Number(sub.weekNumber);
+  if (!/^\d{4}-\d{2}$/.test(month) || [1, 2, 3, 4].indexOf(weekNumber) === -1) {
+    throw new Error('Data kuis mingguan tidak valid: periode kuis tidak dikenal.');
+  }
+  var weekKey = month + '-W' + weekNumber;
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
     var ss = getSpreadsheet_();
     var sh = ensureWeeklyQuizSubmissionsSheet_(ss);
     var now = Date.now();
-    var rowVals = [
-      "'" + String(sub.id),
-      "'" + String(sub.weekKey || ''),
-      "'" + String(sub.month || ''),
-      Number(sub.weekNumber) || 1,
-      String(sub.team || 'FMS') === 'BIOMEDIS' ? 'BIOMEDIS' : 'FMS',
-      "'" + String(sub.username || '').trim().toLowerCase(),
-      sanitizeSheetText_(sub.nama || '', 120),
-      "'" + String(sub.nik || ''),
-      sanitizeSheetText_(sub.timUnit || '', 80),
-      Number(sub.correctCount) || 0,
-      Number(sub.totalQuestions) || 5,
-      Number(sub.score) || 0,
-      sub.answers ? JSON.stringify(sub.answers) : '',
-      "'" + String(sub.submittedAt || new Date(now).toISOString()),
-      Number(sub.createdAt) || now
-    ];
+
+    // Nama/NIK/tim dari data Users, bukan klaim client.
+    var profile = getQuizSubmitterProfile_(ss, submitterUsername);
+    if (!profile && !isOwnerSession) {
+      throw new Error('Akun pengirim kuis tidak ditemukan di database.');
+    }
+    var submitterNama = profile ? profile.nama : sanitizeSheetText_(sub.nama || submitterUsername, 120);
+    var submitterNik = profile ? profile.nik : String(sub.nik || '');
+    var submitterTim = (profile && profile.tim) ? profile.tim : sanitizeSheetText_(sub.timUnit || team, 80);
+
+    // Skor: wajib ada jawaban untuk non-admin dan dihitung ulang di server.
+    var answers = sub.answers && typeof sub.answers === 'object' && !Array.isArray(sub.answers)
+      ? sub.answers
+      : null;
+    var answerIds = answers ? Object.keys(answers) : [];
+    var providedTotal = Math.round(Number(sub.totalQuestions) || 0);
+    var correctCount;
+    var totalQuestions;
+    var verifiedScore = false;
+    if (answerIds.length > 0) {
+      var keyMap = quizAnswerKeyMap_(ss);
+      var knownCount = 0;
+      var correct = 0;
+      var cleanAnswers = {};
+      for (var a = 0; a < answerIds.length; a++) {
+        var qid = String(answerIds[a]);
+        var ansVal = Number(answers[qid]);
+        if (!Number.isInteger(ansVal) || ansVal < 0 || ansVal > 10) continue;
+        cleanAnswers[qid] = ansVal;
+        var key = keyMap[qid];
+        if (!key || key.team !== team || key.weekNumber !== weekNumber) continue;
+        knownCount++;
+        var order = quizShuffledIndices_(
+          key.optionCount,
+          'mhkn-quiz-opt::' + weekKey + '::' + team + '::' + submitterUsername + '::' + qid
+        );
+        if (ansVal === order.indexOf(key.correctIndex)) correct++;
+      }
+      if (knownCount === 0) {
+        throw new Error('Jawaban kuis tidak dikenal server. Muat ulang soal lalu kirim lagi.');
+      }
+      answers = cleanAnswers;
+      correctCount = correct;
+      // Paket kuis berisi 5 soal; total lebih kecil dari itu tidak diterima
+      // agar menjawab sebagian soal tidak menghasilkan skor penuh.
+      totalQuestions = Math.max(5, answerIds.length, Math.min(50, providedTotal || answerIds.length));
+      verifiedScore = true;
+    } else if (session.role === 'ADMIN') {
+      // Koreksi manual admin tanpa jawaban: tetap dibatasi wajar.
+      totalQuestions = Math.max(1, Math.min(50, providedTotal || 5));
+      correctCount = Math.max(0, Math.min(totalQuestions, Math.round(Number(sub.correctCount) || 0)));
+    } else {
+      throw new Error('Jawaban kuis wajib disertakan agar skor dapat diverifikasi server.');
+    }
+    var score = totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
+
     var rows = sh.getDataRange().getValues();
     var foundRow = -1;
+    var foundId = String(sub.id);
     for (var i = 1; i < rows.length; i++) {
       if (stripLeadingQuote_(rows[i][0]) === String(sub.id)) {
+        var rowOwner = stripLeadingQuote_(rows[i][5]).toLowerCase();
+        if (!isOwnerSession && rowOwner && rowOwner !== submitterUsername) {
+          throw new Error('Akses Ditolak: ID hasil kuis tersebut milik akun lain.');
+        }
         foundRow = i + 1;
         break;
       }
     }
+    if (foundRow < 0) {
+      // Satu hasil per user+minggu+tim: kirim ulang memperbarui baris yang sama.
+      for (var j = 1; j < rows.length; j++) {
+        if (
+          stripLeadingQuote_(rows[j][1]) === weekKey &&
+          String(rows[j][4] || 'FMS') === team &&
+          stripLeadingQuote_(rows[j][5]).toLowerCase() === submitterUsername
+        ) {
+          foundRow = j + 1;
+          foundId = stripLeadingQuote_(rows[j][0]) || foundId;
+          break;
+        }
+      }
+    }
+    var rowVals = [
+      "'" + foundId,
+      "'" + weekKey,
+      "'" + month,
+      weekNumber,
+      team,
+      "'" + submitterUsername,
+      sanitizeSheetText_(submitterNama, 120),
+      "'" + submitterNik,
+      sanitizeSheetText_(submitterTim, 80),
+      correctCount,
+      totalQuestions,
+      score,
+      answers ? JSON.stringify(answers) : '',
+      "'" + String(sub.submittedAt || new Date(now).toISOString()),
+      Number(sub.createdAt) || now
+    ];
     if (foundRow > 0) {
       sh.getRange(foundRow, 1, 1, rowVals.length).setValues([rowVals]);
     } else {
       sh.appendRow(rowVals);
     }
     SpreadsheetApp.flush();
-    var verifiedCaller = verifySessionToken_(actorRole);
-    var callerSession = verifiedCaller || {
-      username: String(sub.username || '').trim().toLowerCase(),
-      role: resolveActorRole_(actorRole)
-    };
     return {
       ok: true,
-      id: String(sub.id),
+      id: foundId,
+      correctCount: correctCount,
+      totalQuestions: totalQuestions,
+      score: score,
+      verifiedScore: verifiedScore,
       weeklyQuizSubmissions: filterQuizSubmissionsForSession_(
         readWeeklyQuizSubmissionsFromSheet_(ss),
-        callerSession
+        session
       )
     };
   } finally {
@@ -11386,16 +11811,44 @@ function mapBmkgConditionToFms_(desc, tempC, windKmh) {
   return { code: code, recommendation: rec, recommendationType: recType };
 }
 
-function getBmkgWeather(forceRefresh) {
+function getBmkgWeather(forceRefresh, sessionToken) {
   var cacheKey = 'FMS_BMKG_LIVE_CACHE_V1';
-  var cache = CacheService.getScriptCache();
-  if (!forceRefresh && cache) {
+  var lastFetchKey = 'FMS_BMKG_LAST_FETCH_MS_V1';
+  var cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) {}
+  var cachedPayload = null;
+  if (cache) {
     try {
       var cached = cache.get(cacheKey);
-      if (cached) {
-        return JSON.parse(cached);
-      }
+      if (cached) cachedPayload = JSON.parse(cached);
     } catch (e) {}
+  }
+  // Cuaca adalah data publik untuk halaman login: cache boleh dibaca tanpa login.
+  // Force-refresh ke API BMKG dibatasi: tanpa sesi tidak pernah memaksa fetch
+  // bila cache ada; sesi terverifikasi maks 1 fetch/5 menit, admin 1/menit.
+  var session = __currentRpcSession_ || (sessionToken ? verifySessionToken_(sessionToken) : null);
+  var isVerified = Boolean(session && session.username && session.role);
+  var isAdmin = Boolean(session && session.role === 'ADMIN');
+  var wantsForce = forceRefresh === true;
+  var nowMs = Date.now();
+  var lastFetchMs = 0;
+  if (cache) {
+    try { lastFetchMs = Number(cache.get(lastFetchKey) || '0') || 0; } catch (e) {}
+  }
+  var minFetchIntervalMs = isAdmin ? 60 * 1000 : isVerified ? 5 * 60 * 1000 : 10 * 60 * 1000;
+  if (cachedPayload && (!wantsForce || !isVerified || nowMs - lastFetchMs < minFetchIntervalMs)) {
+    return cachedPayload;
+  }
+  if (!cachedPayload && lastFetchMs && nowMs - lastFetchMs < (isVerified ? 60 * 1000 : 2 * 60 * 1000)) {
+    return {
+      ok: false,
+      live: false,
+      rateLimited: true,
+      error: 'Permintaan cuaca BMKG dibatasi sementara. Coba lagi beberapa menit.'
+    };
+  }
+  if (cache) {
+    try { cache.put(lastFetchKey, String(nowMs), 1800); } catch (e) {}
   }
 
   try {
@@ -11420,7 +11873,7 @@ function getBmkgWeather(forceRefresh) {
       throw new Error('Slot prakiraan BMKG kosong.');
     }
 
-    var nowMs = Date.now();
+    nowMs = Date.now();
     var best = slots[0];
     var bestDiff = Infinity;
     for (var i = 0; i < slots.length; i++) {
@@ -11460,6 +11913,7 @@ function getBmkgWeather(forceRefresh) {
       recommendation: mapped.recommendation,
       recommendationType: mapped.recommendationType,
       updatedAt: updatedLabel,
+      fetchedAtMs: nowMs,
       bmkgSlotTime: String(best.local_datetime || ''),
       source: 'BMKG Resmi — Kuningan Timur, Setiabudi (Live API)'
     };
@@ -11490,7 +11944,7 @@ function getBackupRootFolder_() {
 }
 
 function backupAllDatabasesToDrive(actorRole) {
-  var isAutomatedTrigger = isAutomatedBackgroundTrigger_();
+  var isAutomatedTrigger = enterVerifiedTriggerContext_(actorRole, 'backupAllDatabasesToDrive');
   var adminSession = null;
   if (!isAutomatedTrigger) {
     adminSession = assertAdminActorRole_(actorRole);
@@ -13100,7 +13554,10 @@ function generateWeeklyQuizQuestionsWithAi(weekNumber, team, count, actorRole) {
   };
 }
 
-function autoGenerateWeeklyQuizTrigger() {
+function autoGenerateWeeklyQuizTrigger(triggerEvent) {
+  if (!enterVerifiedTriggerContext_(triggerEvent, 'autoGenerateWeeklyQuizTrigger')) {
+    assertAdminActorRole_('');
+  }
   var now = new Date();
   var dayOfMonth = Number(Utilities.formatDate(now, APP_TIMEZONE_, 'd')) || 1;
   var weekNum = Math.min(4, Math.ceil(dayOfMonth / 7));

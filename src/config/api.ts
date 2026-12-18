@@ -1,6 +1,8 @@
 export const GAS_API_STORAGE_KEY = 'fms_mhkn_gas_api_url_v1';
 export const SESSION_TOKEN_STORAGE_KEY = 'fms_mhkn_session_token_v1';
 
+const GAS_WEB_APP_PATH_RE = /^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
+
 export function isValidGasWebAppUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
@@ -8,60 +10,108 @@ export function isValidGasWebAppUrl(raw: string): boolean {
     const parsed = new URL(trimmed);
     return (
       parsed.protocol === 'https:' &&
-      (parsed.hostname === 'script.google.com' ||
-        parsed.hostname === 'script.googleusercontent.com') &&
-      parsed.pathname.includes('/macros/')
+      parsed.hostname === 'script.google.com' &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.port &&
+      !parsed.search &&
+      !parsed.hash &&
+      GAS_WEB_APP_PATH_RE.test(parsed.pathname)
     );
   } catch {
     return false;
   }
 }
 
+function getOfficialGasApiUrl(): string {
+  const fromEnv = (import.meta.env.VITE_GAS_API_URL || '').trim();
+  return isValidGasWebAppUrl(fromEnv) ? fromEnv : '';
+}
+
+export function hasOfficialGasApiUrl(): boolean {
+  return Boolean(getOfficialGasApiUrl());
+}
+
+function removeStoredGasApiUrl(): void {
+  try {
+    if (localStorage.getItem(GAS_API_STORAGE_KEY) !== null) {
+      localStorage.removeItem(GAS_API_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function stripGasApiQueryParam(): void {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('gas_api')) return;
+    params.delete('gas_api');
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', nextUrl);
+  } catch {
+    // ignore history errors
+  }
+}
+
 /**
  * Resolves the configured Google Apps Script Web App URL.
  * Priority:
- *  1) Query string ?gas_api=https://script.google.com/macros/s/.../exec (auto-persisted to localStorage)
- *  2) Runtime override in localStorage
- *  3) Build-time Vite env variable VITE_GAS_API_URL
+ *  1) Build-time Vite env variable VITE_GAS_API_URL (official URL; any
+ *     localStorage/query override is removed or ignored)
+ *  2) Runtime override in localStorage (bootstrap only, when no valid env URL)
+ *  3) Query string ?gas_api=... (bootstrap only, when neither env nor a valid
+ *     saved URL exists)
  */
 export function getGasApiUrl(): string {
+  const officialUrl = getOfficialGasApiUrl();
+  if (officialUrl) {
+    removeStoredGasApiUrl();
+    stripGasApiQueryParam();
+    return officialUrl;
+  }
+
   let saved = '';
   try {
     saved = localStorage.getItem(GAS_API_STORAGE_KEY)?.trim() || '';
   } catch {
     // ignore storage errors
   }
-  const fromEnv = (import.meta.env.VITE_GAS_API_URL || '').trim();
+
+  if (isValidGasWebAppUrl(saved)) {
+    stripGasApiQueryParam();
+    return saved;
+  }
 
   try {
     const params = new URLSearchParams(window.location.search);
     const fromQuery = params.get('gas_api')?.trim() || '';
-    const allowOverride = !isValidGasWebAppUrl(saved) && !isValidGasWebAppUrl(fromEnv);
-    if (allowOverride && isValidGasWebAppUrl(fromQuery)) {
+    if (isValidGasWebAppUrl(fromQuery)) {
       localStorage.setItem(GAS_API_STORAGE_KEY, fromQuery);
-      params.delete('gas_api');
-      const nextSearch = params.toString();
-      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
-      window.history.replaceState({}, '', nextUrl);
+      stripGasApiQueryParam();
       return fromQuery;
     }
   } catch {
     // ignore storage/history errors
   }
 
-  if (isValidGasWebAppUrl(saved)) {
-    return saved;
-  }
-
-  if (isValidGasWebAppUrl(fromEnv)) {
-    return fromEnv;
-  }
-
+  stripGasApiQueryParam();
   return '';
 }
 
 export function setGasApiUrl(url: string): void {
   const cleaned = url.trim();
+  const officialUrl = getOfficialGasApiUrl();
+  if (officialUrl) {
+    removeStoredGasApiUrl();
+    if (!cleaned || cleaned === officialUrl) {
+      return;
+    }
+    throw new Error(
+      'URL backend resmi dari konfigurasi env sedang aktif. Override URL lokal diabaikan.'
+    );
+  }
   if (!cleaned) {
     localStorage.removeItem(GAS_API_STORAGE_KEY);
     return;

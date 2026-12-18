@@ -1,8 +1,13 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
-import { getGasApiUrl, setGasApiUrl, testGasApiHealth } from './config/api';
-import { callGas, installGasBridge } from './services/gasBridge';
+import {
+  getGasApiUrl,
+  hasOfficialGasApiUrl,
+  setGasApiUrl,
+  testGasApiHealth,
+} from './config/api';
+import { callGas, getStoredSessionToken, installGasBridge } from './services/gasBridge';
 import { OpsLauncher } from './modules/OpsLauncher';
 import type { BmkgWeather } from './types/fms';
 
@@ -51,10 +56,93 @@ async function fetchLiveBmkgWeather(force = false): Promise<BmkgWeather | null> 
   return task;
 }
 
-function renderApiSetupScreen(initialError?: string): void {
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function hasValidAdminSession(): boolean {
+  try {
+    if (!getStoredSessionToken()) return false;
+    const candidates = [
+      localStorage.getItem('laporanTim_session'),
+      localStorage.getItem('fms_mhkn_session_v1'),
+    ];
+    for (const raw of candidates) {
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw) as { username?: string; role?: string } | null;
+        const role = String(parsed?.role || '').trim().toLowerCase();
+        if (parsed?.username && (role === 'admin' || role === 'user')) {
+          return role === 'admin';
+        }
+      } catch {
+        // ignore non-JSON entries
+      }
+    }
+  } catch {
+    // treat unreadable session as not admin
+  }
+  return false;
+}
+
+function isNativeGasHost(): boolean {
+  return Boolean(
+    (window as unknown as { google?: { script?: { run?: unknown } } }).google?.script?.run
+  );
+}
+
+function canOpenApiSetup(): boolean {
+  // Initial bootstrap (no backend configured at all) still needs the setup
+  // screen; once a backend is configured, only a valid admin session may
+  // open it (including via ?setup=1).
+  return hasValidAdminSession() || (!getGasApiUrl() && !isNativeGasHost());
+}
+
+function renderApiSetupLockedScreen(initialError?: string): void {
   const root = document.getElementById('root');
   if (!root) return;
-  const currentUrl = getGasApiUrl();
+  root.style.padding = '0';
+  root.style.textAlign = 'left';
+  root.innerHTML = `
+    <div class="fms-setup-shell">
+      <div class="fms-setup-card">
+        <div class="fms-setup-brand">
+          <img src="./logo.png" alt="FMS MHKN" class="fms-setup-logo" />
+          <div>
+            <h1>FMS Mayapada Hospital Kuningan</h1>
+            <p>Konfigurasi Koneksi Backend Google Apps Script &amp; Google Drive</p>
+          </div>
+        </div>
+        <div id="gas-status-box" class="fms-setup-status error">
+          ${escapeHtml(
+            initialError ||
+              'Konfigurasi backend hanya dapat dibuka setelah login sebagai Admin.'
+          )}
+        </div>
+        <div class="fms-setup-actions">
+          <button id="gas-reload-btn" type="button" class="fms-btn-primary">Muat Ulang Aplikasi</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.getElementById('gas-reload-btn')?.addEventListener('click', () => {
+    window.location.reload();
+  });
+}
+
+function renderApiSetupScreen(initialError?: string): void {
+  if (!canOpenApiSetup()) {
+    renderApiSetupLockedScreen(initialError);
+    return;
+  }
+  const root = document.getElementById('root');
+  if (!root) return;
+  const officialUrlActive = hasOfficialGasApiUrl();
 
   root.style.padding = '0';
   root.style.textAlign = 'left';
@@ -83,12 +171,20 @@ function renderApiSetupScreen(initialError?: string): void {
           id="gas-url-input"
           class="fms-setup-input"
           type="url"
+          autocomplete="off"
+          spellcheck="false"
           placeholder="https://script.google.com/macros/s/AKfycb.../exec"
-          value="${currentUrl.replace(/"/g, '&quot;')}"
+          value=""
         />
 
         <div id="gas-status-box" class="fms-setup-status ${initialError ? 'error' : ''}">
-          ${initialError || 'Tip: Anda juga dapat menanam URL permanen lewat GitHub Repository Variable <code>VITE_GAS_API_URL</code>.'}
+          ${
+            initialError
+              ? escapeHtml(initialError)
+              : officialUrlActive
+                ? 'URL backend resmi dari konfigurasi env sedang aktif dan tidak ditampilkan. Override URL lokal diabaikan.'
+                : 'Tip: Anda juga dapat menanam URL permanen lewat GitHub Repository Variable <code>VITE_GAS_API_URL</code>. URL yang sudah tersimpan tidak ditampilkan.'
+          }
         </div>
 
         <div class="fms-setup-actions">
@@ -113,7 +209,10 @@ function renderApiSetupScreen(initialError?: string): void {
   testBtn?.addEventListener('click', async () => {
     const candidate = input?.value.trim() || '';
     if (!candidate) {
-      setStatus('Silakan tempel URL Web App Apps Script terlebih dahulu.', 'error');
+      setStatus(
+        'Silakan tempel URL Web App Apps Script terlebih dahulu. URL yang sudah tersimpan tidak ditampilkan.',
+        'error'
+      );
       return;
     }
     testBtn.disabled = true;
@@ -133,7 +232,16 @@ function renderApiSetupScreen(initialError?: string): void {
   saveBtn?.addEventListener('click', async () => {
     const candidate = input?.value.trim() || '';
     try {
-      setGasApiUrl(candidate);
+      if (!candidate) {
+        // The stored URL is intentionally not displayed; an empty input must
+        // not wipe the existing configuration.
+        if (!getGasApiUrl()) {
+          setStatus('Silakan tempel URL Web App Apps Script terlebih dahulu.', 'error');
+          return;
+        }
+      } else {
+        setGasApiUrl(candidate);
+      }
       saveBtn.disabled = true;
       setStatus('Menyimpan konfigurasi dan memuat aplikasi FMS MHKN...', 'ok');
       await bootLegacyApp();
@@ -366,11 +474,11 @@ async function start(): Promise<void> {
   registerServiceWorker();
   const forceSetup = new URLSearchParams(window.location.search).get('setup') === '1';
   const apiUrl = getGasApiUrl();
-  const isNativeGas = Boolean(
-    (window as unknown as { google?: { script?: { run?: unknown } } }).google?.script?.run
-  );
+  const isNativeGas = isNativeGasHost();
 
-  if (forceSetup || (!apiUrl && !isNativeGas)) {
+  // ?setup=1 alone never opens the configuration screen: it requires a valid
+  // admin session, except for first-time bootstrap with no backend configured.
+  if ((forceSetup && canOpenApiSetup()) || (!apiUrl && !isNativeGas)) {
     renderApiSetupScreen();
     return;
   }

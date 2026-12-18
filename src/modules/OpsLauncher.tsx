@@ -25,8 +25,6 @@ function readActiveSessionInfo(): ActiveSessionInfo {
   const empty: ActiveSessionInfo = { loggedIn: false, isAdmin: false, displayName: '' };
   try {
     const token = getStoredSessionToken();
-    const params = new URLSearchParams(window.location.search);
-    const opsParam = params.get('ops') === '1' || params.get('setup') === '1';
 
     let foundRole = '';
     let foundName = '';
@@ -59,7 +57,8 @@ function readActiveSessionInfo(): ActiveSessionInfo {
     const hasValidAccount = Boolean(foundRole && token);
     return {
       loggedIn: hasValidAccount,
-      isAdmin: (hasValidAccount && foundRole === 'admin') || opsParam,
+      // URL parameters (?ops=1 / ?setup=1) never grant admin access.
+      isAdmin: hasValidAccount && foundRole === 'admin',
       displayName: hasValidAccount ? foundName : '',
     };
   } catch {
@@ -109,7 +108,10 @@ function readFailedQueue(): FailedQueueItem[] {
 export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
   const [open, setOpen] = useState<boolean>(() => {
     try {
-      return new URLSearchParams(window.location.search).get('ops') === '1';
+      return (
+        new URLSearchParams(window.location.search).get('ops') === '1' &&
+        readActiveSessionInfo().isAdmin
+      );
     } catch {
       return false;
     }
@@ -133,9 +135,22 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
   });
   const visible = sessionInfo.isAdmin;
 
+  const openAdminOps = () => {
+    const next = readActiveSessionInfo();
+    setSessionInfo(next);
+    if (next.isAdmin) {
+      setOpen(true);
+    } else {
+      setOpen(false);
+    }
+  };
+
   useEffect(() => {
     const syncVisibility = () => {
       const next = readActiveSessionInfo();
+      if (!next.isAdmin) {
+        setOpen(false);
+      }
       setSessionInfo((prev) => {
         if (prev.loggedIn && !next.loggedIn) {
           try {
@@ -168,7 +183,12 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'm') {
         e.preventDefault();
-        setSessionInfo((prev) => ({ ...prev, isAdmin: true }));
+        const next = readActiveSessionInfo();
+        setSessionInfo(next);
+        if (!next.isAdmin) {
+          setOpen(false);
+          return;
+        }
         setOpen((prev) => !prev);
       }
     };
@@ -409,7 +429,7 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
           <AiAgentWidget
             isAdmin={visible}
             userName={sessionInfo.displayName}
-            onOpenAdminOps={() => setOpen(true)}
+            onOpenAdminOps={openAdminOps}
           />
         </Suspense>
       )}
@@ -419,13 +439,13 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
           id="fms-ops-fab"
           type="button"
           title="Panel Admin: Asisten AI Gemini, Telegram Bot, Backup 5 DB & Sistem (Ctrl+Shift+M)"
-          onClick={() => setOpen(true)}
+          onClick={openAdminOps}
         >
           Admin Ops
         </button>
       )}
 
-      {open && (
+      {open && visible && (
         <Suspense
           fallback={
             <div className="fms-ops-backdrop">
