@@ -43,7 +43,7 @@ export function setStoredSessionToken(token: string): void {
 }
 
 function isWriteRpc(fn: string): boolean {
-  return /^(save|delete|update|import|upload|create|add|remove|migrate|backup|archive)/i.test(fn);
+  return /^(save|delete|update|import|upload|create|add|remove|migrate|backup|archive|copyArchive|purgeArchived)/i.test(fn);
 }
 
 /**
@@ -69,7 +69,7 @@ export async function callGas<T = unknown>(fn: string, ...args: unknown[]): Prom
     }
   }
 
-  const timeoutMs = /batch|backup|archive|migrate|upload/i.test(fn) ? 90000 : 45000;
+  const timeoutMs = /batch|backup|archive|copyArchive|purgeArchived|migrate|upload/i.test(fn) ? 90000 : 45000;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : 0;
 

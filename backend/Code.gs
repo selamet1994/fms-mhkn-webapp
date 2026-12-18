@@ -6619,6 +6619,11 @@ function getRpcAllowlist_() {
     getSystemOpsStatus: getSystemOpsStatus,
     backupAllDatabasesToDrive: backupAllDatabasesToDrive,
     archiveOldOperationalRows: archiveOldOperationalRows,
+    listArchiveYears: listArchiveYears,
+    getArchiveData: getArchiveData,
+    previewArchiveOldRows: previewArchiveOldRows,
+    copyArchiveOldRowsVerified: copyArchiveOldRowsVerified,
+    purgeArchivedActiveRows: purgeArchivedActiveRows,
     setupWeeklyBackupTrigger: setupWeeklyBackupTrigger,
     removeWeeklyBackupTrigger: removeWeeklyBackupTrigger,
     pushBmsTelemetry: pushBmsTelemetry,
@@ -6990,7 +6995,7 @@ function onOpen() {
       .addSeparator()
       .addItem('Backup 5 Database ke Google Drive Sekarang', 'backupAllDatabasesToDrive')
       .addItem('Aktifkan Backup Mingguan Otomatis (Minggu 02:00 WIB)', 'setupWeeklyBackupTrigger')
-      .addItem('Arsipkan Data Operasional (> 365 Hari)', 'archiveOldOperationalRows')
+      .addItem('Salin + Verifikasi Arsip Data Lama (tanpa hapus aktif)', 'archiveOldOperationalRows')
       .addToUi();
   } catch (e) {}
 }
@@ -12111,99 +12116,449 @@ function getOrCreateArchiveSpreadsheet_(yearLabel) {
   return created;
 }
 
-function archiveSheetRowsOlderThan_(sourceSheet, sheetName, dateColIdx, cutoffYmd) {
-  if (!sourceSheet || sourceSheet.getLastRow() <= 1) return { archived: 0, archiveUrl: '' };
-  var data = sourceSheet.getDataRange().getValues();
-  var headers = data[0];
-  var keepRows = [headers];
-  var byYear = {};
-  var archivedCount = 0;
+// ============================================================================
+// ARSIP TAHUNAN FMS MHKN
+// Prinsip aman:
+// 1) Salin + verifikasi dulu. TIDAK menghapus database aktif.
+// 2) Buka arsip dari web = read-only untuk semua peran, termasuk Admin.
+//    Tidak ada RPC edit/hapus data arsip.
+// 3) Hapus baris aktif = fungsi terpisah, wajib backup <24 jam,
+//    frasa konfirmasi persis, dan semua kunci terbukti ada di arsip.
+// 4) Arsip dapat dijalankan per tahun yang sudah selesai (mis. Desember
+//    diarsipkan setelah Januari stabil), tidak harus menunggu 365 hari.
+// ============================================================================
 
-  for (var i = 1; i < data.length; i++) {
-    var dKey = normalizeDateKey_(data[i][dateColIdx]);
-    if (dKey && dKey < cutoffYmd) {
-      var yr = dKey.slice(0, 4);
-      if (!byYear[yr]) byYear[yr] = [];
-      byYear[yr].push(data[i]);
-      archivedCount++;
-    } else {
-      keepRows.push(data[i]);
-    }
-  }
-  if (archivedCount === 0) return { archived: 0, archiveUrl: '' };
+var ARCHIVE_MODULES_ = [
+  { key: 'laporan', label: 'Laporan Harian', sheetName: SHEET_REPORTS, dateCol: 4, idCol: 0 },
+  { key: 'ceklis', label: 'Ceklis Harian', sheetName: SHEET_DAILY_CHECKLIST, dateCol: 3, idCol: 0 },
+  { key: 'kwh', label: 'Listrik KWH', sheetName: SHEET_KWH, dateCol: 1, idCol: 0 },
+  { key: 'kpi', label: 'KPI Downtime Selesai', sheetName: SHEET_KPI_DOWNTIME_LOGS, dateCol: 3, idCol: 0, closedOnly: true },
+  { key: 'tiket', label: 'Tiket Portal Selesai', sheetName: SHEET_TIKET_PORTAL, dateCol: 1, idCol: 0, closedOnly: true },
+  { key: 'ppm-hvac', label: 'PPM HVAC (unit)', sheetName: SHEET_PPM_HVAC_UNITS, yearCol: 0, idCol: 3, compositeId: true },
+  { key: 'ppm-mep', label: 'PPM MEP (unit)', sheetName: SHEET_PPM_MEP_UNITS, yearCol: 0, idCol: 3, compositeId: true },
+  { key: 'ppm-panel', label: 'PPM PANEL (unit)', sheetName: SHEET_PPM_PANEL_UNITS, yearCol: 0, idCol: 3, compositeId: true },
+  { key: 'ppm-sipil', label: 'PPM SIPIL (unit)', sheetName: SHEET_PPM_SIPIL_UNITS, yearCol: 0, idCol: 3, compositeId: true }
+];
 
-  var lastUrl = '';
-  var years = Object.keys(byYear);
-  for (var y = 0; y < years.length; y++) {
-    var yrKey = years[y];
-    var archiveSs = getOrCreateArchiveSpreadsheet_(yrKey);
-    lastUrl = archiveSs.getUrl();
-    var targetSheet = archiveSs.getSheetByName(sheetName);
-    if (!targetSheet) {
-      targetSheet = insertSheetCleanlyIntoTarget_(archiveSs, sheetName);
-      targetSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-      targetSheet.setFrozenRows(1);
-    }
-    var rowsToWrite = byYear[yrKey];
-    var existingIds = {};
-    if (targetSheet.getLastRow() > 1) {
-      var existCol = targetSheet.getRange(2, 1, targetSheet.getLastRow() - 1, 1).getValues();
-      for (var ei = 0; ei < existCol.length; ei++) {
-        var ek = stripLeadingQuote_(existCol[ei][0]);
-        if (ek) existingIds[ek] = true;
-      }
-      rowsToWrite = rowsToWrite.filter(function (row) {
-        var rid = stripLeadingQuote_(row[0]);
-        return !rid || !existingIds[rid];
-      });
-    }
-    if (rowsToWrite.length > 0) {
-      targetSheet.getRange(targetSheet.getLastRow() + 1, 1, rowsToWrite.length, headers.length).setValues(rowsToWrite);
-    }
+function archiveModuleByKey_(key) {
+  for (var i = 0; i < ARCHIVE_MODULES_.length; i++) {
+    if (ARCHIVE_MODULES_[i].key === String(key || '')) return ARCHIVE_MODULES_[i];
   }
-
-  sourceSheet.getRange(1, 1, keepRows.length, headers.length).setValues(keepRows);
-  if (data.length > keepRows.length) {
-    sourceSheet.getRange(keepRows.length + 1, 1, data.length - keepRows.length, headers.length).clearContent();
-  }
-  return { archived: archivedCount, archiveUrl: lastUrl };
+  throw new Error('Modul arsip tidak dikenal: ' + key);
 }
 
-function archiveOldOperationalRows(daysToKeep, actorRole) {
+function archiveRowKey_(mod, row) {
+  var id = stripLeadingQuote_(row[mod.idCol]);
+  if (!id) return '';
+  // PPM: Id unit bisa berulang antar bulan/tahun -> kunci komposit.
+  if (mod.compositeId) return String(row[0]) + '|' + String(row[1]) + '|' + id;
+  return id;
+}
+
+function archiveRowYear_(mod, row) {
+  if (mod.yearCol !== undefined && mod.yearCol !== null) {
+    var y = Number(row[mod.yearCol]);
+    return y >= 2000 && y <= 2100 ? String(y) : '';
+  }
+  var dKey = normalizeDateKey_(row[mod.dateCol]);
+  return dKey ? dKey.slice(0, 4) : '';
+}
+
+function archiveRowClosed_(mod, row) {
+  if (!mod.closedOnly) return true;
+  if (mod.key === 'kpi') {
+    // KPI_DOWNTIME_HEADERS_: status kolom 11, jamSelesai kolom 9.
+    var status = String(row[11] || '').trim().toLowerCase();
+    return status !== 'berlangsung' && Boolean(String(row[9] || '').trim());
+  }
+  if (mod.key === 'tiket') {
+    // TIKET_PORTAL_HEADERS_: Status_Portal kolom 2, Status_Internal_FMS kolom 15.
+    var portal = String(row[2] || '').trim().toLowerCase();
+    var internal = String(row[15] || '').trim().toLowerCase();
+    return portal === 'completed' || internal === 'selesai';
+  }
+  return true;
+}
+
+function archiveRowEligible_(mod, row, options) {
+  var yr = archiveRowYear_(mod, row);
+  if (!yr || !archiveRowClosed_(mod, row)) return false;
+  if (options.year) {
+    // Hanya tahun yang sudah selesai; tahun berjalan tidak diarsipkan.
+    return yr === options.year && Number(yr) < options.currentYear;
+  }
+  if (mod.compositeId) return Number(yr) < options.currentYear;
+  var dKey = normalizeDateKey_(row[mod.dateCol]);
+  return Boolean(dKey && dKey < options.cutoffYmd);
+}
+
+function normalizeArchiveOptions_(input) {
+  var currentYear = currentWibYear_();
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    var year = String(input.year || '').trim();
+    if (year && !/^\d{4}$/.test(year)) throw new Error('Tahun arsip tidak valid.');
+    if (year && Number(year) >= currentYear) {
+      throw new Error('Tahun ' + year + ' belum selesai. Arsip tahunan hanya untuk tahun sebelum ' + currentYear + '.');
+    }
+    return {
+      year: year,
+      module: String(input.module || '').trim(),
+      daysKept: Math.max(90, Number(input.daysToKeep) || 365),
+      cutoffYmd: Utilities.formatDate(
+        new Date(Date.now() - Math.max(90, Number(input.daysToKeep) || 365) * 86400000),
+        APP_TIMEZONE_, 'yyyy-MM-dd'
+      ),
+      currentYear: currentYear
+    };
+  }
+  var days = Math.max(90, Number(input) || 365);
+  return {
+    year: '',
+    module: '',
+    daysKept: days,
+    cutoffYmd: Utilities.formatDate(new Date(Date.now() - days * 86400000), APP_TIMEZONE_, 'yyyy-MM-dd'),
+    currentYear: currentYear
+  };
+}
+
+// Cari folder/file arsip TANPA membuat baru (baca tidak boleh mengubah Drive).
+function findArchiveSpreadsheet_(yearLabel) {
+  var folders = DriveApp.getRootFolder().getFoldersByName(ARCHIVE_DRIVE_ROOT_NAME);
+  while (folders.hasNext()) {
+    var folder = folders.next();
+    if (folder.isTrashed()) continue;
+    var files = folder.getFilesByName('Arsip_FMS_MHKN_' + yearLabel);
+    while (files.hasNext()) {
+      var f = files.next();
+      if (!f.isTrashed() && f.getMimeType() === MimeType.GOOGLE_SHEETS) {
+        return SpreadsheetApp.openById(f.getId());
+      }
+    }
+  }
+  return null;
+}
+
+function listArchiveYears(actorRole) {
+  assertAdminActorRole_(actorRole);
+  var seen = {};
+  var folders = DriveApp.getRootFolder().getFoldersByName(ARCHIVE_DRIVE_ROOT_NAME);
+  while (folders.hasNext()) {
+    var folder = folders.next();
+    if (folder.isTrashed()) continue;
+    var files = folder.getFiles();
+    while (files.hasNext()) {
+      var file = files.next();
+      if (file.isTrashed()) continue;
+      var m = file.getName().match(/^Arsip_FMS_MHKN_(\d{4})$/);
+      if (m) seen[m[1]] = true;
+    }
+  }
+  var years = Object.keys(seen).sort().reverse();
+  return {
+    ok: true,
+    readOnly: true,
+    years: years,
+    currentYear: currentWibYear_(),
+    modules: ARCHIVE_MODULES_.map(function (m) { return { key: m.key, label: m.label }; })
+  };
+}
+
+// Baca arsip: read-only, terpaginasi, pencarian teks sederhana.
+function getArchiveData(payload, actorRole) {
+  assertAdminActorRole_(actorRole);
+  var p = payload || {};
+  var year = String(p.year || '');
+  if (!/^\d{4}$/.test(year)) throw new Error('Tahun arsip tidak valid.');
+  var mod = archiveModuleByKey_(p.module);
+  var limit = Math.min(500, Math.max(1, Number(p.limit) || 200));
+  var offset = Math.max(0, Number(p.offset) || 0);
+  var query = String(p.search || '').trim().toLowerCase();
+  var empty = {
+    ok: true, readOnly: true, year: year, module: mod.key, label: mod.label,
+    headers: [], rows: [], total: 0, offset: offset, limit: limit
+  };
+
+  var ss = findArchiveSpreadsheet_(year);
+  if (!ss) return empty;
+  var sheet = ss.getSheetByName(mod.sheetName);
+  if (!sheet || sheet.getLastRow() <= 1) return empty;
+  var data = sheet.getDataRange().getValues();
+  var headers = data[0].map(function (h) { return String(h || ''); });
+  var matched = [];
+  for (var i = 1; i < data.length; i++) {
+    if (archiveRowYear_(mod, data[i]) !== year) continue;
+    if (query && data[i].join(' ').toLowerCase().indexOf(query) === -1) continue;
+    matched.push(data[i].map(function (c) {
+      return c instanceof Date ? Utilities.formatDate(c, APP_TIMEZONE_, 'yyyy-MM-dd HH:mm') : c;
+    }));
+  }
+  return {
+    ok: true,
+    readOnly: true,
+    year: year,
+    module: mod.key,
+    label: mod.label,
+    headers: headers,
+    rows: matched.slice(offset, offset + limit),
+    total: matched.length,
+    offset: offset,
+    limit: limit
+  };
+}
+
+function collectArchiveCandidates_(options) {
+  var ss = getSpreadsheet_();
+  var modules = options.module ? [archiveModuleByKey_(options.module)] : ARCHIVE_MODULES_;
+  var out = [];
+  modules.forEach(function (mod) {
+    var sheet = ss.getSheetByName(mod.sheetName);
+    if (!sheet || sheet.getLastRow() <= 1) return;
+    var data = sheet.getDataRange().getValues();
+    var rows = [];
+    for (var i = 1; i < data.length; i++) {
+      if (archiveRowEligible_(mod, data[i], options)) {
+        rows.push({
+          rowIndex: i + 1,
+          key: archiveRowKey_(mod, data[i]),
+          year: archiveRowYear_(mod, data[i]),
+          values: data[i]
+        });
+      }
+    }
+    if (rows.length) out.push({ mod: mod, headers: data[0], rows: rows });
+  });
+  return out;
+}
+
+function previewArchiveOldRows(input, actorRole) {
+  assertAdminActorRole_(actorRole);
+  var options = normalizeArchiveOptions_(input);
+  var groups = collectArchiveCandidates_(options);
+  var summary = groups.map(function (g) {
+    var byYear = {};
+    var noKey = 0;
+    g.rows.forEach(function (r) {
+      byYear[r.year] = (byYear[r.year] || 0) + 1;
+      if (!r.key) noKey++;
+    });
+    return { module: g.mod.key, label: g.mod.label, total: g.rows.length, byYear: byYear, noKey: noKey };
+  });
+  return {
+    ok: true,
+    year: options.year || '',
+    cutoffDate: options.year ? (Number(options.year) + 1) + '-01-01' : options.cutoffYmd,
+    daysKept: options.daysKept,
+    summary: summary,
+    totalCandidates: summary.reduce(function (a, s) { return a + s.total; }, 0),
+    note: 'Pratinjau saja. Tidak ada data disalin atau dihapus.'
+  };
+}
+
+function archiveRowFingerprint_(row, width) {
+  var cells = [];
+  for (var i = 0; i < width; i++) {
+    var v = row[i];
+    cells.push(v instanceof Date ? Utilities.formatDate(v, APP_TIMEZONE_, "yyyy-MM-dd'T'HH:mm:ss") : String(v === undefined || v === null ? '' : v));
+  }
+  return JSON.stringify(cells);
+}
+
+function assertArchiveHeaders_(target, headers, mod, year) {
+  if (target.getLastRow() === 0) {
+    target.getRange(1, 1, 1, headers.length).setValues([headers]);
+    target.setFrozenRows(1);
+    return;
+  }
+  var existing = target.getRange(1, 1, 1, Math.max(headers.length, target.getLastColumn())).getValues()[0]
+    .map(function (h) { return String(h || '').trim(); });
+  while (existing.length && !existing[existing.length - 1]) existing.pop();
+  var expected = headers.map(function (h) { return String(h || '').trim(); });
+  while (expected.length && !expected[expected.length - 1]) expected.pop();
+  if (JSON.stringify(existing) !== JSON.stringify(expected)) {
+    throw new Error(
+      'Header arsip ' + mod.label + ' ' + year + ' tidak sama dengan database aktif. ' +
+      'Salin dibatalkan agar kolom tidak tertukar; database aktif tidak diubah.'
+    );
+  }
+}
+
+// Salin + verifikasi. Database aktif TIDAK diubah sama sekali.
+function copyArchiveOldRowsVerified(input, actorRole) {
   var adminSession = assertAdminActorRole_(actorRole);
-  var safeDays = Math.max(90, Number(daysToKeep) || 365);
+  var options = normalizeArchiveOptions_(input);
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
     setupSheets_();
-    var ss = getSpreadsheet_();
-    var cutoffDate = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
-    var cutoffYmd = Utilities.formatDate(cutoffDate, APP_TIMEZONE_, 'yyyy-MM-dd');
+    var groups = collectArchiveCandidates_(options);
+    var results = [];
+    groups.forEach(function (g) {
+      var byYear = {};
+      g.rows.forEach(function (r) { (byYear[r.year] = byYear[r.year] || []).push(r); });
+      Object.keys(byYear).sort().forEach(function (yr) {
+        var archiveSs = getOrCreateArchiveSpreadsheet_(yr);
+        var target = archiveSs.getSheetByName(g.mod.sheetName);
+        if (!target) target = insertSheetCleanlyIntoTarget_(archiveSs, g.mod.sheetName);
+        assertArchiveHeaders_(target, g.headers, g.mod, yr);
 
-    var repRes = archiveSheetRowsOlderThan_(ss.getSheetByName(SHEET_REPORTS), SHEET_REPORTS, 4, cutoffYmd);
-    var chkRes = archiveSheetRowsOlderThan_(ss.getSheetByName(SHEET_DAILY_CHECKLIST), SHEET_DAILY_CHECKLIST, 3, cutoffYmd);
-    SpreadsheetApp.flush();
-
-    var totalArchived = repRes.archived + chkRes.archived;
-    appendAuditLog_({
-      actorUsername: adminSession.username,
-      actorName: adminSession.username,
-      actorRole: 'admin',
-      module: 'SISTEM',
-      action: 'ARCHIVE_OPERATIONAL',
-      targetId: cutoffYmd,
-      summary: 'Mengarsipkan ' + totalArchived + ' baris (Reports: ' + repRes.archived + ', Ceklis: ' + chkRes.archived + ') sebelum ' + cutoffYmd
+        var existing = {};
+        if (target.getLastRow() > 1) {
+          target.getDataRange().getValues().slice(1).forEach(function (row) {
+            var k = archiveRowKey_(g.mod, row);
+            if (k) existing[k] = archiveRowFingerprint_(row, g.headers.length);
+          });
+        }
+        var seen = {};
+        var skippedDuplicate = 0;
+        var skippedNoKey = 0;
+        var toWrite = [];
+        byYear[yr].forEach(function (r) {
+          if (!r.key) { skippedNoKey++; return; }
+          var fingerprint = archiveRowFingerprint_(r.values, g.headers.length);
+          var prior = existing[r.key] || seen[r.key];
+          if (prior) {
+            if (prior !== fingerprint) {
+              throw new Error(
+                'Kunci ' + r.key + ' pada ' + g.mod.label + ' ' + yr +
+                ' sudah ada dengan isi berbeda. Salin dibatalkan agar data tidak tertukar; database aktif tidak diubah.'
+              );
+            }
+            skippedDuplicate++;
+            return;
+          }
+          seen[r.key] = fingerprint;
+          toWrite.push(r);
+        });
+        if (toWrite.length) {
+          target.getRange(target.getLastRow() + 1, 1, toWrite.length, g.headers.length)
+            .setValues(toWrite.map(function (r) {
+              var values = r.values.slice(0, g.headers.length);
+              while (values.length < g.headers.length) values.push('');
+              return values;
+            }));
+        }
+        SpreadsheetApp.flush();
+        // Verifikasi baca ulang: semua kunci kandidat harus ada di arsip.
+        var verify = {};
+        if (target.getLastRow() > 1) {
+          target.getDataRange().getValues().slice(1).forEach(function (row) {
+            var k = archiveRowKey_(g.mod, row);
+            if (k) verify[k] = true;
+          });
+        }
+        var missing = byYear[yr].filter(function (r) { return r.key && !verify[r.key]; }).length;
+        if (missing > 0) {
+          throw new Error('Verifikasi arsip gagal: ' + missing + ' baris ' + g.mod.label + ' ' + yr + ' belum terbaca di arsip. Database aktif tidak diubah.');
+        }
+        results.push({
+          module: g.mod.key, label: g.mod.label, year: yr,
+          candidates: byYear[yr].length, copied: toWrite.length,
+          skippedDuplicate: skippedDuplicate, skippedNoKey: skippedNoKey,
+          verified: true, archiveUrl: archiveSs.getUrl()
+        });
+      });
     });
-
+    var scopeLabel = options.year ? 'tahun ' + options.year : 'sebelum ' + options.cutoffYmd;
+    appendAuditLog_({
+      actorUsername: adminSession.username, actorName: adminSession.username, actorRole: 'admin',
+      module: 'SISTEM', action: 'ARCHIVE_COPY_VERIFIED', targetId: options.year || options.cutoffYmd,
+      summary: 'Salin+verifikasi arsip ' + scopeLabel + ': ' + JSON.stringify(results.map(function (r) {
+        return r.module + '/' + r.year + '=' + r.copied + ' baru,' + r.skippedDuplicate + ' duplikat,' + r.skippedNoKey + ' tanpa kunci';
+      }))
+    });
     return {
       ok: true,
-      cutoffDate: cutoffYmd,
-      daysKept: safeDays,
-      reportsArchived: repRes.archived,
-      checklistsArchived: chkRes.archived,
-      totalArchived: totalArchived,
-      archiveUrl: repRes.archiveUrl || chkRes.archiveUrl || ''
+      year: options.year || '',
+      cutoffDate: options.year ? (Number(options.year) + 1) + '-01-01' : options.cutoffYmd,
+      daysKept: options.daysKept,
+      results: results,
+      totalCopied: results.reduce(function (a, r) { return a + r.copied; }, 0),
+      activeDatabaseChanged: false,
+      note: 'Salin + verifikasi selesai. Database aktif belum dihapus; penghapusan perlu konfirmasi terpisah.'
     };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Kompatibilitas tombol/RPC lama: sekarang copy-only, tidak lagi memindahkan
+// atau menghapus baris aktif.
+function archiveOldOperationalRows(daysToKeep, actorRole) {
+  var res = copyArchiveOldRowsVerified(daysToKeep, actorRole);
+  var reports = 0;
+  var checklists = 0;
+  var archiveUrl = '';
+  res.results.forEach(function (r) {
+    if (r.module === 'laporan') reports += r.copied;
+    if (r.module === 'ceklis') checklists += r.copied;
+    if (!archiveUrl && r.archiveUrl) archiveUrl = r.archiveUrl;
+  });
+  return {
+    ok: true,
+    cutoffDate: res.cutoffDate,
+    daysKept: res.daysKept,
+    reportsArchived: reports,
+    checklistsArchived: checklists,
+    totalArchived: res.totalCopied,
+    archiveUrl: archiveUrl,
+    results: res.results,
+    activeDatabaseChanged: false,
+    note: res.note
+  };
+}
+
+// Hapus baris aktif yang SUDAH terbukti ada di arsip. Terpisah & bergerbang.
+function purgeArchivedActiveRows(payload, actorRole) {
+  var adminSession = assertAdminActorRole_(actorRole);
+  var p = payload || {};
+  var year = String(p.year || '');
+  if (!/^\d{4}$/.test(year)) throw new Error('Tahun arsip tidak valid.');
+  if (Number(year) >= currentWibYear_()) throw new Error('Tahun berjalan tidak boleh dihapus dari database aktif.');
+  if (String(p.confirmation || '') !== 'HAPUS AKTIF ' + year) {
+    throw new Error('Konfirmasi tidak cocok. Ketik persis: HAPUS AKTIF ' + year);
+  }
+  var lastBackupAt = PropertiesService.getScriptProperties().getProperty('FMS_LAST_BACKUP_AT') || '';
+  var backupAgeMs = Date.now() - new Date(lastBackupAt).getTime();
+  if (!lastBackupAt || !(backupAgeMs >= 0 && backupAgeMs <= 24 * 3600000)) {
+    throw new Error('Backup database <24 jam belum terbukti. Jalankan Backup 5 DB dulu.');
+  }
+  var mod = archiveModuleByKey_(p.module);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var archiveSs = findArchiveSpreadsheet_(year);
+    if (!archiveSs) throw new Error('File arsip tahun ' + year + ' tidak ditemukan.');
+    var archiveSheet = archiveSs.getSheetByName(mod.sheetName);
+    if (!archiveSheet || archiveSheet.getLastRow() <= 1) throw new Error('Arsip ' + mod.label + ' ' + year + ' kosong.');
+    var archived = {};
+    archiveSheet.getDataRange().getValues().slice(1).forEach(function (row) {
+      var k = archiveRowKey_(mod, row);
+      if (k) archived[k] = row;
+    });
+    var sheet = getSpreadsheet_().getSheetByName(mod.sheetName);
+    if (!sheet || sheet.getLastRow() <= 1) return { ok: true, module: mod.key, year: year, deleted: 0 };
+    var data = sheet.getDataRange().getValues();
+    var options = { year: year, module: mod.key, currentYear: currentWibYear_() };
+    var toDelete = [];
+    for (var i = 1; i < data.length; i++) {
+      if (!archiveRowEligible_(mod, data[i], options)) continue;
+      var key = archiveRowKey_(mod, data[i]);
+      if (!key || !archived[key]) {
+        throw new Error('Baris aktif ' + mod.label + ' dengan kunci ' + (key || '(kosong)') + ' belum terbukti ada di arsip. Penghapusan dibatalkan, tidak ada baris dihapus.');
+      }
+      if (archiveRowFingerprint_(archived[key], data[0].length) !== archiveRowFingerprint_(data[i], data[0].length)) {
+        throw new Error('Isi baris aktif ' + mod.label + ' kunci ' + key + ' berbeda dari arsip. Penghapusan dibatalkan, tidak ada baris dihapus.');
+      }
+      toDelete.push(i + 1);
+    }
+    toDelete.sort(function (a, b) { return b - a; }).forEach(function (rowIndex) { sheet.deleteRow(rowIndex); });
+    SpreadsheetApp.flush();
+    appendAuditLog_({
+      actorUsername: adminSession.username, actorName: adminSession.username, actorRole: 'admin',
+      module: 'SISTEM', action: 'ARCHIVE_PURGE_ACTIVE', targetId: mod.key + '/' + year,
+      summary: 'Menghapus ' + toDelete.length + ' baris aktif ' + mod.label + ' tahun ' + year + ' setelah verifikasi arsip + backup <24 jam'
+    });
+    return { ok: true, module: mod.key, year: year, deleted: toDelete.length };
   } finally {
     lock.releaseLock();
   }

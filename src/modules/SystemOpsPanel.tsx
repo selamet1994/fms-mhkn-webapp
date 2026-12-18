@@ -2,10 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { getGasApiUrl, setGasApiUrl, testGasApiHealth } from '../config/api';
 import { callGas } from '../services/gasBridge';
 import { BmsBridgeConfigCard } from './BmsBridgeConfigCard';
+import { ArchivePanel } from './ArchivePanel';
 import type {
   AiAgentConfig,
   AiAgentTestResult,
-  ArchiveOperationalResult,
   BackupDatabaseResult,
   BmkgWeather,
   DailyEmailConfig,
@@ -165,29 +165,6 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
       await loadStatus();
     } catch (err) {
       setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Gagal mengubah trigger PPM Tahunan.' });
-    } finally {
-      setBusyAction('');
-    }
-  };
-
-  const handleArchiveOldRows = async () => {
-    const ok = window.confirm(
-      'Arsipkan baris Laporan Harian & Ceklis Harian yang lebih tua dari 365 hari ke Spreadsheet Arsip_FMS_MHKN di Google Drive?\n\nData TIDAK dihapus, melainkan dipindahkan rapi ke file Arsip tahunan.'
-    );
-    if (!ok) return;
-    setBusyAction('archive');
-    setNotice({ kind: 'info', text: 'Mengarsipkan baris operasional > 365 hari ke Google Drive...' });
-    try {
-      const res = await callGas<ArchiveOperationalResult>('archiveOldOperationalRows', 365);
-      setNotice({
-        kind: 'ok',
-        text:
-          res.totalArchived > 0
-            ? `Berhasil mengarsipkan ${res.totalArchived} baris (Laporan: ${res.reportsArchived}, Ceklis: ${res.checklistsArchived}) sebelum ${res.cutoffDate}.`
-            : `Tidak ada data operasional yang lebih tua dari ${res.cutoffDate}. Database sudah ramping.`,
-      });
-    } catch (err) {
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Arsip gagal.' });
     } finally {
       setBusyAction('');
     }
@@ -1042,19 +1019,15 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
             type="button"
             className="fms-btn-secondary"
             disabled={Boolean(busyAction)}
-            onClick={handleArchiveOldRows}
-          >
-            {busyAction === 'archive' ? 'Mengarsipkan...' : 'Arsipkan Data > 365 Hari'}
-          </button>
-          <button
-            type="button"
-            className="fms-btn-secondary"
-            disabled={Boolean(busyAction)}
             onClick={handleRefreshBmkg}
           >
             {busyAction === 'bmkg' ? 'Mengambil...' : 'Refresh BMKG Live'}
           </button>
         </div>
+
+        <div className="fms-ops-divider" />
+
+        <ArchivePanel />
 
         <div className="fms-ops-divider" />
 
