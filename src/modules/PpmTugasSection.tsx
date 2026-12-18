@@ -111,6 +111,8 @@ function fmtTanggal(s: string): string {
   return d.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+export const PPM_OFFICIAL_START = '2027-01-01';
+
 export function derivePpmStatus(
   statusPreventive: string,
   tanggalSchedule: string,
@@ -119,7 +121,9 @@ export function derivePpmStatus(
 ): PpmStatus {
   const sp = statusPreventive.trim().toLowerCase();
   if (sp === 'selesai' || sp === 'done' || sp === 'completed' || tanggalRealisasi) return 'Selesai';
-  if (tanggalSchedule && tanggalSchedule < today) return 'Terlambat';
+  // PPM resmi mulai 1 Januari 2027: jadwal sebelum itu masa persiapan,
+  // tidak dihitung terlambat/kepatuhan resmi.
+  if (tanggalSchedule && tanggalSchedule >= PPM_OFFICIAL_START && tanggalSchedule < today) return 'Terlambat';
   if (sp === 'dikerjakan' || sp === 'proses' || sp === 'in progress') return 'Dikerjakan';
   return 'Belum';
 }
@@ -438,6 +442,18 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
           </button>
         </div>
       </div>
+      {today < PPM_OFFICIAL_START && (
+        <div
+          role="note"
+          style={{
+            background: 'rgba(245,158,11,0.14)', border: '1px solid rgba(245,158,11,0.55)',
+            color: '#92400e', borderRadius: 10, padding: '8px 12px', fontSize: 12.5, fontWeight: 700,
+          }}
+        >
+          PPM resmi mulai 1 Januari 2027 — Desember 2026 masa persiapan (pembagian jadwal tetap boleh,
+          belum dihitung terlambat/kepatuhan resmi).
+        </div>
+      )}
       <small>
         {fmtTanggal(weekStartYmd)} s.d. {fmtTanggal(weekEndYmd)} · Belum {counts.Belum} · Dikerjakan {counts.Dikerjakan} ·
         Selesai {counts.Selesai} · <span style={{ color: '#b91c1c', fontWeight: 700 }}>Terlambat {counts.Terlambat}</span>

@@ -21,7 +21,6 @@ interface AssetQrModalProps {
   portalTickets?: Array<Record<string, unknown>>;
   onClose: () => void;
   onNavigate: (view: string) => void;
-  onOpenBms: () => void;
 }
 
 function str(v: unknown): string {
@@ -81,7 +80,6 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
   portalTickets,
   onClose,
   onNavigate,
-  onOpenBms,
 }) => {
   const assets = useMemo(() => normalizeAssets(fmsAssets, biomedisAssets), [fmsAssets, biomedisAssets]);
   const [query, setQuery] = useState('');
@@ -366,7 +364,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
             <h2>▦ Cetak Stiker QR Aset FMS</h2>
             <p>
               Tempel di fisik peralatan · Scan lewat tombol “Scan QR Aset” atau kamera HP untuk membuka riwayat,
-              tiket, dan status BMS peralatan tersebut.
+              dan tiket peralatan tersebut.
             </p>
           </div>
           <button type="button" className="fms-ops-close" onClick={onClose} aria-label="Tutup">
@@ -535,16 +533,6 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
                       }}
                     >
                       Buka Data Aset
-                    </button>
-                    <button
-                      type="button"
-                      className="fms-btn-secondary"
-                      onClick={() => {
-                        onClose();
-                        onOpenBms();
-                      }}
-                    >
-                      ● Status Live BMS
                     </button>
                   </div>
 

@@ -1,8 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-const BmsLiveModal = React.lazy(() =>
-  import('./BmsLiveModal').then((m) => ({ default: m.BmsLiveModal }))
-);
 const EnergyToolsModal = React.lazy(() =>
   import('./EnergyToolsModal').then((m) => ({ default: m.EnergyToolsModal }))
 );
@@ -117,14 +114,8 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
 }) => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const [bmsOpen, setBmsOpen] = useState(false);
   const [energyToolsOpen, setEnergyToolsOpen] = useState(false);
-  const [bmsEverOpened, setBmsEverOpened] = useState(false);
   const [energyEverOpened, setEnergyEverOpened] = useState(false);
-
-  useEffect(() => {
-    if (bmsOpen) setBmsEverOpened(true);
-  }, [bmsOpen]);
 
   useEffect(() => {
     if (energyToolsOpen) setEnergyEverOpened(true);
@@ -619,24 +610,6 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
             </button>
             <button
               type="button"
-              onClick={() => setBmsOpen(true)}
-              title="Pantau Live BMS EcoStruxure — Semua Sistem (Read-Only)"
-              style={{
-                border: '1px solid rgba(14,165,233,0.5)',
-                background: 'rgba(12,74,110,0.88)',
-                color: '#e0f2fe',
-                borderRadius: 999,
-                padding: '5px 11px',
-                fontSize: 11.5,
-                fontWeight: 700,
-                cursor: 'pointer',
-                backdropFilter: 'blur(8px)',
-              }}
-            >
-              ● Live BMS
-            </button>
-            <button
-              type="button"
               onClick={() => setEnergyToolsOpen(true)}
               title="Kalkulator IKE Gedung (SNI / Permen ESDM 13/2012 & PP 33/2023), ROI PLTS Atap & Emisi Karbon PROPER"
               style={{
@@ -1025,13 +998,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         portalTickets={snap.portalTickets}
         onClose={() => setAssetQrOpen(false)}
         onNavigate={navigateToView}
-            onOpenBms={() => setBmsOpen(true)}
           />
-        </React.Suspense>
-      )}
-      {(bmsOpen || bmsEverOpened) && (
-        <React.Suspense fallback={null}>
-          <BmsLiveModal open={bmsOpen} loggedIn={loggedIn} onClose={() => setBmsOpen(false)} />
         </React.Suspense>
       )}
       {(energyToolsOpen || energyEverOpened) && (

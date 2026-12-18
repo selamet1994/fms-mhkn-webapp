@@ -9,6 +9,7 @@ import {
 } from './config/api';
 import { callGas, getStoredSessionToken, installGasBridge } from './services/gasBridge';
 import { OpsLauncher } from './modules/OpsLauncher';
+import { PasswordPolicyGate } from './modules/PasswordPolicyGate';
 import type { BmkgWeather } from './types/fms';
 
 interface FmsWindow extends Window {
@@ -257,7 +258,14 @@ function mountOpsOverlay(): void {
   const host = document.createElement('div');
   host.id = 'fms-ops-root';
   document.body.appendChild(host);
-  createRoot(host).render(React.createElement(OpsLauncher, { onRefreshBmkg: fetchLiveBmkgWeather }));
+  createRoot(host).render(
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(OpsLauncher, { onRefreshBmkg: fetchLiveBmkgWeather }),
+      React.createElement(PasswordPolicyGate)
+    )
+  );
 }
 
 async function hydrateBootstrapGlobals(): Promise<void> {

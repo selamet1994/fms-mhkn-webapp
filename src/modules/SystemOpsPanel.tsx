@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getGasApiUrl, setGasApiUrl, testGasApiHealth } from '../config/api';
 import { callGas } from '../services/gasBridge';
-import { BmsBridgeConfigCard } from './BmsBridgeConfigCard';
 import { ArchivePanel } from './ArchivePanel';
 import type {
   AiAgentConfig,
@@ -1028,10 +1027,6 @@ const SystemOpsPanel: React.FC<SystemOpsPanelProps> = ({ onClose, onRefreshBmkg 
         <div className="fms-ops-divider" />
 
         <ArchivePanel />
-
-        <div className="fms-ops-divider" />
-
-        <BmsBridgeConfigCard />
 
         <div className="fms-ops-divider" />
 

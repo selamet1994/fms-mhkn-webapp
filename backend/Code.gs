@@ -50,12 +50,20 @@ function enterVerifiedTriggerContext_(eventArg, handlerName) {
   // mewarisi konteks trigger yang sudah terverifikasi pada eksekusi yang sama.
   return __verifiedTriggerContext_ === true;
 }
-const SHEETS_SETUP_CACHE_KEY_ = 'FMS_SHEETS_VERIFIED_V11_VENDOR_BA';
+const SHEETS_SETUP_CACHE_KEY_ = 'FMS_SHEETS_VERIFIED_V12_BMS_PASSWORD_PPM';
 var __sheetsSetupDone_ = false;
 const ACCESS_DENIED_ERR_ = 'Akses Ditolak: Hanya Admin yang dapat mengubah atau menghapus data ini.';
 const EXPORT_ADMIN_ONLY_ERR_ = 'Akses Ditolak: Fitur download, ekspor Excel, dan cetak hanya tersedia untuk akun Admin.';
 const GUEST_DENIED_ERR_ = 'Akses Ditolak: Akun Tamu hanya dapat melihat data (tidak dapat menambah, mengedit, atau menghapus).';
-const USER_HEADERS_ = ['id', 'nama', 'nik', 'username', 'pin', 'role', 'jabatan', 'status', 'updatedAt', 'tim', 'avatar'];
+const USER_HEADERS_ = ['id', 'nama', 'nik', 'username', 'pin', 'role', 'jabatan', 'status', 'updatedAt', 'tim', 'avatar', 'passwordChangedAt', 'mustChangePassword', 'passwordPolicyVersion', 'sessionVersion'];
+// Paket 18 Des 2026: BMS dimatikan (data historis/token/snapshot TIDAK dihapus),
+// semua user wajib ganti password (maks 365 hari), PPM resmi mulai 1 Jan 2027.
+const BMS_ENABLED_ = false;
+const PASSWORD_POLICY_VERSION_ = '2026-12-18';
+const PASSWORD_MAX_AGE_DAYS_ = 365;
+const PASSWORD_WARN_DAYS_ = 30;
+const PASSWORD_MIN_LENGTH_ = 8;
+const PPM_OFFICIAL_START_ = '2027-01-01';
 const DEFAULT_HISTORY_WINDOW_DAYS_ = 30;
 const SHEET_REPORTS = 'Reports';
 const SHEET_USERS = 'Users';
@@ -1068,7 +1076,7 @@ function timingSafeEqualServer_(a, b) {
   return diff === 0;
 }
 
-function issueSessionToken_(username, role) {
+function issueSessionToken_(username, role, sessionVersion) {
   var knownRole = normalizeKnownUserRole_(role);
   if (!knownRole) {
     throw new Error('Role akun tidak dikenal. Hubungi Kepala Unit FMS.');
@@ -1076,6 +1084,7 @@ function issueSessionToken_(username, role) {
   var payloadObj = {
     u: String(username || '').trim().toLowerCase(),
     r: knownRole.toUpperCase(),
+    sv: Number(sessionVersion) || 0,
     exp: Date.now() + SESSION_TTL_MS_
   };
   var payloadB64 = Utilities.base64EncodeWebSafe(JSON.stringify(payloadObj)).replace(/=+$/, '');
@@ -1083,18 +1092,72 @@ function issueSessionToken_(username, role) {
   return 'v1.' + payloadB64 + '.' + bytesToHexServer_(sigBytes);
 }
 
+function passwordPolicyEnforced_() {
+  try {
+    return PropertiesService.getScriptProperties().getProperty('FMS_PASSWORD_POLICY_ENFORCED') !== '0';
+  } catch (e) { return true; }
+}
+function sessionVersionFromRow_(row, isNewSchema) {
+  if (!isNewSchema || !row) return 0;
+  var v = Number(row[14]);
+  return isFinite(v) && v > 0 ? Math.floor(v) : 0;
+}
+function passwordStatusFromRow_(row, isNewSchema, role) {
+  var enforced = passwordPolicyEnforced_();
+  var roleNorm = String(role || '').trim().toLowerCase();
+  // Akun Tamu bersama dikecualikan (tidak bisa ganti password sendiri);
+  // keputusan menonaktifkan/mengganti akun Tamu ada di Kepala Unit FMS.
+  var exempt = !enforced || roleNorm === 'tamu';
+  var changedRaw = isNewSchema && row ? String(row[11] || '').trim() : '';
+  var changedMs = changedRaw ? Date.parse(changedRaw) : NaN;
+  var mustFlag = isNewSchema && row ? String(row[12] || '').trim() : '';
+  var dayMs = 86400000;
+  var expiresMs = isFinite(changedMs) ? changedMs + PASSWORD_MAX_AGE_DAYS_ * dayMs : null;
+  var nowMs = Date.now();
+  var expired = expiresMs !== null && nowMs >= expiresMs;
+  var mustChange = !exempt && (mustFlag === '1' || mustFlag.toLowerCase() === 'true' || !isFinite(changedMs) || expired);
+  var daysRemaining = expiresMs === null ? null : Math.ceil((expiresMs - nowMs) / dayMs);
+  return {
+    mustChange: mustChange,
+    restricted: mustChange,
+    expired: expired,
+    expiresAt: expiresMs === null ? '' : new Date(expiresMs).toISOString(),
+    daysRemaining: daysRemaining,
+    warning: !mustChange && daysRemaining !== null && daysRemaining <= PASSWORD_WARN_DAYS_,
+    maxAgeDays: PASSWORD_MAX_AGE_DAYS_,
+    policyVersion: PASSWORD_POLICY_VERSION_
+  };
+}
+function writePasswordPolicyCols_(sheet, rowIndex1Based, values) {
+  // values: [passwordChangedAt, mustChangePassword, passwordPolicyVersion, sessionVersion]
+  ensureSheetHeaders_(sheet, USER_HEADERS_);
+  sheet.getRange(rowIndex1Based, 12, 1, 4).setValues([values]);
+}
+function findUserRowIndex_(sheet, username) {
+  var data = sheet.getDataRange().getValues();
+  var isNewSchema = data.length > 0 && String(data[0][0] || '').trim().toLowerCase() === 'id';
+  var usernameCol = isNewSchema ? 3 : 0;
+  var target = String(username || '').trim().toLowerCase();
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][usernameCol] || '').trim().toLowerCase() === target) {
+      return { index: i, row: data[i], isNewSchema: isNewSchema };
+    }
+  }
+  return { index: -1, row: null, isNewSchema: isNewSchema };
+}
+
 function invalidateUserAuthCache_(username) {
   try {
     var norm = String(username || '').trim().toLowerCase();
     if (!norm) return;
-    CacheService.getScriptCache().remove('fms_usr_auth_v2_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48));
+    CacheService.getScriptCache().remove('fms_usr_auth_v3_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48));
   } catch (e) {}
 }
 
 function getLiveUserAuthState_(username) {
   var norm = String(username || '').trim().toLowerCase();
-  if (!norm) return { ok: false, role: '' };
-  var cacheKey = 'fms_usr_auth_v2_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48);
+  if (!norm) return { ok: false, role: '', sessionVersion: 0, passwordStatus: null };
+  var cacheKey = 'fms_usr_auth_v3_' + norm.replace(/[^a-z0-9_.-]/g, '').slice(0, 48);
   var cache = null;
   try {
     cache = CacheService.getScriptCache();
@@ -1112,19 +1175,24 @@ function getLiveUserAuthState_(username) {
     if (!uSheet || uSheet.getLastRow() <= 1) {
       // Fail-closed: Users hilang/kosong tidak boleh menghidupkan sesi lama.
       // Tidak di-cache agar pemulihan data langsung berlaku pada cek berikutnya.
-      return { ok: false, role: '' };
+      return { ok: false, role: '', sessionVersion: 0, passwordStatus: null };
     }
     var rows = uSheet.getDataRange().getValues();
     var isNewSchema = rows.length > 0 && String(rows[0][0] || '').trim().toLowerCase() === 'id';
     var uCol = isNewSchema ? 3 : 0;
     var rCol = isNewSchema ? 5 : 2;
-    var state = { ok: false, role: '' };
+    var state = { ok: false, role: '', sessionVersion: 0, passwordStatus: null };
     for (var i = 1; i < rows.length; i++) {
       if (String(rows[i][uCol] || '').trim().toLowerCase() === norm) {
         var st = isNewSchema ? normalizeUserStatus_(rows[i][7]) : 'Aktif';
         var knownRole = normalizeKnownUserRole_(rows[i][rCol]);
         if (st !== 'Nonaktif' && knownRole) {
-          state = { ok: true, role: knownRole.toUpperCase() };
+          state = {
+            ok: true,
+            role: knownRole.toUpperCase(),
+            sessionVersion: sessionVersionFromRow_(rows[i], isNewSchema),
+            passwordStatus: passwordStatusFromRow_(rows[i], isNewSchema, knownRole)
+          };
         }
         break;
       }
@@ -1137,7 +1205,7 @@ function getLiveUserAuthState_(username) {
     // Fail-closed saat Users tidak terbaca; tidak di-cache agar gangguan
     // sesaat tidak mengunci user lebih lama dari gangguan itu sendiri.
     try { Logger.log('[FMS] Cek status user gagal (sesi ditolak): ' + (err && err.message ? err.message : err)); } catch (le) {}
-    return { ok: false, role: '' };
+    return { ok: false, role: '', sessionVersion: 0, passwordStatus: null };
   }
 }
 
@@ -1162,9 +1230,14 @@ function verifySessionToken_(token) {
     // Role sesi selalu dari data Users terkini; token lama tidak jadi cadangan
     // bila user terhapus/nonaktif/role-nya tidak dikenal.
     if (!liveState.ok || !liveState.role) return null;
+    // Sesi perangkat lain gugur setelah password diganti/direset (sessionVersion naik).
+    if ((Number(parsed.sv) || 0) !== (Number(liveState.sessionVersion) || 0)) return null;
     return {
       username: normUser,
-      role: liveState.role
+      role: liveState.role,
+      sessionVersion: Number(liveState.sessionVersion) || 0,
+      passwordStatus: liveState.passwordStatus || null,
+      restricted: Boolean(liveState.passwordStatus && liveState.passwordStatus.restricted)
     };
   } catch (e) {
     return null;
@@ -1405,9 +1478,9 @@ function setupSheets_(force) {
     uSheet = ss.insertSheet(SHEET_USERS);
     var seedNow = new Date().toISOString();
     uSheet.appendRow(USER_HEADERS_);
-    uSheet.appendRow(['usr-admin-selamet', 'Selamet Efendi', '2408001', 'selamet', hashPasswordServer_('selamet', Utilities.getUuid()), 'admin', 'Kepala Unit FMS', 'Aktif', seedNow, 'HVAC', '']);
-    uSheet.appendRow(['usr-tech-hilman', 'Hilman Sholeh', '2408002', 'hilman', hashPasswordServer_('hilman', Utilities.getUuid()), 'user', 'Teknisi Elektrikal', 'Aktif', seedNow, 'ELECTRIKAL', '']);
-    uSheet.appendRow(['usr-tech-arief', 'Arief Suryanto', '2408003', 'arief', hashPasswordServer_('arief', Utilities.getUuid()), 'user', 'Teknisi Shift', 'Aktif', seedNow, 'SHIFT', '']);
+    uSheet.appendRow(['usr-admin-selamet', 'Selamet Efendi', '2408001', 'selamet', hashPasswordServer_('selamet', Utilities.getUuid()), 'admin', 'Kepala Unit FMS', 'Aktif', seedNow, 'HVAC', '', '', '1', PASSWORD_POLICY_VERSION_, 0]);
+    uSheet.appendRow(['usr-tech-hilman', 'Hilman Sholeh', '2408002', 'hilman', hashPasswordServer_('hilman', Utilities.getUuid()), 'user', 'Teknisi Elektrikal', 'Aktif', seedNow, 'ELECTRIKAL', '', '', '1', PASSWORD_POLICY_VERSION_, 0]);
+    uSheet.appendRow(['usr-tech-arief', 'Arief Suryanto', '2408003', 'arief', hashPasswordServer_('arief', Utilities.getUuid()), 'user', 'Teknisi Shift', 'Aktif', seedNow, 'SHIFT', '', '', '1', PASSWORD_POLICY_VERSION_, 0]);
   } else {
     var existingUHeader = uSheet.getRange(1, 1, 1, Math.max(1, uSheet.getLastColumn())).getValues()[0];
     if (String(existingUHeader[0] || '').trim().toLowerCase() === 'id') {
@@ -3045,8 +3118,11 @@ function updateOwnProfile(profileObj, actorRole) {
         throw new Error('Akun Anda berstatus Nonaktif. Hubungi Kepala Unit FMS.');
       }
       var isPreHashed = requestedNewPass.indexOf('sha256:') === 0 && requestedNewPass.length === 71;
-      if (!isPreHashed && requestedNewPass.length < 5) {
-        throw new Error('Password baru minimal 5 karakter!');
+      if (!isPreHashed && requestedNewPass.length < PASSWORD_MIN_LENGTH_) {
+        throw new Error('Password baru minimal ' + PASSWORD_MIN_LENGTH_ + ' karakter!');
+      }
+      if (!isPreHashed && requestedNewPass.toLowerCase() === String(existing[usernameCol] || targetUsername).trim().toLowerCase()) {
+        throw new Error('Password baru tidak boleh sama dengan username!');
       }
       var currentPassword = profileObj && profileObj.currentPassword !== undefined
         ? String(profileObj.currentPassword).trim()
@@ -3059,6 +3135,11 @@ function updateOwnProfile(profileObj, actorRole) {
       if (!currentMatches) {
         throw new Error('Password lama salah!');
       }
+      if (!isPreHashed && requestedNewPass === currentPassword) {
+        throw new Error('Password baru tidak boleh sama dengan password lama!');
+      }
+    } else if (session.restricted) {
+      throw new Error('Anda wajib mengganti password terlebih dahulu sebelum mengakses data FMS.');
     }
 
     var safeUserObj = {
@@ -3079,6 +3160,23 @@ function updateOwnProfile(profileObj, actorRole) {
       updatedAt: nowWibIso_()
     };
     upsertUserRow_(sheet, safeUserObj);
+    var newSessionToken = '';
+    var newPasswordStatus = passwordStatusFromRow_(existing, isNewSchema, existingRole);
+    if (requestedNewPass) {
+      var foundAfter = findUserRowIndex_(sheet, safeUserObj.username);
+      var nextSessionVersion = sessionVersionFromRow_(existing, isNewSchema) + 1;
+      if (foundAfter.index >= 0) {
+        writePasswordPolicyCols_(sheet, foundAfter.index + 1,
+          [new Date().toISOString(), '0', PASSWORD_POLICY_VERSION_, nextSessionVersion]);
+      }
+      newSessionToken = issueSessionToken_(safeUserObj.username, existingRole, nextSessionVersion);
+      newPasswordStatus = {
+        mustChange: false, restricted: false, expired: false,
+        expiresAt: new Date(Date.now() + PASSWORD_MAX_AGE_DAYS_ * 86400000).toISOString(),
+        daysRemaining: PASSWORD_MAX_AGE_DAYS_, warning: false,
+        maxAgeDays: PASSWORD_MAX_AGE_DAYS_, policyVersion: PASSWORD_POLICY_VERSION_
+      };
+    }
     SpreadsheetApp.flush();
     invalidateUserAuthCache_(safeUserObj.username);
     appendAuditLog_({
@@ -3101,6 +3199,8 @@ function updateOwnProfile(profileObj, actorRole) {
     }
     return {
       ok: true,
+      sessionToken: newSessionToken || undefined,
+      passwordStatus: newPasswordStatus,
       user: matchedUpdated || {
         id: safeUserObj.id,
         username: safeUserObj.username,
@@ -3233,7 +3333,11 @@ function migrateLegacyUsersSheet_(uSheet) {
       status,
       nowIso,
       tim,
-      avatar
+      avatar,
+      '',
+      '1',
+      PASSWORD_POLICY_VERSION_,
+      0
     ]);
   }
   uSheet.clearContents();
@@ -3263,6 +3367,16 @@ function saveUser(userObj, actorRole) {
     const ss = getSpreadsheet_();
     const sheet = ss.getSheetByName(SHEET_USERS);
     upsertUserRow_(sheet, safeUserInput);
+    var adminSetPassword = String(safeUserInput.pin || safeUserInput.password || '').trim();
+    if (adminSetPassword) {
+      // Password dari Admin = sementara: user wajib mengganti pada login berikutnya,
+      // sesi perangkat lain gugur. Admin tidak pernah melihat password/hash user.
+      var foundSaved = findUserRowIndex_(sheet, safeUserInput.username);
+      if (foundSaved.index >= 0) {
+        writePasswordPolicyCols_(sheet, foundSaved.index + 1,
+          ['', '1', PASSWORD_POLICY_VERSION_, sessionVersionFromRow_(foundSaved.row, foundSaved.isNewSchema) + 1]);
+      }
+    }
     SpreadsheetApp.flush();
     invalidateUserAuthCache_(safeUserInput.username);
     appendAuditLog_({
@@ -6507,6 +6621,9 @@ function getRpcAllowlist_() {
       return {
         ok: true,
         version: BACKEND_API_VERSION_,
+        bmsEnabled: BMS_ENABLED_,
+        ppmOfficialStart: PPM_OFFICIAL_START_,
+        passwordStatus: __currentRpcSession_ ? (__currentRpcSession_.passwordStatus || null) : null,
         builtinQuiz: isAdminSession ? BUILTIN_WEEKLY_QUESTION_TUPLES_ : publicBuiltinQuizTuples_()
       };
     },
@@ -6764,6 +6881,18 @@ function handleRpcPost_(payload) {
     });
   }
   __currentRpcSession_ = verified;
+  // Sesi terbatas (wajib ganti password): hanya ganti password + bootstrap/health.
+  if (verified && verified.restricted &&
+      ['updateOwnProfile', 'authenticateUser', 'healthCheck', 'getBootstrapConfig', 'getBmkgWeather'].indexOf(fnName) === -1) {
+    __currentRpcSession_ = null;
+    __isHttpCall_ = false;
+    return jsonResponse_({
+      ok: false,
+      passwordChangeRequired: true,
+      passwordStatus: verified.passwordStatus || null,
+      error: 'Anda wajib mengganti password terlebih dahulu sebelum mengakses data FMS.'
+    });
+  }
   try {
     // Otomatis teruskan sessionToken ke endpoint baca jika argumen token belum dikirim
     if (fnName === 'getCoreData' || fnName === 'getAllData') {
@@ -6827,6 +6956,10 @@ function doPost(e) {
       return jsonResponse_({ ok: false, authError: true, error: 'Sesi login tidak valid atau kedaluwarsa. Wajib menyertakan sessionToken valid.' });
     }
     __currentRpcSession_ = verifiedSession;
+    if (verifiedSession.restricted) {
+      __currentRpcSession_ = null;
+      return jsonResponse_({ ok: false, passwordChangeRequired: true, passwordStatus: verifiedSession.passwordStatus || null, error: 'Anda wajib mengganti password terlebih dahulu sebelum mengakses data FMS.' });
+    }
     var userRole = verifiedSession.role;
     var userName = verifiedSession.username;
     var isAdmin = userRole === 'ADMIN';
@@ -7825,9 +7958,9 @@ function authenticateUser(username, plainPassword) {
       if (sheet.getLastRow() === 0) {
         sheet.appendRow(USER_HEADERS_);
       }
-      sheet.appendRow(['usr-admin-selamet', 'Selamet Efendi', '2408001', 'selamet', hashPasswordServer_('selamet', Utilities.getUuid()), 'admin', 'Kepala Unit FMS', 'Aktif', seedNow, 'HVAC', '']);
-      sheet.appendRow(['usr-tech-hilman', 'Hilman Sholeh', '2408002', 'hilman', hashPasswordServer_('hilman', Utilities.getUuid()), 'user', 'Teknisi Elektrikal', 'Aktif', seedNow, 'ELECTRIKAL', '']);
-      sheet.appendRow(['usr-tech-arief', 'Arief Suryanto', '2408003', 'arief', hashPasswordServer_('arief', Utilities.getUuid()), 'user', 'Teknisi Shift', 'Aktif', seedNow, 'SHIFT', '']);
+      sheet.appendRow(['usr-admin-selamet', 'Selamet Efendi', '2408001', 'selamet', hashPasswordServer_('selamet', Utilities.getUuid()), 'admin', 'Kepala Unit FMS', 'Aktif', seedNow, 'HVAC', '', '', '1', PASSWORD_POLICY_VERSION_, 0]);
+      sheet.appendRow(['usr-tech-hilman', 'Hilman Sholeh', '2408002', 'hilman', hashPasswordServer_('hilman', Utilities.getUuid()), 'user', 'Teknisi Elektrikal', 'Aktif', seedNow, 'ELECTRIKAL', '', '', '1', PASSWORD_POLICY_VERSION_, 0]);
+      sheet.appendRow(['usr-tech-arief', 'Arief Suryanto', '2408003', 'arief', hashPasswordServer_('arief', Utilities.getUuid()), 'user', 'Teknisi Shift', 'Aktif', seedNow, 'SHIFT', '', '', '1', PASSWORD_POLICY_VERSION_, 0]);
       SpreadsheetApp.flush();
     }
     var data = sheet.getDataRange().getValues();
@@ -7889,10 +8022,14 @@ function authenticateUser(username, plainPassword) {
         summary: 'Login berhasil ke FMS MHKN (' + uRole + ')'
       });
 
-      var signedToken = issueSessionToken_(rowUser, uRole);
+      var pwStatus = passwordStatusFromRow_(data[i], isNewSchema, uRole);
+      var signedToken = issueSessionToken_(rowUser, uRole, sessionVersionFromRow_(data[i], isNewSchema));
       return {
         ok: true,
         sessionToken: signedToken,
+        passwordStatus: pwStatus,
+        bmsEnabled: BMS_ENABLED_,
+        ppmOfficialStart: PPM_OFFICIAL_START_,
         user: {
           id: isNewSchema ? String(data[i][0] || '') : 'usr-' + rowUser,
           username: rowUser,
@@ -12580,6 +12717,8 @@ function getSystemOpsStatus(actorRole) {
     version: BACKEND_API_VERSION_,
     splitDb: ENABLE_FIVE_SPREADSHEET_SPLIT,
     requireLoginForRead: REQUIRE_LOGIN_FOR_READ,
+    bmsEnabled: BMS_ENABLED_,
+    ppmOfficialStart: PPM_OFFICIAL_START_,
     sensitiveDocPrivateMode: SENSITIVE_DOC_PRIVATE_MODE,
     geminiOcrConfigured: Boolean(props.getProperty('GEMINI_API_KEY')),
     aiAgent: readAiAgentConfig_(false),
@@ -12929,7 +13068,7 @@ function buildFmsAiContext_(question, monthOverride) {
   var wantBiomedis = isOverview || matchesAnyKeyword_(q, ['bio', 'medis', 'alat', 'kalibrasi', 'expired', 'repair', 'perbaikan', 'uji fungsi', 'mutasi', 'ventilator', 'usg', 'ekg', 'c-arm', 'monitor']);
   var wantSpo = matchesAnyKeyword_(q, ['spo', 'sop', 'prosedur', 'dokumen', 'panduan', 'aturan', 'instruksi']);
   var wantFmsAssets = isOverview || matchesAnyKeyword_(q, ['aset', 'asset', 'peralatan', 'unit', 'mesin', 'merk', 'serial', 'spesifikasi', 'spec', 'supplier', 'vendor', 'tahun beli', 'tahun pembelian', 'chiller', 'ahu', 'fcu', 'pompa', 'genset', 'panel', 'ups', 'lift', 'boiler', 'heat pump', 'hydrant', 'trafo', 'cooling tower']);
-  var wantBms = isOverview || matchesAnyKeyword_(q, ['bms', 'ecostruxure', 'ebo', 'live', 'sensor', 'suhu', 'tekanan', 'fire alarm', 'chiller', 'lift', 'elevator', 'pm2200', 'beban', 'kw', 'alarm']);
+  var wantBms = BMS_ENABLED_ && (isOverview || matchesAnyKeyword_(q, ['bms', 'ecostruxure', 'ebo', 'live', 'sensor', 'suhu', 'tekanan', 'fire alarm', 'chiller', 'lift', 'elevator', 'pm2200', 'beban', 'kw', 'alarm']));
   var wantTraining = matchesAnyKeyword_(q, ['training', 'pelatihan', 'materi', 'manual book', 'modul', 'narasumber', 'trainer', 'peserta', 'kaizen', 'sertifikat']);
   var wantTm = matchesAnyKeyword_(q, ['tm', 'technical meeting', 'rapat', 'meeting', 'icra', 'k3', 'kesepakatan', 'tindak lanjut']);
   var wantVendorBa = matchesAnyKeyword_(q, ['berita acara', 'bast', 'bapp', 'vendor', 'kontraktor', 'kontrak', 'spk', 'pihak ke-3', 'pihak ketiga', 'ba ']);
@@ -12951,7 +13090,7 @@ function buildFmsAiContext_(question, monthOverride) {
     wantInventory = true;
     wantFmsAssets = true;
     wantEqHistory = true;
-    wantBms = true;
+    wantBms = BMS_ENABLED_;
   }
 
   var qTerms = q.replace(/[^a-z0-9\s-]/g, ' ').split(/\s+/).filter(function (w) {
@@ -14021,7 +14160,13 @@ function readBmsSnapshotFromDrive_() {
   }
 }
 
+function assertBmsEnabled_() {
+  if (!BMS_ENABLED_) {
+    throw new Error('BMS_DISABLED: Integrasi Live BMS sudah dimatikan. Data historis BMS tetap tersimpan dan tidak dihapus.');
+  }
+}
 function getBmsBridgeConfig(actorRole) {
+  assertBmsEnabled_();
   assertAdminActorRole_(actorRole);
   var props = PropertiesService.getScriptProperties();
   var token = String(props.getProperty(BMS_BRIDGE_TOKEN_PROP_) || '').trim();
@@ -14045,6 +14190,7 @@ function getBmsBridgeConfig(actorRole) {
 }
 
 function saveBmsBridgeConfig(cfg, actorRole) {
+  assertBmsEnabled_();
   assertAdminActorRole_(actorRole);
   var props = PropertiesService.getScriptProperties();
   var obj = cfg && typeof cfg === 'object' ? cfg : {};
@@ -14076,6 +14222,7 @@ function saveBmsBridgeConfig(cfg, actorRole) {
 }
 
 function pushBmsTelemetry(payload) {
+  assertBmsEnabled_();
   var obj = payload && typeof payload === 'object' ? payload : {};
   var props = PropertiesService.getScriptProperties();
   var expectedToken = String(props.getProperty(BMS_BRIDGE_TOKEN_PROP_) || '').trim();
@@ -14189,6 +14336,7 @@ function pushBmsTelemetry(payload) {
 }
 
 function getBmsTelemetry() {
+  assertBmsEnabled_();
   var session = resolveReadSession_();
   if (!session && !(!__isHttpCall_ && isScriptOwnerInteractiveRun_())) {
     throw new Error('Akses Ditolak: Silakan login terlebih dahulu untuk melihat data BMS.');

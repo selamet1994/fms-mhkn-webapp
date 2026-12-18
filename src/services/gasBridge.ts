@@ -5,6 +5,43 @@ interface RpcResponse<T = unknown> {
   result?: T;
   error?: string;
   authError?: boolean;
+  passwordChangeRequired?: boolean;
+  passwordStatus?: unknown;
+}
+
+export interface PasswordStatus {
+  mustChange: boolean;
+  restricted: boolean;
+  expired: boolean;
+  expiresAt: string;
+  daysRemaining: number | null;
+  warning: boolean;
+  maxAgeDays: number;
+  policyVersion: string;
+}
+
+export const PASSWORD_STATUS_STORAGE_KEY = 'fms_password_status_v1';
+
+export function storePasswordStatus(status: unknown): void {
+  try {
+    if (status && typeof status === 'object') {
+      localStorage.setItem(PASSWORD_STATUS_STORAGE_KEY, JSON.stringify(status));
+    } else {
+      localStorage.removeItem(PASSWORD_STATUS_STORAGE_KEY);
+    }
+    window.dispatchEvent(new CustomEvent('fms:password-status', { detail: status || null }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getStoredPasswordStatus(): PasswordStatus | null {
+  try {
+    const raw = localStorage.getItem(PASSWORD_STATUS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as PasswordStatus) : null;
+  } catch {
+    return null;
+  }
 }
 
 type SuccessCallback = (result: unknown, userObject?: unknown) => void;
@@ -106,6 +143,10 @@ export async function callGas<T = unknown>(fn: string, ...args: unknown[]): Prom
       }
 
       if (!parsed || parsed.ok !== true) {
+        if (parsed?.passwordChangeRequired) {
+          // Sesi terbatas: token TIDAK dihapus, gerbang ganti password ditampilkan.
+          storePasswordStatus(parsed.passwordStatus || { mustChange: true, restricted: true });
+        }
         if (parsed?.authError) {
           // Only clear stored token if THIS request actually sent a token AND it still matches
           // the currently stored token (prevents a stale pre-login call from wiping a fresh login token).
@@ -125,9 +166,18 @@ export async function callGas<T = unknown>(fn: string, ...args: unknown[]): Prom
         throw new Error(parsed?.error || `Panggilan server ${fn} gagal.`);
       }
 
-      // Capture fresh HMAC sessionToken upon login
+      // Capture password policy status (login, bootstrap sesi lama, ganti password)
       if (
-        fn === 'authenticateUser' &&
+        parsed.result &&
+        typeof parsed.result === 'object' &&
+        'passwordStatus' in parsed.result
+      ) {
+        storePasswordStatus((parsed.result as { passwordStatus?: unknown }).passwordStatus);
+      }
+
+      // Capture fresh HMAC sessionToken upon login / password change
+      if (
+        (fn === 'authenticateUser' || fn === 'updateOwnProfile') &&
         parsed.result &&
         typeof parsed.result === 'object' &&
         'sessionToken' in parsed.result
