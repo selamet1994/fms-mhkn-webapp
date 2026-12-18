@@ -3022,17 +3022,44 @@ function updateOwnProfile(profileObj, actorRole) {
     if (existingRole === 'tamu') {
       throw new Error(GUEST_DENIED_ERR_);
     }
-    var existingStatus = String(isNewSchema ? existing[7] : 'Aktif').trim() || 'Aktif';
+    var existingStatus = normalizeUserStatus_(isNewSchema ? existing[7] : 'Aktif');
     var existingNama = String(isNewSchema ? existing[1] : existing[3] || targetUsername);
-    var existingPin = String(isNewSchema ? existing[4] : existing[1] || '');
+    var existingPinRaw = isNewSchema ? existing[4] : existing[1];
+    var existingPin = existingPinRaw === undefined || existingPinRaw === null ? '' : String(existingPinRaw).trim();
     var existingAvatar = String(isNewSchema ? existing[10] : existing[5] || '');
 
     var requestedNewPass =
-      profileObj && profileObj.password !== undefined && String(profileObj.password).trim() !== ''
-        ? String(profileObj.password).trim()
-        : (profileObj && profileObj.pin !== undefined && String(profileObj.pin).trim() !== ''
-            ? String(profileObj.pin).trim()
-            : '');
+      profileObj && profileObj.newPassword !== undefined && String(profileObj.newPassword).trim() !== ''
+        ? String(profileObj.newPassword).trim()
+        : (profileObj && profileObj.password !== undefined && String(profileObj.password).trim() !== ''
+            ? String(profileObj.password).trim()
+            : (profileObj && profileObj.pin !== undefined && String(profileObj.pin).trim() !== ''
+                ? String(profileObj.pin).trim()
+                : ''));
+
+    // Ganti password WAJIB diverifikasi di server terhadap hash tersimpan.
+    // Frontend tidak menerima hash (password/pin selalu dikosongkan backend),
+    // jadi verifikasi lama di frontend selalu gagal untuk akun dari server.
+    if (requestedNewPass) {
+      if (existingStatus === 'Nonaktif') {
+        throw new Error('Akun Anda berstatus Nonaktif. Hubungi Kepala Unit FMS.');
+      }
+      var isPreHashed = requestedNewPass.indexOf('sha256:') === 0 && requestedNewPass.length === 71;
+      if (!isPreHashed && requestedNewPass.length < 5) {
+        throw new Error('Password baru minimal 5 karakter!');
+      }
+      var currentPassword = profileObj && profileObj.currentPassword !== undefined
+        ? String(profileObj.currentPassword).trim()
+        : '';
+      var storedUsername = String(existing[usernameCol] || targetUsername).trim();
+      var storedIsHash = existingPin.indexOf('sha256:') === 0 && existingPin.length === 71;
+      var currentMatches = Boolean(currentPassword) && (storedIsHash
+        ? hashPasswordServer_(storedUsername, currentPassword) === existingPin
+        : existingPin !== '' && (existingPin === currentPassword));
+      if (!currentMatches) {
+        throw new Error('Password lama salah!');
+      }
+    }
 
     var safeUserObj = {
       id: isNewSchema ? String(existing[0] || '') : '',
@@ -3041,8 +3068,9 @@ function updateOwnProfile(profileObj, actorRole) {
         ? sanitizeSheetText_(profileObj.nama_lengkap, 120)
         : existingNama,
       nik: isNewSchema ? String(existing[2] || '') : '',
-      pin: requestedNewPass || existingPin,
-      password: requestedNewPass || existingPin,
+      // Kosong = pertahankan hash lama di upsertUserRow_ (jangan hash ulang).
+      pin: requestedNewPass || '',
+      password: requestedNewPass || '',
       role: existingRole,
       jabatan: isNewSchema ? String(existing[6] || '') : '',
       status: existingStatus,
