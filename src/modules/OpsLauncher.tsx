@@ -5,6 +5,9 @@ import type { BmkgWeather } from '../types/fms';
 
 const SystemOpsPanel = lazy(() => import('./SystemOpsPanel'));
 const AiAgentWidget = lazy(() => import('./AiAgentWidget'));
+const RosterScheduleImport = lazy(() =>
+  import('./RosterScheduleImport').then((m) => ({ default: m.RosterScheduleImport }))
+);
 
 interface OpsLauncherProps {
   onRefreshBmkg: (force?: boolean) => Promise<BmkgWeather | null>;
@@ -454,6 +457,12 @@ export const OpsLauncher: React.FC<OpsLauncherProps> = ({ onRefreshBmkg }) => {
           }
         >
           <SystemOpsPanel onClose={() => setOpen(false)} onRefreshBmkg={onRefreshBmkg} />
+        </Suspense>
+      )}
+
+      {sessionInfo.isAdmin && !tvMode && (
+        <Suspense fallback={null}>
+          <RosterScheduleImport />
         </Suspense>
       )}
 

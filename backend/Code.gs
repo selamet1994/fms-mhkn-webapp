@@ -2082,6 +2082,9 @@ function getRosterHeaders_() {
     headers.push(String(d));
   }
   headers.push('UpdatedAt');
+  // Metadata import jadwal HC (kolom belakang agar model lama tidak berubah).
+  // NIK/Jabatan hanya dibaca lewat RPC admin, tidak masuk payload roster umum.
+  headers.push('NIK', 'Jabatan', 'Urutan');
   return headers;
 }
 
@@ -3730,9 +3733,7 @@ function saveRoster(monthStr, entriesObj, actorRole) {
     const nowTs = Date.now();
     const headers = getRosterHeaders_();
 
-    if (!data[0] || String(data[0][1] || '') !== 'Nama Teknisi') {
-      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    }
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
 
     // Filter rows from other months in memory (avoids slow per-row deleteRow RPCs)
     var keptRosterRows = [];
@@ -3744,6 +3745,20 @@ function saveRoster(monthStr, entriesObj, actorRole) {
       }
     }
 
+    // Metadata bulan ini dari import HC dipertahankan saat roster diedit manual.
+    var existingMeta = {};
+    for (var eIdx = 1; eIdx < data.length; eIdx++) {
+      if (formatSheetMonth_(data[eIdx][0]) !== normalizedMonth) continue;
+      var eName = String(data[eIdx][1] || '').trim();
+      if (!eName || eName.charAt(0) === '{') continue;
+      existingMeta[eName.toLowerCase()] = {
+        tim: String(data[eIdx][2] || ''),
+        nik: String(data[eIdx][35] || ''),
+        jabatan: String(data[eIdx][36] || ''),
+        urutan: Number(data[eIdx][37]) || 0
+      };
+    }
+
     const mSheet = ss.getSheetByName(SHEET_MEMBERS);
     const mRows = mSheet ? mSheet.getDataRange().getValues().slice(1) : [];
     const memberList = [];
@@ -3752,7 +3767,14 @@ function saveRoster(monthStr, entriesObj, actorRole) {
       var mName = String(mRows[mIdx][0] || '').trim();
       if (!mName || seenNames[mName]) continue;
       seenNames[mName] = true;
-      memberList.push({ nama: mName, tim: String(mRows[mIdx][2] || '') });
+      var meta0 = existingMeta[mName.toLowerCase()] || {};
+      memberList.push({
+        nama: mName,
+        tim: meta0.tim || String(mRows[mIdx][2] || ''),
+        nik: meta0.nik || String(mRows[mIdx][1] || ''),
+        jabatan: meta0.jabatan || '',
+        urutan: meta0.urutan || 0
+      });
     }
 
     const entries = entriesObj && typeof entriesObj === 'object' ? entriesObj : {};
@@ -3763,18 +3785,32 @@ function saveRoster(monthStr, entriesObj, actorRole) {
         var extraName = key.slice(0, lastUnderscore);
         if (extraName && !seenNames[extraName]) {
           seenNames[extraName] = true;
-          memberList.push({ nama: extraName, tim: '' });
+          var meta1 = existingMeta[extraName.toLowerCase()] || {};
+          memberList.push({
+            nama: extraName,
+            tim: meta1.tim || '',
+            nik: meta1.nik || '',
+            jabatan: meta1.jabatan || '',
+            urutan: meta1.urutan || 0
+          });
         }
       }
     }
 
-    var matrixRows = memberList.map(function (mbr) {
+    memberList.forEach(function (mbr, idx) { mbr._seq = idx; });
+    memberList.sort(function (a, b) {
+      var ua = a.urutan > 0 ? a.urutan : 10000 + a._seq;
+      var ub = b.urutan > 0 ? b.urutan : 10000 + b._seq;
+      return ua - ub;
+    });
+    var matrixRows = memberList.map(function (mbr, idx) {
       var row = ["'" + normalizedMonth, mbr.nama, mbr.tim];
       for (var d = 1; d <= 31; d++) {
         var shift = entries[mbr.nama + '_' + d] || '';
         row.push(String(shift));
       }
       row.push(nowTs);
+      row.push(String(mbr.nik || ''), String(mbr.jabatan || ''), mbr.urutan > 0 ? mbr.urutan : idx + 1);
       return row;
     });
 
@@ -3789,6 +3825,350 @@ function saveRoster(monthStr, entriesObj, actorRole) {
 
     SpreadsheetApp.flush();
     return { ok: true, saved: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+// ---------------------------------------------------------------------------
+// Import / download Jadwal Tim format HC (sheet Template), khusus Admin.
+// Data tetap di sheet Roster yang sama dengan Jadwal Dinas lama; NIK/Jabatan
+// disimpan di kolom belakang dan hanya keluar lewat RPC admin di bawah ini.
+// ---------------------------------------------------------------------------
+
+var ROSTER_KNOWN_SHIFT_CODES_ = {
+  PA: 1, SI: 1, MA: 1, PO: 1, PO1: 1, PO2: 1, WO: 1, OFF: 1,
+  PA1: 1, SI1: 1, MA1: 1, DU1: 1, DU2: 1, DU3: 1, DU4: 1,
+  SO1: 1, SO2: 1, T1: 1, T2: 1, T3: 1, T4: 1, T5: 1, T6: 1, T7: 1,
+  DM1: 1, DM2: 1, O: 1, OL: 1,
+  'PA/SI': 1, 'PA/MA': 1, 'SI/PA': 1, 'SI/MA': 1,
+  'PA1/SI': 1, 'PA1/MA': 1, 'PA/SI1': 1, 'SI1/MA': 1, 'MA1/SI': 1
+};
+
+function isKnownRosterShiftCode_(code) {
+  var c = String(code || '').trim().toUpperCase();
+  if (!c) return true;
+  if (ROSTER_KNOWN_SHIFT_CODES_[c]) return true;
+  if (c.slice(-2) === '-H') return Boolean(ROSTER_KNOWN_SHIFT_CODES_[c.slice(0, -2)]);
+  return false;
+}
+
+function rosterDaysInMonth_(year, month1) {
+  return new Date(Date.UTC(year, month1, 0)).getUTCDate();
+}
+
+function normalizeRosterMonth_(monthStr) {
+  var m = String(monthStr || '').trim().match(/^(\d{4})-(\d{2})$/);
+  if (!m) throw new Error('Bulan jadwal tidak valid (harus yyyy-mm).');
+  var year = Number(m[1]);
+  var month1 = Number(m[2]);
+  if (year < 2020 || year > 2100 || month1 < 1 || month1 > 12) {
+    throw new Error('Bulan jadwal di luar rentang yang didukung.');
+  }
+  return { month: m[1] + '-' + m[2], year: year, month1: month1, days: rosterDaysInMonth_(year, month1) };
+}
+
+function rosterRowToPerson_(row, days) {
+  var shifts = [];
+  for (var d = 1; d <= days; d++) shifts.push(String(row[2 + d] || '').trim().toUpperCase());
+  var hariWo = 0;
+  var hariKerja = 0;
+  shifts.forEach(function (c) {
+    if (c === 'WO') hariWo++;
+    else if (c) hariKerja++;
+  });
+  return {
+    nama: String(row[1] || '').trim(),
+    tim: String(row[2] || ''),
+    nik: String(row[35] || '').trim(),
+    jabatan: String(row[36] || '').trim(),
+    urutan: Number(row[37]) || 0,
+    shifts: shifts,
+    hariKerja: hariKerja,
+    hariWo: hariWo
+  };
+}
+
+function readRosterMonthPeople_(ss, monthInfo) {
+  var sheet = ss.getSheetByName(SHEET_ROSTER);
+  if (!sheet) return { sheet: null, data: [], people: [] };
+  var data = sheet.getDataRange().getValues();
+  var people = [];
+  for (var i = 1; i < data.length; i++) {
+    if (formatSheetMonth_(data[i][0]) !== monthInfo.month) continue;
+    var nama = String(data[i][1] || '').trim();
+    if (!nama || nama.charAt(0) === '{') continue;
+    people.push(rosterRowToPerson_(data[i], monthInfo.days));
+  }
+  people.forEach(function (p, idx) { p._seq = idx; });
+  people.sort(function (a, b) {
+    var ua = a.urutan > 0 ? a.urutan : 10000 + a._seq;
+    var ub = b.urutan > 0 ? b.urutan : 10000 + b._seq;
+    return ua - ub;
+  });
+  people.forEach(function (p) { delete p._seq; });
+  return { sheet: sheet, data: data, people: people };
+}
+
+function rosterMonthCounts_(data) {
+  var counts = {};
+  for (var i = 1; i < data.length; i++) {
+    var mk = formatSheetMonth_(data[i][0]);
+    var nama = String(data[i][1] || '').trim();
+    if (!mk || !nama || nama.charAt(0) === '{') continue;
+    counts[mk] = (counts[mk] || 0) + 1;
+  }
+  return counts;
+}
+
+/** Data jadwal satu bulan untuk download format HC. Khusus Admin (memuat NIK). */
+function getRosterScheduleAdmin(monthStr, actorRole) {
+  assertAdminActorRole_(actorRole);
+  var monthInfo = normalizeRosterMonth_(monthStr);
+  setupSheets_();
+  var ss = getSpreadsheet_();
+  var result = readRosterMonthPeople_(ss, monthInfo);
+  var people = result.people;
+  // Jadwal lama tanpa metadata import: lengkapi NIK dari Members (admin saja).
+  var needNik = people.some(function (p) { return !p.nik; });
+  if (needNik) {
+    var memberNik = {};
+    readMembersFromSheet_(ss, false).forEach(function (m) {
+      memberNik[String(m.nama || '').trim().toLowerCase()] = String(m.nik || '');
+    });
+    people.forEach(function (p) {
+      if (!p.nik) p.nik = memberNik[p.nama.toLowerCase()] || '';
+    });
+  }
+  return {
+    ok: true,
+    month: monthInfo.month,
+    daysInMonth: monthInfo.days,
+    people: people,
+    memberNames: readMembersFromSheet_(ss, true).map(function (m) { return m.nama; }),
+    monthCounts: rosterMonthCounts_(result.data)
+  };
+}
+
+/**
+ * Simpan hasil import Excel jadwal HC: menggantikan bulan tersebut saja.
+ * Backup baris lama bulan itu dibuat sebagai sheet tersembunyi di spreadsheet
+ * yang sama sebelum menimpa, lalu hasil ditulis dalam satu setValues dan
+ * dibaca ulang untuk verifikasi. Bila verifikasi gagal, data asal dipulihkan.
+ */
+function uploadRosterScheduleImport(payload, actorRole) {
+  var adminSession = assertAdminActorRole_(actorRole || (payload && payload.actorRole));
+  var monthInfo = normalizeRosterMonth_(payload && payload.month);
+  var inputPeople = payload && Array.isArray(payload.people) ? payload.people : [];
+  if (inputPeople.length < 1 || inputPeople.length > 100) {
+    throw new Error('Jumlah orang pada file import harus 1-100.');
+  }
+  var seenNames = {};
+  var cleanPeople = inputPeople.map(function (p, idx) {
+    var nama = sanitizeSheetText_(p && p.nama, 120).replace(/\s+/g, ' ');
+    if (!nama) throw new Error('Nama kosong pada baris import ke-' + (idx + 1) + '.');
+    var key = nama.toLowerCase();
+    if (seenNames[key]) throw new Error('Nama "' + nama + '" dobel pada file import.');
+    seenNames[key] = true;
+    var rawShifts = p && Array.isArray(p.shifts) ? p.shifts : [];
+    if (rawShifts.length !== monthInfo.days) {
+      throw new Error('Jumlah kode shift ' + nama + ' harus ' + monthInfo.days + ' hari untuk bulan ' + monthInfo.month + '.');
+    }
+    var shifts = rawShifts.map(function (c, dIdx) {
+      var code = String(c || '').trim().toUpperCase().replace(/\s+/g, '');
+      if (code.length > 12 || !isKnownRosterShiftCode_(code)) {
+        throw new Error('Kode shift tidak dikenal "' + code + '" untuk ' + nama + ' tanggal ' + (dIdx + 1) + '.');
+      }
+      return code;
+    });
+    return {
+      nama: nama,
+      nik: sanitizeSheetText_(p && p.nik, 32),
+      jabatan: sanitizeSheetText_(p && p.jabatan, 120),
+      shifts: shifts
+    };
+  });
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    setupSheets_();
+    var ss = getSpreadsheet_();
+    var sheet = ss.getSheetByName(SHEET_ROSTER);
+    if (!sheet) throw new Error('Sheet Roster tidak ditemukan.');
+    var headers = getRosterHeaders_();
+    var data = sheet.getDataRange().getValues();
+    var countsBefore = rosterMonthCounts_(data);
+
+    var keptRows = [];
+    var oldMonthRows = [];
+    var existingTim = {};
+    for (var i = 1; i < data.length; i++) {
+      var rowMonth = formatSheetMonth_(data[i][0]);
+      var rowNama = String(data[i][1] || '').trim();
+      if (!rowMonth && !rowNama) continue;
+      var copyRow = data[i].slice(0, headers.length);
+      while (copyRow.length < headers.length) copyRow.push('');
+      if (rowMonth === monthInfo.month) {
+        oldMonthRows.push(copyRow);
+        if (rowNama) existingTim[rowNama.toLowerCase()] = String(data[i][2] || '');
+      } else {
+        keptRows.push(copyRow);
+      }
+    }
+    // Tim dari Members bila orangnya belum ada di roster bulan itu.
+    readMembersFromSheet_(ss, true).forEach(function (m) {
+      var k = String(m.nama || '').trim().toLowerCase();
+      if (k && !existingTim[k]) existingTim[k] = String(m.tim || '');
+    });
+
+    // --- Backup dulu: sheet tersembunyi berisi header + baris lama bulan itu.
+    var targetSs = ENABLE_FIVE_SPREADSHEET_SPLIT
+      ? getSplitDbSpreadsheetByGroup_(getSheetGroupKey_(SHEET_ROSTER))
+      : ss;
+    var stamp = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyyMMddHHmmss');
+    var backupName = 'RBak_' + monthInfo.month.replace('-', '') + '_' + stamp;
+    var suffix = 1;
+    while (targetSs.getSheetByName(backupName)) {
+      suffix++;
+      backupName = 'RBak_' + monthInfo.month.replace('-', '') + '_' + stamp + '_' + suffix;
+    }
+    var backupSheet = targetSs.insertSheet(backupName);
+    var backupRows = [headers].concat(oldMonthRows);
+    backupSheet.getRange(1, 1, backupRows.length, headers.length).setValues(backupRows);
+    SpreadsheetApp.flush();
+    if (backupSheet.getLastRow() !== backupRows.length) {
+      throw new Error('Backup jadwal lama gagal terverifikasi; import dibatalkan sebelum data diubah.');
+    }
+    try { backupSheet.hideSheet(); } catch (hideErr) {}
+
+    // Orang pada file import harus tampil di Jadwal Dinas lama, yang barisnya
+    // berasal dari Members. Nama baru ditambahkan ke akhir Members (urutan
+    // lama tidak diubah); potret Members disimpan untuk pemulihan bila gagal.
+    var membersSheet = ss.getSheetByName(SHEET_MEMBERS);
+    var membersData = membersSheet ? membersSheet.getDataRange().getValues() : [];
+    var originalMembersData = membersData.map(function (r) { return [r[0] || '', r[1] || '', r[2] || '']; });
+    var memberIndexByName = {};
+    for (var mb = 1; mb < membersData.length; mb++) {
+      var mbName = String(membersData[mb][0] || '').trim().toLowerCase();
+      if (mbName && memberIndexByName[mbName] === undefined) memberIndexByName[mbName] = mb;
+    }
+    var addedMembers = [];
+    var membersChanged = false;
+    cleanPeople.forEach(function (person) {
+      var k = person.nama.toLowerCase();
+      if (memberIndexByName[k] === undefined) {
+        memberIndexByName[k] = membersData.length;
+        membersData.push([person.nama, person.nik, existingTim[k] || '']);
+        addedMembers.push(person.nama);
+        membersChanged = true;
+      } else {
+        var rowIdx = memberIndexByName[k];
+        var existingNik = String(membersData[rowIdx][1] || '').trim();
+        if (!existingNik && person.nik && person.nik.length > 1) {
+          membersData[rowIdx][1] = person.nik;
+          membersChanged = true;
+        }
+      }
+    });
+
+    var nowTs = Date.now();
+    var newRows = cleanPeople.map(function (p, idx) {
+      var row = ["'" + monthInfo.month, p.nama, existingTim[p.nama.toLowerCase()] || ''];
+      for (var d = 1; d <= 31; d++) row.push(d <= monthInfo.days ? p.shifts[d - 1] : '');
+      row.push(nowTs, p.nik, p.jabatan, idx + 1);
+      return row;
+    });
+    var allRows = keptRows.concat(newRows);
+    var oldCount = Math.max(0, data.length - 1);
+    try {
+      if (membersChanged && membersSheet && membersData.length > 1) {
+        membersSheet.getRange(1, 1, membersData.length, 3).setValues(
+          membersData.map(function (r) { return [r[0] || '', r[1] || '', r[2] || '']; })
+        );
+      }
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+      if (allRows.length > 0) {
+        sheet.getRange(2, 1, allRows.length, headers.length).setValues(allRows);
+      }
+      if (oldCount > allRows.length) {
+        sheet.getRange(2 + allRows.length, 1, oldCount - allRows.length, headers.length).clearContent();
+      }
+      SpreadsheetApp.flush();
+
+      // Verifikasi baca ulang: jumlah orang + kode tiap tanggal harus persis.
+      var verify = readRosterMonthPeople_(ss, monthInfo).people;
+      if (verify.length !== cleanPeople.length) {
+        throw new Error('Verifikasi import gagal: jumlah orang tersimpan ' + verify.length + ', seharusnya ' + cleanPeople.length + '.');
+      }
+      for (var v = 0; v < cleanPeople.length; v++) {
+        if (verify[v].nama !== cleanPeople[v].nama ||
+            verify[v].shifts.join('|') !== cleanPeople[v].shifts.join('|')) {
+          throw new Error('Verifikasi import gagal pada baris ' + cleanPeople[v].nama + '.');
+        }
+      }
+    } catch (writeErr) {
+      // Pulihkan seluruh isi Roster dari potret sebelum import.
+      try {
+        var originalRows = [];
+        for (var o = 1; o < data.length; o++) {
+          var oRow = data[o].slice(0, headers.length);
+          while (oRow.length < headers.length) oRow.push('');
+          originalRows.push(oRow);
+        }
+        if (originalRows.length > 0) {
+          sheet.getRange(2, 1, originalRows.length, headers.length).setValues(originalRows);
+        }
+        var writtenCount = Math.max(allRows.length, originalRows.length);
+        if (writtenCount > originalRows.length) {
+          sheet.getRange(2 + originalRows.length, 1, writtenCount - originalRows.length, headers.length).clearContent();
+        }
+        if (membersSheet && originalMembersData.length > 0) {
+          membersSheet.getRange(1, 1, originalMembersData.length, 3).setValues(originalMembersData);
+          var extraMemberRows = membersData.length - originalMembersData.length;
+          if (extraMemberRows > 0) {
+            membersSheet.getRange(originalMembersData.length + 1, 1, extraMemberRows, 3).clearContent();
+          }
+        }
+        SpreadsheetApp.flush();
+      } catch (restoreErr) {
+        throw new Error(
+          'Import gagal dan pemulihan otomatis juga gagal. Pulihkan manual dari sheet backup "' +
+          backupName + '". Penyebab awal: ' + (writeErr && writeErr.message ? writeErr.message : writeErr)
+        );
+      }
+      throw writeErr;
+    }
+
+    var countsAfter = rosterMonthCounts_(sheet.getDataRange().getValues());
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'JADWAL',
+      action: 'IMPORT_ROSTER_SCHEDULE',
+      targetId: monthInfo.month,
+      summary: 'Import jadwal tim ' + monthInfo.month + ': ' + cleanPeople.length +
+        ' orang, backup ' + backupName + ' (' + oldMonthRows.length + ' baris lama)'
+    });
+    return {
+      ok: true,
+      month: monthInfo.month,
+      savedPeople: cleanPeople.length,
+      previousPeople: oldMonthRows.length,
+      backupSheet: backupName,
+      backupRows: oldMonthRows.length,
+      addedMembers: addedMembers,
+      rosterEntries: cleanPeople.reduce(function (acc, person) {
+        person.shifts.forEach(function (code, dIdx) {
+          if (code) acc[person.nama + '_' + (dIdx + 1)] = code;
+        });
+        return acc;
+      }, {}),
+      monthCountsBefore: countsBefore,
+      monthCountsAfter: countsAfter
+    };
   } finally {
     lock.releaseLock();
   }
@@ -6659,6 +7039,8 @@ function getRpcAllowlist_() {
     recordStockUsage: recordStockUsage,
     restockInventoryItem: restockInventoryItem,
     saveRoster: saveRoster,
+    getRosterScheduleAdmin: getRosterScheduleAdmin,
+    uploadRosterScheduleImport: uploadRosterScheduleImport,
     saveUtilityLog: saveUtilityLog,
     savePdamLog: savePdamLog,
     deletePdamLog: deletePdamLog,
