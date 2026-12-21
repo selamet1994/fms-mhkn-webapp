@@ -2479,6 +2479,68 @@ function resolveReadSession_(sessionToken) {
   return verified;
 }
 
+/**
+ * Bangun rosterByMonth dari baris sheet Roster beserta urutan nama eksplisit
+ * per bulan. Urutan mengikuti kolom Urutan (nomor baris file import HC);
+ * baris lama tanpa Urutan mempertahankan urutan fisik sheet. Urutan nama
+ * dikirim sebagai array terpisah karena urutan kunci objek entries tidak
+ * boleh diandalkan setelah sync/cache — tabel Jadwal Dinas harus persis
+ * urutan file import, bukan urutan tim/jabatan atau kunci objek.
+ */
+function buildRosterByMonth_(rosterRows) {
+  var rosterByMonth = {};
+  var rosterOrderByMonth = {};
+  var rowsByMonth = {};
+  var rows = Array.isArray(rosterRows) ? rosterRows : [];
+  for (var rIdx = 1; rIdx < rows.length; rIdx++) {
+    var mKey = formatSheetMonth_(rows[rIdx][0]);
+    var colB = String(rows[rIdx][1] || '').trim();
+    if (!mKey || !colB) continue;
+    if (!rowsByMonth[mKey]) rowsByMonth[mKey] = [];
+    rowsByMonth[mKey].push({ row: rows[rIdx], seq: rIdx });
+  }
+  Object.keys(rowsByMonth).forEach(function (month) {
+    var monthRows = rowsByMonth[month].slice().sort(function (a, b) {
+      var ua = Number(a.row[37]) > 0 ? Number(a.row[37]) : 10000 + a.seq;
+      var ub = Number(b.row[37]) > 0 ? Number(b.row[37]) : 10000 + b.seq;
+      return ua - ub;
+    });
+    rosterByMonth[month] = {};
+    rosterOrderByMonth[month] = [];
+    monthRows.forEach(function (item) {
+      var colB = String(item.row[1] || '').trim();
+      if (colB.charAt(0) === '{') {
+        try {
+          var parsedEntries = JSON.parse(colB);
+          if (parsedEntries && typeof parsedEntries === 'object') {
+            rosterByMonth[month] = parsedEntries;
+            Object.keys(parsedEntries).forEach(function (key) {
+              var namaJson = key.slice(0, key.lastIndexOf('_'));
+              if (namaJson && rosterOrderByMonth[month].indexOf(namaJson) === -1) {
+                rosterOrderByMonth[month].push(namaJson);
+              }
+            });
+          }
+        } catch (e) {}
+        return;
+      }
+      if (rosterOrderByMonth[month].indexOf(colB) === -1) {
+        rosterOrderByMonth[month].push(colB);
+      }
+      for (var day = 1; day <= 31; day++) {
+        var cellVal = String(item.row[2 + day] || '').trim();
+        if (cellVal) {
+          rosterByMonth[month][colB + '_' + day] = cellVal;
+        }
+      }
+    });
+  });
+  return {
+    rosterByMonth: rosterByMonth,
+    rosterOrderByMonth: rosterOrderByMonth
+  };
+}
+
 function readCoreOperationalData_(ss, isVerifiedAdmin, defaultRange, isAuthenticated) {
   var maskPii = !isVerifiedAdmin; // NIK/no HP/email hanya untuk admin terverifikasi
   const reports = readReportsByDateRange_(ss, defaultRange.startDate, defaultRange.endDate);
@@ -2488,36 +2550,12 @@ function readCoreOperationalData_(ss, isVerifiedAdmin, defaultRange, isAuthentic
   const inventory = readInventoryFromSheet_(ss);
   const stockLogs = readStockLogsFromSheet_(ss);
 
-  const rosterByMonth = {};
   const rosterSheet = ss.getSheetByName(SHEET_ROSTER);
-  if (rosterSheet) {
-    const rosterRows = rosterSheet.getDataRange().getValues();
-    for (var rIdx = 1; rIdx < rosterRows.length; rIdx++) {
-      var mKey = formatSheetMonth_(rosterRows[rIdx][0]);
-      var colB = String(rosterRows[rIdx][1] || '').trim();
-      if (!mKey || !colB) continue;
-
-      if (colB.charAt(0) === '{') {
-        try {
-          var parsedEntries = JSON.parse(colB);
-          if (parsedEntries && typeof parsedEntries === 'object') {
-            rosterByMonth[mKey] = parsedEntries;
-          }
-        } catch (e) {}
-      } else {
-        if (!rosterByMonth[mKey]) {
-          rosterByMonth[mKey] = {};
-        }
-        var namaTek = colB;
-        for (var day = 1; day <= 31; day++) {
-          var cellVal = String(rosterRows[rIdx][2 + day] || '').trim();
-          if (cellVal) {
-            rosterByMonth[mKey][namaTek + '_' + day] = cellVal;
-          }
-        }
-      }
-    }
-  }
+  const rosterBuilt = buildRosterByMonth_(
+    rosterSheet ? rosterSheet.getDataRange().getValues() : []
+  );
+  const rosterByMonth = rosterBuilt.rosterByMonth;
+  const rosterOrderByMonth = rosterBuilt.rosterOrderByMonth;
 
   let utilities = [];
   const utilSheet = ss.getSheetByName(SHEET_UTILITIES);
@@ -2555,6 +2593,7 @@ function readCoreOperationalData_(ss, isVerifiedAdmin, defaultRange, isAuthentic
     inventory: inventory,
     stockLogs: stockLogs,
     rosterByMonth: rosterByMonth,
+    rosterOrderByMonth: rosterOrderByMonth,
     utilities: utilities,
     pdamLogs: pdamLogs,
     kwhLogs: kwhLogs,
@@ -2778,6 +2817,7 @@ function getAllData(sessionToken) {
     inventory: core.inventory,
     stockLogs: core.stockLogs,
     rosterByMonth: core.rosterByMonth,
+    rosterOrderByMonth: core.rosterOrderByMonth,
     utilities: core.utilities,
     pdamLogs: core.pdamLogs,
     kwhLogs: core.kwhLogs,
@@ -3843,7 +3883,24 @@ function saveRoster(monthStr, entriesObj, actorRole) {
     }
 
     SpreadsheetApp.flush();
-    return { ok: true, saved: true };
+    var savedEntries = {};
+    memberList.forEach(function (mbr) {
+      for (var sDay = 1; sDay <= 31; sDay++) {
+        var sCode = String(entries[mbr.nama + '_' + sDay] || '').trim();
+        if (sCode) savedEntries[mbr.nama + '_' + sDay] = sCode;
+      }
+    });
+    var savedOrder = memberList.map(function (mbr) { return mbr.nama; });
+    var rosterByMonthSaved = {};
+    rosterByMonthSaved[normalizedMonth] = savedEntries;
+    var rosterOrderByMonthSaved = {};
+    rosterOrderByMonthSaved[normalizedMonth] = savedOrder;
+    return {
+      ok: true,
+      saved: true,
+      rosterByMonth: rosterByMonthSaved,
+      rosterOrderByMonth: rosterOrderByMonthSaved
+    };
   } finally {
     lock.releaseLock();
   }
@@ -4282,6 +4339,9 @@ function mergeRosterMembers(payload, actorRole) {
       membersBefore: oldMembersCount - 1,
       membersAfter: plan.membersData.length - 1,
       monthCounts: rosterMonthCounts_(sheet.getDataRange().getValues()),
+      rosterOrderByMonth: buildRosterByMonth_(
+        [headers].concat(plan.rosterRows)
+      ).rosterOrderByMonth,
       memberNames: readMembersFromSheet_(ss, true).map(function (m) { return m.nama; })
     };
   } finally {
@@ -4587,6 +4647,7 @@ function uploadRosterScheduleImport(payload, actorRole) {
         });
         return acc;
       }, {}),
+      rosterOrder: cleanPeople.map(function (person) { return person.nama; }),
       monthCountsBefore: countsBefore,
       monthCountsAfter: countsAfter
     };

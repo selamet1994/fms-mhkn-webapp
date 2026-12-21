@@ -276,4 +276,111 @@ await check('urutan baris stabil mengikuti file dan panel tidak melompat', async
   }
 });
 
+await check('urutan eksplisit Januari persis file, Desember tetap, filter/cari stabil', async () => {
+  const backend = fs.readFileSync(new URL('../backend/Code.gs', import.meta.url), 'utf8');
+  const start = backend.indexOf('function buildRosterByMonth_');
+  const end = backend.indexOf('function readCoreOperationalData_', start);
+  assert.ok(start > 0 && end > start, 'backend membangun rosterByMonth + urutan eksplisit');
+  const factory = new Function(
+    'formatSheetMonth_',
+    backend.slice(start, end) + '\nreturn { buildRosterByMonth_ };'
+  );
+  const { buildRosterByMonth_ } = factory(
+    (v) => String(v || '').replace(/^'/, '').slice(0, 7)
+  );
+
+  // Urutan persis JANUARI_2027.xlsx asli (Eky/Rio/Helen di baris pertama).
+  const fileOrder = [
+    'Eky Juniarzon', 'Rio Permadi', 'Helen Distiana Fitri', 'Selamet Efendi',
+    'Muhlisin', 'Hilman Sholeh', 'Astria Febri Abdillah',
+    'SETIYABUDI TRI INDARJATI', 'Muchlis Aulia', 'Chairil Kemal Pasha',
+    'Julianda Bagus Erapta', 'Ashraf Faridhal Abdillah', 'Imam Wahyudi',
+    'Ery Putra', 'Hirfan Rahmansyah', 'Seam Firdaus', 'Arief Suryanto',
+  ];
+  if (process.env.ROSTER_SAMPLE_XLSX) {
+    const parsed = await parseRosterScheduleXlsx(
+      fs.readFileSync(process.env.ROSTER_SAMPLE_XLSX));
+    assert.deepEqual(parsed.people.map((p) => p.nama), fileOrder,
+      'urutan nama file asli 17/17');
+  }
+  // Urutan fisik sheet Januari diacak dari file (pola Desember), tetapi
+  // kolom Urutan tetap nomor baris file. Desember urutan fisiknya persis
+  // baris lama dengan nama terpotong dan tanpa kolom Urutan.
+  const liveOrder = [
+    'Selamet Efendi', 'Muchlis Aulia', 'SETIYABUDI TRI INDARJATI',
+    'Astria Febri Abdillah', 'Hilman Sholeh', 'Muhlisin',
+    'Julianda Bagus Erapta', 'Chairil Kemal Pasha', 'Hirfan Rahmansyah',
+    'Ery Putra', 'Ashraf Faridhal Abdillah', 'Imam Wahyudi',
+    'Arief Suryanto', 'Seam Firdaus', 'Eky Juniarzon', 'Rio Permadi',
+    'Helen Distiana Fitri',
+  ];
+  const decOrder = [
+    'Selamet Efendi', 'Muchlis Aulia', 'SETIYABUDI TRI INI',
+    'Astria Febri Abdillah', 'Hilman Sholeh', 'Muhlisin',
+    'Julianda Bagus Erap', 'Chairil Kemal Pasha', 'Hirfan Rahmansyah',
+    'Ery Putra Ramadhan', 'Ashraf Faridhal Abdi', 'Imam Wahyudi',
+    'Arief Suryanto', 'Seam Firdaus', 'Eky Juniarzon', 'Rio Permadi',
+    'Helen Distiana Fitri',
+  ];
+  const makeRow = (month, nama, urutan) => {
+    const row = [`'${month}`, nama, 'SHIFT', ...Array(31).fill('PA')];
+    while (row.length < 38) row.push('');
+    row[35] = 'nik-contoh'; row[36] = 'Teknisi'; row[37] = urutan;
+    return row;
+  };
+  const rows = [
+    ['Bulan', 'Nama Teknisi', 'Tim'],
+    ...decOrder.map((nama) => makeRow('2026-12', nama, '')),
+    ...liveOrder.map((nama) => makeRow('2027-01', nama, fileOrder.indexOf(nama) + 1)),
+  ];
+  const built = buildRosterByMonth_(rows);
+  assert.deepEqual(built.rosterOrderByMonth['2027-01'], fileOrder,
+    'urutan Januari harus persis file Excel 17/17');
+  assert.deepEqual(built.rosterOrderByMonth['2026-12'], decOrder,
+    'urutan Desember tidak berubah');
+  assert.equal(Object.keys(built.rosterByMonth['2027-01']).length, 17 * 31);
+  assert.equal(Object.keys(built.rosterByMonth['2026-12']).length, 17 * 31);
+  // Kunci entries Januari juga dibangun mengikuti urutan file.
+  const janNamesFromKeys = [...new Set(
+    Object.keys(built.rosterByMonth['2027-01'])
+      .map((k) => k.slice(0, k.lastIndexOf('_'))))];
+  assert.deepEqual(janNamesFromKeys, fileOrder);
+
+  // Simulasi logika tabel/kartu: filter tim + pencarian mempertahankan
+  // urutan relatif file; anggota tak terjadwal (duplikat lama) tidak ikut
+  // pada tampilan bulan terjadwal.
+  const members = [
+    ...liveOrder.map((nama) => ({
+      nama,
+      tim: ['Eky Juniarzon', 'Rio Permadi', 'Helen Distiana Fitri'].includes(nama)
+        ? 'BIOMEDIS' : 'SHIFT',
+    })),
+    { nama: 'SETIYABUDI TRI INI', tim: 'SHIFT' },
+    { nama: 'Julianda Bagus Erap', tim: 'SHIFT' },
+    { nama: 'Ery Putra Ramadhan', tim: 'SHIFT' },
+    { nama: 'Ashraf Faridhal Abdi', tim: 'SHIFT' },
+  ];
+  const orderMap = new Map(fileOrder.map((nama, i) => [nama, i]));
+  const scheduled = new Set(fileOrder);
+  const render = (tim, cari) => members
+    .filter((m) => (!tim || m.tim === tim)
+      && (!cari ? scheduled.has(m.nama)
+        : m.nama.toLowerCase().includes(cari.toLowerCase())))
+    .sort((a, b) => (orderMap.get(a.nama) ?? 999) - (orderMap.get(b.nama) ?? 999))
+    .map((m) => m.nama);
+  assert.deepEqual(render('', ''), fileOrder);
+  assert.deepEqual(render('BIOMEDIS', ''),
+    ['Eky Juniarzon', 'Rio Permadi', 'Helen Distiana Fitri']);
+  assert.deepEqual(render('SHIFT', ''), fileOrder.slice(3));
+  assert.deepEqual(render('', 'putra'), ['Ery Putra', 'Ery Putra Ramadhan']);
+
+  // Legacy harus memakai urutan eksplisit, bukan hanya urutan kunci objek.
+  const legacy = fs.readFileSync(new URL('../public/legacy/app.js', import.meta.url), 'utf8');
+  assert.ok(legacy.includes('rosterOrder'), 'DutyRosterView menerima rosterOrder');
+  assert.ok(legacy.includes('rosterOrderByMonth'),
+    'root legacy membaca rosterOrderByMonth dari sync backend');
+  assert.ok(legacy.includes('laporanTim_roster_order_v1_'),
+    'urutan roster tersimpan di cache lokal per bulan');
+});
+
 console.log(`\n${passed} test lulus.`);

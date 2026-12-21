@@ -24,6 +24,7 @@ interface MergeResult {
   membersBefore: number;
   membersAfter: number;
   memberNames: string[];
+  rosterOrderByMonth?: Record<string, string[]>;
 }
 
 interface ImportResult {
@@ -38,6 +39,7 @@ interface ImportResult {
   backupFullRosterSheet?: string;
   backupFullMembersSheet?: string;
   rosterEntries: Record<string, string>;
+  rosterOrder?: string[];
 }
 
 function isAdminSession(): boolean {
@@ -263,6 +265,16 @@ export const RosterScheduleImport: React.FC = () => {
       // Segarkan cache roster legacy agar tabel langsung menampilkan data baru.
       try {
         const key = `laporanTim_roster_v1_${res.month}`;
+        // Urutan baris persis file import disimpan terpisah; urutan kunci
+        // objek entries tidak boleh diandalkan untuk urutan tabel.
+        localStorage.setItem(
+          `laporanTim_roster_order_v1_${res.month}`,
+          JSON.stringify(
+            Array.isArray(res.rosterOrder) && res.rosterOrder.length > 0
+              ? res.rosterOrder
+              : preview.people.map((p) => p.nama)
+          )
+        );
         localStorage.setItem(key, JSON.stringify(res.rosterEntries || {}));
         window.dispatchEvent(
           new StorageEvent('storage', { key, newValue: JSON.stringify(res.rosterEntries || {}) })
@@ -288,6 +300,18 @@ export const RosterScheduleImport: React.FC = () => {
       setMessage(null);
       try {
         const res = await callGas<MergeResult>('mergeRosterMembers', { pairs });
+        try {
+          for (const [month, order] of Object.entries(res.rosterOrderByMonth || {})) {
+            if (Array.isArray(order)) {
+              localStorage.setItem(
+                `laporanTim_roster_order_v1_${month}`,
+                JSON.stringify(order)
+              );
+            }
+          }
+        } catch {
+          // cache urutan gagal tidak membatalkan penggabungan di server
+        }
         setAllMemberNames(Array.isArray(res.memberNames) ? res.memberNames : []);
         setSelectedPairKeys(new Set());
         setMessage({
