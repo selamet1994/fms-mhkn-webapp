@@ -6330,7 +6330,32 @@ function syncDebitAirLimbahSheet_(ss) {
 }
 
 
+function checklistCreatedAtGas_(obj, existingCreatedAt, nowTs) {
+  // Jam ceklis mengikuti waktu ceklis dibuat/diisi di perangkat petugas
+  // (createdAt saat form baru dibuat, dibekukan di draft/antrean offline),
+  // BUKAN waktu data berhasil tersimpan/terkirim ke server. Baris lama yang
+  // sudah tersimpan tidak pernah diubah waktu dibuatnya oleh edit/retry/sync.
+  var existing = Number(existingCreatedAt) || 0;
+  if (existing > 0) return existing;
+  var ts = Number(obj && obj.createdAt);
+  var now = Number(nowTs) || Date.now();
+  if (!isFinite(ts) || ts <= 0 || ts < Date.UTC(2020, 0, 1)) {
+    throw new Error('Waktu dibuat ceklis tidak valid. Buka ulang form ceklis lalu simpan kembali.');
+  }
+  // Toleransi selisih jam perangkat 15 menit; lebih dari itu ditolak terang-
+  // terangan, tidak diganti diam-diam ke waktu berhasil simpan di server.
+  if (ts > now + 15 * 60 * 1000) {
+    throw new Error('Waktu dibuat ceklis berada di masa depan. Periksa jam perangkat lalu simpan kembali.');
+  }
+  return ts;
+}
+
 function checklistJamGas_(obj) {
+  // createdAt (waktu dibuat) menang atas kolom jam/updatedAt agar jam tampil
+  // dan jam Auto KWH tidak mengikuti waktu berhasil simpan/sinkronisasi.
+  // Data lama tanpa createdAt tetap memakai jam tersimpan apa adanya.
+  var ts = Number(obj && obj.createdAt) || 0;
+  if (ts > 0) return Utilities.formatDate(new Date(ts), APP_TIMEZONE_, 'HH:mm');
   var detail = (obj && obj.detail && typeof obj.detail === 'object') ? obj.detail : {};
   var raw = String((obj && obj.jam) || detail.jam || detail.jam_pencatatan || '').trim();
   var m = raw.match(/^(\d{1,2})[:.](\d{2})/);
@@ -6339,8 +6364,6 @@ function checklistJamGas_(obj) {
     var mm = Math.min(59, Math.max(0, Number(m[2]) || 0));
     return (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
   }
-  var ts = Number(obj && obj.createdAt) || 0;
-  if (ts > 0) return Utilities.formatDate(new Date(ts), APP_TIMEZONE_, 'HH:mm');
   return '06:00';
 }
 
@@ -6582,8 +6605,17 @@ function saveDailyChecklistRecord(obj, actorRole) {
     }
 
     const effectiveId = matchedIdx > -1 ? String(data[matchedIdx][0]) : String(obj.id);
-    const effectiveCreatedAt = (matchedIdx > -1 && data[matchedIdx][14]) ? Number(data[matchedIdx][14]) : (Number(obj.createdAt) || Date.now());
-    const jamVal = Utilities.formatDate(new Date(effectiveCreatedAt), APP_TIMEZONE_, 'HH:mm');
+    // Data lama yang hanya punya kolom jam (createdAt kosong) dipertahankan
+    // apa adanya; selain itu waktu dibuat dari perangkat divalidasi dan
+    // dibekukan, tidak diganti waktu berhasil simpan/sync di server.
+    const existingJam = matchedIdx > -1 ? String(data[matchedIdx][16] || '').trim() : '';
+    const keepLegacyJamOnly = matchedIdx > -1 && !(Number(data[matchedIdx][14]) > 0) && existingJam !== '';
+    const effectiveCreatedAt = keepLegacyJamOnly
+      ? 0
+      : checklistCreatedAtGas_(obj, matchedIdx > -1 ? data[matchedIdx][14] : 0, Date.now());
+    const jamVal = keepLegacyJamOnly
+      ? checklistJamGas_({ jam: existingJam })
+      : checklistJamGas_({ createdAt: effectiveCreatedAt });
     const detailToSave = (obj.detail && typeof obj.detail === 'object')
       ? JSON.parse(JSON.stringify(obj.detail))
       : {};
