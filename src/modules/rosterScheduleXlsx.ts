@@ -65,6 +65,88 @@ export function monthLabelOf(month: string): string {
   return `${ROSTER_MONTH_NAMES[(m || 1) - 1]} ${y}`;
 }
 
+
+/** Hitung hari kerja vs libur: WO dan OFF libur; varian -H tetap hari kerja. */
+export function countRosterShiftCodes(shifts: string[]): { hariKerja: number; hariLibur: number } {
+  let hariKerja = 0;
+  let hariLibur = 0;
+  for (const raw of shifts) {
+    const code = String(raw || '').trim().toUpperCase();
+    if (!code) continue;
+    if (code === 'WO' || code === 'OFF') hariLibur++;
+    else hariKerja++;
+  }
+  return { hariKerja, hariLibur };
+}
+
+export interface SimilarNameMatch {
+  nama: string;
+  candidate: string;
+  reason: string;
+}
+
+function compactName(name: string): string {
+  return String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function commonPrefixLength(a: string, b: string): number {
+  const max = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < max && a[i] === b[i]) i++;
+  return i;
+}
+
+/**
+ * Deteksi nama yang kemungkinan orang yang sama tetapi terpotong/bervariasi,
+ * mis. "Ery Putra" vs "Ery Putra Ramadhan" atau "...TRI INI" vs
+ * "...TRI INDARJATI". Hanya untuk ditandai ke admin, tidak pernah digabung
+ * otomatis: NIK file tidak unik sehingga bukti nama saja tidak cukup.
+ */
+export function findSimilarMemberNames(nama: string, candidates: string[]): SimilarNameMatch[] {
+  const target = compactName(nama);
+  if (target.length < 7) return [];
+  const targetFirst = String(nama || '').trim().split(/\s+/)[0]?.toUpperCase() || '';
+  const matches: SimilarNameMatch[] = [];
+  for (const candidate of candidates) {
+    const other = compactName(candidate);
+    if (!other || other === target) continue;
+    const otherFirst = String(candidate || '').trim().split(/\s+/)[0]?.toUpperCase() || '';
+    if (!targetFirst || targetFirst !== otherFirst) continue;
+    const shorter = Math.min(target.length, other.length);
+    const common = commonPrefixLength(target, other);
+    // Nama terpotong: hampir seluruh nama pendek menjadi awalan nama panjang.
+    if (shorter >= 7 && common / shorter >= 0.85) {
+      matches.push({
+        nama,
+        candidate,
+        reason: 'nama sangat mirip/terpotong',
+      });
+    }
+  }
+  return matches;
+}
+
+export interface SimilarNamePair {
+  a: string;
+  b: string;
+  reason: string;
+}
+
+/** Semua pasangan nama mirip di dalam satu daftar anggota. */
+export function detectSimilarNamePairs(names: string[]): SimilarNamePair[] {
+  const pairs: SimilarNamePair[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < names.length; i++) {
+    for (const match of findSimilarMemberNames(names[i], names.slice(i + 1))) {
+      const key = [names[i], match.candidate].sort().join('|').toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pairs.push({ a: names[i], b: match.candidate, reason: match.reason });
+    }
+  }
+  return pairs;
+}
+
 function normalizeNameKey(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase();
 }
@@ -379,7 +461,7 @@ export async function parseRosterScheduleXlsx(
         warn(`Baris ${row} (${nama}) tanggal ${day}: kode shift kosong.`);
       } else if (!isKnownShiftCode(code)) {
         err(`Kode shift tidak dikenal "${code}" — ${nama}, tanggal ${day} ${monthLabelOf(month)} (baris ${row}).`);
-      } else if (code === 'WO') {
+      } else if (code === 'WO' || code === 'OFF') {
         hariWo++;
       } else {
         hariKerja++;
@@ -573,16 +655,16 @@ function cellFormula(ref: string, style: number, formula: string, cached: number
 }
 
 const RECAP_GROUPS: Array<{ codes: string[] }> = [
-  { codes: ['PO', 'PO1', 'PO2', 'PA', 'PA-H', 'DU1', 'DU2', 'DU4', 'PA/SI', 'PA/MA'] }, // AJ P
-  { codes: ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T2-H', 'T3-H', 'T4-H', 'T5-H'] }, // AK T
-  { codes: ['SI', 'SI-H', 'SO1', 'SO2', 'DU3', 'SI/PA', 'SI/MA'] }, // AL S
+  { codes: ['PO', 'PO-H', 'PO1', 'PO1-H', 'PO2', 'PO2-H', 'PA', 'PA-H', 'DU1', 'DU1-H', 'DU2', 'DU2-H', 'DU4', 'DU4-H', 'PA/SI', 'PA/MA'] }, // AJ P
+  { codes: ['T1', 'T1-H', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T2-H', 'T3-H', 'T4-H', 'T5-H', 'T6-H', 'T7-H'] }, // AK T
+  { codes: ['SI', 'SI-H', 'SO1', 'SO1-H', 'SO2', 'SO2-H', 'DU3', 'DU3-H', 'SI/PA', 'SI/MA'] }, // AL S
   { codes: ['MA', 'MA-H', 'DU4'] }, // AM M (DU4 memang dobel di file contoh)
-  { codes: ['WO'] }, // AN WO
+  { codes: ['WO', 'OFF'] }, // AN WO
   { codes: ['PA1', 'PA1-H', 'PA1/SI', 'PA1/MA'] }, // AO PJ P
   { codes: ['SI1', 'SI1-H', 'PA/SI1', 'SI1/MA'] }, // AP PJ S
   { codes: ['MA1', 'MA1-H', 'MA1/SI'] }, // AQ PJ M
-  { codes: ['O'] }, // AR On Call B
-  { codes: ['OL'] }, // AS On Call L
+  { codes: ['O', 'O-H'] }, // AR On Call B
+  { codes: ['OL', 'OL-H'] }, // AS On Call L
   { codes: ['DM1', 'DM1-H'] }, // AT Duty Nurse pagi
   { codes: ['DM2'] }, // AU sore
   { codes: ['DM2-H'] }, // AV sore-H
@@ -675,8 +757,8 @@ export function buildRosterScheduleXlsx(
       const cached = shifts.filter((c) => group.codes.includes(String(c).toUpperCase())).length;
       cellsXml += cellFormula(`${col}${r}`, S.recap, formula, cached);
     });
-    const hariKerja = shifts.filter((c) => c && String(c).toUpperCase() !== 'WO').length;
-    const hariWo = shifts.filter((c) => String(c).toUpperCase() === 'WO').length;
+    const hariKerja = shifts.filter((c) => c && !['WO', 'OFF'].includes(String(c).toUpperCase())).length;
+    const hariWo = shifts.filter((c) => ['WO', 'OFF'].includes(String(c).toUpperCase())).length;
     cellsXml += cellFormula(`AW${r}`, S.recapTotal,
       `AJ${r}+AK${r}+AL${r}+AM${r}+AO${r}+AP${r}+AQ${r}+AT${r}+AU${r}+AV${r}`, hariKerja);
     cellsXml += cellFormula(`AX${r}`, S.recapTotal, `AN${r}`, hariWo);

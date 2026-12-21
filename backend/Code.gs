@@ -3778,6 +3778,14 @@ function saveRoster(monthStr, entriesObj, actorRole) {
     }
 
     const entries = entriesObj && typeof entriesObj === 'object' ? entriesObj : {};
+    for (var codeKey in entries) {
+      if (!Object.prototype.hasOwnProperty.call(entries, codeKey)) continue;
+      var codeVal = String(entries[codeKey] || '').trim().toUpperCase();
+      if (codeVal && !isKnownRosterShiftCode_(codeVal)) {
+        throw new Error('Kode shift tidak dikenal "' + codeVal + '" pada jadwal manual.');
+      }
+      entries[codeKey] = codeVal;
+    }
     for (var key in entries) {
       if (!Object.prototype.hasOwnProperty.call(entries, key)) continue;
       var lastUnderscore = key.lastIndexOf('_');
@@ -3797,6 +3805,17 @@ function saveRoster(monthStr, entriesObj, actorRole) {
       }
     }
 
+    // Hanya orang terjadwal bulan ini (atau baris import berurutan) yang
+    // ditulis; anggota tanpa jadwal bulan ini tidak dibuatkan baris kosong
+    // agar tabel/download bulan itu tidak menampilkan duplikat kosong.
+    for (var fIdx = memberList.length - 1; fIdx >= 0; fIdx--) {
+      var fMbr = memberList[fIdx];
+      var hasEntry = false;
+      for (var fDay = 1; fDay <= 31; fDay++) {
+        if (String(entries[fMbr.nama + '_' + fDay] || '').trim()) { hasEntry = true; break; }
+      }
+      if (!hasEntry && !(fMbr.urutan > 0)) memberList.splice(fIdx, 1);
+    }
     memberList.forEach(function (mbr, idx) { mbr._seq = idx; });
     memberList.sort(function (a, b) {
       var ua = a.urutan > 0 ? a.urutan : 10000 + a._seq;
@@ -3875,7 +3894,7 @@ function rosterRowToPerson_(row, days) {
   var hariWo = 0;
   var hariKerja = 0;
   shifts.forEach(function (c) {
-    if (c === 'WO') hariWo++;
+    if (c === 'WO' || c === 'OFF') hariWo++;
     else if (c) hariKerja++;
   });
   return {
@@ -3941,14 +3960,333 @@ function getRosterScheduleAdmin(monthStr, actorRole) {
       if (!p.nik) p.nik = memberNik[p.nama.toLowerCase()] || '';
     });
   }
+  var memberRosterMonths = {};
+  for (var rmIdx = 1; rmIdx < result.data.length; rmIdx++) {
+    var rmMonth = formatSheetMonth_(result.data[rmIdx][0]);
+    var rmNama = String(result.data[rmIdx][1] || '').trim();
+    if (!rmMonth || !rmNama || rmNama.charAt(0) === '{') continue;
+    if (!memberRosterMonths[rmNama] || rmMonth > memberRosterMonths[rmNama]) {
+      memberRosterMonths[rmNama] = rmMonth;
+    }
+  }
   return {
     ok: true,
     month: monthInfo.month,
     daysInMonth: monthInfo.days,
     people: people,
     memberNames: readMembersFromSheet_(ss, true).map(function (m) { return m.nama; }),
+    memberRosterMonths: memberRosterMonths,
     monthCounts: rosterMonthCounts_(result.data)
   };
+}
+
+
+function rosterNamesSimilar_(a, b) {
+  function compact(v) { return String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  function firstToken(v) { return String(v || '').trim().split(/\s+/)[0].toUpperCase(); }
+  var ca = compact(a);
+  var cb = compact(b);
+  if (!ca || !cb || ca === cb) return false;
+  if (firstToken(a) !== firstToken(b)) return false;
+  var shorter = Math.min(ca.length, cb.length);
+  if (shorter < 7) return false;
+  var common = 0;
+  while (common < shorter && ca[common] === cb[common]) common++;
+  return common / shorter >= 0.85;
+}
+
+function rosterCodeTotalsByMonth_(rows) {
+  var totals = {};
+  (rows || []).forEach(function (row) {
+    var mk = formatSheetMonth_(row[0]);
+    var nama = String(row[1] || '').trim();
+    if (!mk || !nama || nama.charAt(0) === '{') return;
+    if (!totals[mk]) totals[mk] = { baris: 0, kerja: 0, libur: 0 };
+    totals[mk].baris++;
+    for (var d = 1; d <= 31; d++) {
+      var code = String(row[2 + d] || '').trim().toUpperCase();
+      if (!code) continue;
+      if (code === 'WO' || code === 'OFF') totals[mk].libur++;
+      else totals[mk].kerja++;
+    }
+  });
+  return totals;
+}
+
+/**
+ * Rencanakan penggabungan anggota duplikat (nama terpotong/bervariasi).
+ * Murni terhadap array: rosterRows tanpa header, membersData dengan header.
+ * pairs: [{from, to}] — baris jadwal "from" di semua bulan dipindah ke nama
+ * "to"; bila bulan yang sama punya dua baris, kode digabung sel per sel dan
+ * konflik kode berbeda membatalkan seluruh rencana. Total kode kerja/libur
+ * tiap bulan harus tetap; baris hanya berkurang bila dua baris sebulan
+ * benar-benar menyatu. Tidak menulis apa pun ke sheet.
+ */
+function mergeRosterMemberData_(rosterRows, membersData, pairs, headersLength) {
+  if (!Array.isArray(pairs) || pairs.length < 1 || pairs.length > 20) {
+    throw new Error('Pasangan anggota yang digabung harus 1-20.');
+  }
+  var rows = (rosterRows || []).map(function (r) {
+    var copy = r.slice(0, headersLength);
+    while (copy.length < headersLength) copy.push('');
+    return copy;
+  });
+  var members = (membersData || []).map(function (r) {
+    return [r[0] || '', r[1] || '', r[2] || ''];
+  });
+  if (members.length < 2) throw new Error('Daftar anggota kosong.');
+  var totalsBefore = rosterCodeTotalsByMonth_(rows);
+  var usedNames = {};
+  var cleanPairs = pairs.map(function (pair) {
+    var from = sanitizeSheetText_(pair && pair.from, 120).replace(/\s+/g, ' ');
+    var to = sanitizeSheetText_(pair && pair.to, 120).replace(/\s+/g, ' ');
+    if (!from || !to || from.toLowerCase() === to.toLowerCase()) {
+      throw new Error('Pasangan penggabungan anggota tidak valid.');
+    }
+    [from, to].forEach(function (n) {
+      var k = n.toLowerCase();
+      if (usedNames[k]) throw new Error('Nama "' + n + '" muncul lebih dari sekali pada penggabungan.');
+      usedNames[k] = true;
+    });
+    return { from: from, to: to };
+  });
+  var merged = [];
+  cleanPairs.forEach(function (pair) {
+    var fromKey = pair.from.toLowerCase();
+    var toKey = pair.to.toLowerCase();
+    var fromMemberIdx = -1;
+    var toMemberIdx = -1;
+    for (var i = 1; i < members.length; i++) {
+      var mk = String(members[i][0] || '').trim().toLowerCase();
+      if (mk === fromKey) fromMemberIdx = i;
+      if (mk === toKey) toMemberIdx = i;
+    }
+    if (fromMemberIdx < 0) {
+      throw new Error('Anggota lama "' + pair.from + '" tidak ditemukan; penggabungan dibatalkan.');
+    }
+    var renamedRows = 0;
+    var mergedRows = 0;
+    var toRowByMonth = {};
+    rows.forEach(function (row) {
+      if (String(row[1] || '').trim().toLowerCase() === toKey) {
+        toRowByMonth[formatSheetMonth_(row[0])] = row;
+      }
+    });
+    var nextRows = [];
+    rows.forEach(function (row) {
+      if (String(row[1] || '').trim().toLowerCase() !== fromKey) {
+        nextRows.push(row);
+        return;
+      }
+      var month = formatSheetMonth_(row[0]);
+      var target = toRowByMonth[month];
+      if (!target) {
+        row[1] = pair.to;
+        renamedRows++;
+        nextRows.push(row);
+        return;
+      }
+      for (var d = 1; d <= 31; d++) {
+        var fromCode = String(row[2 + d] || '').trim().toUpperCase();
+        var toCode = String(target[2 + d] || '').trim().toUpperCase();
+        if (fromCode && toCode && fromCode !== toCode) {
+          throw new Error(
+            'Penggabungan dibatalkan: ' + pair.from + ' dan ' + pair.to +
+            ' sama-sama terjadwal ' + month + ' tanggal ' + d +
+            ' dengan kode berbeda (' + fromCode + ' vs ' + toCode + ').'
+          );
+        }
+        if (fromCode && !toCode) target[2 + d] = fromCode;
+      }
+      [2, 35, 36].forEach(function (col) {
+        if (!String(target[col] || '').trim() && String(row[col] || '').trim()) {
+          target[col] = row[col];
+        }
+      });
+      if (!(Number(target[37]) > 0) && Number(row[37]) > 0) target[37] = row[37];
+      mergedRows++;
+    });
+    rows = nextRows;
+    if (toMemberIdx >= 0) {
+      if (!String(members[toMemberIdx][1] || '').trim()) {
+        members[toMemberIdx][1] = members[fromMemberIdx][1] || '';
+      }
+      if (!String(members[toMemberIdx][2] || '').trim()) {
+        members[toMemberIdx][2] = members[fromMemberIdx][2] || '';
+      }
+      members.splice(fromMemberIdx, 1);
+    } else {
+      // Nama tujuan belum jadi anggota: ganti nama di tempat yang sama agar
+      // urutan anggota, NIK, dan tim lama dipertahankan.
+      members[fromMemberIdx][0] = pair.to;
+    }
+    merged.push({ from: pair.from, to: pair.to, renamedRows: renamedRows, mergedRows: mergedRows });
+  });
+  var totalsAfter = rosterCodeTotalsByMonth_(rows);
+  Object.keys(totalsBefore).forEach(function (month) {
+    var before = totalsBefore[month];
+    var after = totalsAfter[month] || { baris: 0, kerja: 0, libur: 0 };
+    if (before.kerja !== after.kerja || before.libur !== after.libur) {
+      throw new Error('Penggabungan dibatalkan: total kode bulan ' + month + ' berubah.');
+    }
+  });
+  return {
+    rosterRows: rows,
+    membersData: members,
+    merged: merged,
+    totalsBefore: totalsBefore,
+    totalsAfter: totalsAfter
+  };
+}
+
+function backupRosterAndMembersFull_(targetSs, rosterData, membersData, headers) {
+  var stamp = Utilities.formatDate(new Date(), APP_TIMEZONE_, 'yyyyMMddHHmmss');
+  function uniqueName(prefix) {
+    var name = prefix + stamp;
+    var suffix = 1;
+    while (targetSs.getSheetByName(name)) {
+      suffix++;
+      name = prefix + stamp + '_' + suffix;
+    }
+    return name;
+  }
+  var rosterBackupName = uniqueName('RBakFull_');
+  var membersBackupName = uniqueName('MBak_');
+  var rosterBackup = targetSs.insertSheet(rosterBackupName);
+  var rosterRows = rosterData.length > 0 ? rosterData : [headers];
+  rosterBackup.getRange(1, 1, rosterRows.length, headers.length).setValues(
+    rosterRows.map(function (r) {
+      var copy = r.slice(0, headers.length);
+      while (copy.length < headers.length) copy.push('');
+      return copy;
+    })
+  );
+  var membersBackup = targetSs.insertSheet(membersBackupName);
+  var memberRows = membersData.length > 0 ? membersData : [['Nama', 'NIK', 'Tim']];
+  membersBackup.getRange(1, 1, memberRows.length, 3).setValues(
+    memberRows.map(function (r) { return [r[0] || '', r[1] || '', r[2] || '']; })
+  );
+  SpreadsheetApp.flush();
+  if (rosterBackup.getLastRow() !== rosterRows.length ||
+      membersBackup.getLastRow() !== memberRows.length) {
+    throw new Error('Backup penuh Roster/Members gagal terverifikasi; perubahan dibatalkan.');
+  }
+  try { rosterBackup.hideSheet(); } catch (e1) {}
+  try { membersBackup.hideSheet(); } catch (e2) {}
+  return { rosterBackupSheet: rosterBackupName, membersBackupSheet: membersBackupName };
+}
+
+/**
+ * Gabungkan anggota duplikat hasil konfirmasi admin di panel Jadwal Dinas.
+ * Backup penuh Roster + Members dibuat dulu; total kode tiap bulan
+ * diverifikasi tetap, dan kegagalan memulihkan potret asal.
+ */
+function mergeRosterMembers(payload, actorRole) {
+  var adminSession = assertAdminActorRole_(actorRole || (payload && payload.actorRole));
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    setupSheets_();
+    var ss = getSpreadsheet_();
+    var sheet = ss.getSheetByName(SHEET_ROSTER);
+    var membersSheet = ss.getSheetByName(SHEET_MEMBERS);
+    if (!sheet || !membersSheet) throw new Error('Sheet Roster/Members tidak ditemukan.');
+    var headers = getRosterHeaders_();
+    var data = sheet.getDataRange().getValues();
+    var membersData = membersSheet.getDataRange().getValues();
+    var plan = mergeRosterMemberData_(
+      data.slice(1), membersData, payload && payload.pairs, headers.length
+    );
+    var targetSs = ENABLE_FIVE_SPREADSHEET_SPLIT
+      ? getSplitDbSpreadsheetByGroup_(getSheetGroupKey_(SHEET_ROSTER))
+      : ss;
+    var backups = backupRosterAndMembersFull_(targetSs, data, membersData, headers);
+    var oldRosterCount = Math.max(0, data.length - 1);
+    var oldMembersCount = membersData.length;
+    try {
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+      if (plan.rosterRows.length > 0) {
+        sheet.getRange(2, 1, plan.rosterRows.length, headers.length).setValues(plan.rosterRows);
+      }
+      if (oldRosterCount > plan.rosterRows.length) {
+        sheet.getRange(2 + plan.rosterRows.length, 1,
+          oldRosterCount - plan.rosterRows.length, headers.length).clearContent();
+      }
+      membersSheet.getRange(1, 1, plan.membersData.length, 3).setValues(plan.membersData);
+      if (oldMembersCount > plan.membersData.length) {
+        membersSheet.getRange(plan.membersData.length + 1, 1,
+          oldMembersCount - plan.membersData.length, 3).clearContent();
+      }
+      SpreadsheetApp.flush();
+      var verifyTotals = rosterCodeTotalsByMonth_(sheet.getDataRange().getValues().slice(1));
+      Object.keys(plan.totalsBefore).forEach(function (month) {
+        var before = plan.totalsBefore[month];
+        var after = verifyTotals[month] || { kerja: 0, libur: 0 };
+        if (before.kerja !== after.kerja || before.libur !== after.libur) {
+          throw new Error('Verifikasi penggabungan gagal pada bulan ' + month + '.');
+        }
+      });
+      var verifyMembers = membersSheet.getDataRange().getValues()
+        .filter(function (r, idx) { return idx > 0 && String(r[0] || '').trim(); }).length;
+      var plannedMembers = plan.membersData
+        .filter(function (r, idx) { return idx > 0 && String(r[0] || '').trim(); }).length;
+      if (verifyMembers !== plannedMembers) {
+        throw new Error('Verifikasi penggabungan gagal: jumlah anggota tidak cocok.');
+      }
+    } catch (writeErr) {
+      try {
+        var originalRows = data.slice(1).map(function (r) {
+          var copy = r.slice(0, headers.length);
+          while (copy.length < headers.length) copy.push('');
+          return copy;
+        });
+        if (originalRows.length > 0) {
+          sheet.getRange(2, 1, originalRows.length, headers.length).setValues(originalRows);
+        }
+        if (plan.rosterRows.length > originalRows.length) {
+          sheet.getRange(2 + originalRows.length, 1,
+            plan.rosterRows.length - originalRows.length, headers.length).clearContent();
+        }
+        membersSheet.getRange(1, 1, membersData.length, 3).setValues(
+          membersData.map(function (r) { return [r[0] || '', r[1] || '', r[2] || '']; })
+        );
+        if (plan.membersData.length > membersData.length) {
+          membersSheet.getRange(membersData.length + 1, 1,
+            plan.membersData.length - membersData.length, 3).clearContent();
+        }
+        SpreadsheetApp.flush();
+      } catch (restoreErr) {
+        throw new Error(
+          'Penggabungan gagal dan pemulihan otomatis juga gagal. Pulihkan manual dari sheet backup "' +
+          backups.rosterBackupSheet + '" dan "' + backups.membersBackupSheet +
+          '". Penyebab awal: ' + (writeErr && writeErr.message ? writeErr.message : writeErr)
+        );
+      }
+      throw writeErr;
+    }
+    appendAuditLog_({
+      actorUsername: adminSession.username,
+      actorName: adminSession.username,
+      actorRole: 'admin',
+      module: 'JADWAL',
+      action: 'MERGE_ROSTER_MEMBERS',
+      targetId: plan.merged.map(function (m) { return m.from + '>' + m.to; }).join('; '),
+      summary: 'Gabung anggota duplikat jadwal: ' + plan.merged.length +
+        ' pasangan, backup ' + backups.rosterBackupSheet + ' + ' + backups.membersBackupSheet
+    });
+    return {
+      ok: true,
+      merged: plan.merged,
+      backupRosterSheet: backups.rosterBackupSheet,
+      backupMembersSheet: backups.membersBackupSheet,
+      membersBefore: oldMembersCount - 1,
+      membersAfter: plan.membersData.length - 1,
+      monthCounts: rosterMonthCounts_(sheet.getDataRange().getValues()),
+      memberNames: readMembersFromSheet_(ss, true).map(function (m) { return m.nama; })
+    };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
@@ -3988,6 +4326,26 @@ function uploadRosterScheduleImport(payload, actorRole) {
       jabatan: sanitizeSheetText_(p && p.jabatan, 120),
       shifts: shifts
     };
+  });
+
+  // Pemetaan nama terpotong yang sudah dikonfirmasi admin di preview:
+  // anggota lama "from" digabung ke nama file "to" (jadwal bulan lain ikut
+  // pindah nama). Tanpa konfirmasi ini import tidak pernah menggabung.
+  var nameMappings = payload && Array.isArray(payload.nameMappings) ? payload.nameMappings : [];
+  if (nameMappings.length > 20) throw new Error('Pemetaan nama import melebihi batas 20.');
+  nameMappings = nameMappings.map(function (pair) {
+    var from = sanitizeSheetText_(pair && pair.from, 120).replace(/\s+/g, ' ');
+    var to = sanitizeSheetText_(pair && pair.to, 120).replace(/\s+/g, ' ');
+    if (!from || !to || from.toLowerCase() === to.toLowerCase()) {
+      throw new Error('Pemetaan nama import tidak valid.');
+    }
+    if (!seenNames[to.toLowerCase()]) {
+      throw new Error('Pemetaan nama tujuan "' + to + '" tidak ada pada file import.');
+    }
+    if (seenNames[from.toLowerCase()]) {
+      throw new Error('Pemetaan nama asal "' + from + '" juga ada pada file import.');
+    }
+    return { from: from, to: to };
   });
 
   var lock = LockService.getScriptLock();
@@ -4049,13 +4407,55 @@ function uploadRosterScheduleImport(payload, actorRole) {
     var membersSheet = ss.getSheetByName(SHEET_MEMBERS);
     var membersData = membersSheet ? membersSheet.getDataRange().getValues() : [];
     var originalMembersData = membersData.map(function (r) { return [r[0] || '', r[1] || '', r[2] || '']; });
+    // Penjaga server: nama file yang mirip anggota lama tetapi belum
+    // dikonfirmasi sebagai orang yang sama tidak boleh diam-diam menjadi
+    // anggota baru. Admin harus mengonfirmasi pemetaan di preview.
+    var mappedTo = {};
+    nameMappings.forEach(function (m) { mappedTo[m.to.toLowerCase()] = true; });
+    var existingMemberNames = [];
+    for (var em = 1; em < membersData.length; em++) {
+      var emName = String(membersData[em][0] || '').trim();
+      if (emName) existingMemberNames.push(emName);
+    }
+    cleanPeople.forEach(function (person) {
+      var exact = existingMemberNames.some(function (n) {
+        return n.toLowerCase() === person.nama.toLowerCase();
+      });
+      if (exact || mappedTo[person.nama.toLowerCase()]) return;
+      var similar = existingMemberNames.filter(function (n) {
+        return rosterNamesSimilar_(person.nama, n);
+      });
+      if (similar.length > 0) {
+        throw new Error(
+          'Import dibatalkan: nama file "' + person.nama + '" mirip anggota lama "' +
+          similar[0] + '". Konfirmasi di preview apakah orang yang sama agar ' +
+          'tidak menambah anggota duplikat.'
+        );
+      }
+    });
+    var mergedMembers = [];
+    var fullBackups = null;
+    var keptTotalsAfterMerge = null;
+    if (nameMappings.length > 0) {
+      var mergePlan = mergeRosterMemberData_(keptRows, membersData, nameMappings, headers.length);
+      fullBackups = backupRosterAndMembersFull_(targetSs, data, membersData, headers);
+      keptRows = mergePlan.rosterRows;
+      membersData = mergePlan.membersData;
+      mergedMembers = mergePlan.merged;
+      keptTotalsAfterMerge = mergePlan.totalsAfter;
+      mergedMembers.forEach(function (m) {
+        var toKey = m.to.toLowerCase();
+        var fromKey = m.from.toLowerCase();
+        if (!existingTim[toKey] && existingTim[fromKey]) existingTim[toKey] = existingTim[fromKey];
+      });
+    }
     var memberIndexByName = {};
     for (var mb = 1; mb < membersData.length; mb++) {
       var mbName = String(membersData[mb][0] || '').trim().toLowerCase();
       if (mbName && memberIndexByName[mbName] === undefined) memberIndexByName[mbName] = mb;
     }
     var addedMembers = [];
-    var membersChanged = false;
+    var membersChanged = mergedMembers.length > 0;
     cleanPeople.forEach(function (person) {
       var k = person.nama.toLowerCase();
       if (memberIndexByName[k] === undefined) {
@@ -4087,6 +4487,10 @@ function uploadRosterScheduleImport(payload, actorRole) {
         membersSheet.getRange(1, 1, membersData.length, 3).setValues(
           membersData.map(function (r) { return [r[0] || '', r[1] || '', r[2] || '']; })
         );
+        if (originalMembersData.length > membersData.length) {
+          membersSheet.getRange(membersData.length + 1, 1,
+            originalMembersData.length - membersData.length, 3).clearContent();
+        }
       }
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
       if (allRows.length > 0) {
@@ -4107,6 +4511,16 @@ function uploadRosterScheduleImport(payload, actorRole) {
             verify[v].shifts.join('|') !== cleanPeople[v].shifts.join('|')) {
           throw new Error('Verifikasi import gagal pada baris ' + cleanPeople[v].nama + '.');
         }
+      }
+      if (keptTotalsAfterMerge) {
+        var allTotals = rosterCodeTotalsByMonth_(sheet.getDataRange().getValues().slice(1));
+        Object.keys(keptTotalsAfterMerge).forEach(function (month) {
+          var expected = keptTotalsAfterMerge[month];
+          var actual = allTotals[month] || { kerja: 0, libur: 0 };
+          if (expected.kerja !== actual.kerja || expected.libur !== actual.libur) {
+            throw new Error('Verifikasi import gagal: total kode bulan lain ' + month + ' berubah.');
+          }
+        });
       }
     } catch (writeErr) {
       // Pulihkan seluruh isi Roster dari potret sebelum import.
@@ -4150,7 +4564,11 @@ function uploadRosterScheduleImport(payload, actorRole) {
       action: 'IMPORT_ROSTER_SCHEDULE',
       targetId: monthInfo.month,
       summary: 'Import jadwal tim ' + monthInfo.month + ': ' + cleanPeople.length +
-        ' orang, backup ' + backupName + ' (' + oldMonthRows.length + ' baris lama)'
+        ' orang, backup ' + backupName + ' (' + oldMonthRows.length + ' baris lama)' +
+        (mergedMembers.length > 0
+          ? ', gabung ' + mergedMembers.length + ' anggota duplikat, backup penuh ' +
+            fullBackups.rosterBackupSheet + ' + ' + fullBackups.membersBackupSheet
+          : '')
     });
     return {
       ok: true,
@@ -4160,6 +4578,9 @@ function uploadRosterScheduleImport(payload, actorRole) {
       backupSheet: backupName,
       backupRows: oldMonthRows.length,
       addedMembers: addedMembers,
+      mergedMembers: mergedMembers,
+      backupFullRosterSheet: fullBackups ? fullBackups.rosterBackupSheet : '',
+      backupFullMembersSheet: fullBackups ? fullBackups.membersBackupSheet : '',
       rosterEntries: cleanPeople.reduce(function (acc, person) {
         person.shifts.forEach(function (code, dIdx) {
           if (code) acc[person.nama + '_' + (dIdx + 1)] = code;
@@ -7041,6 +7462,7 @@ function getRpcAllowlist_() {
     saveRoster: saveRoster,
     getRosterScheduleAdmin: getRosterScheduleAdmin,
     uploadRosterScheduleImport: uploadRosterScheduleImport,
+    mergeRosterMembers: mergeRosterMembers,
     saveUtilityLog: saveUtilityLog,
     savePdamLog: savePdamLog,
     deletePdamLog: deletePdamLog,
