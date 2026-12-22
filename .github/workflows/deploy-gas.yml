@@ -48,6 +48,7 @@ jobs:
           printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
           mkdir -p ./gas-deploy
           clasp clone "$GAS_SCRIPT_ID" --rootDir ./gas-deploy
+          node -e "const fs=require('fs');const p='./gas-deploy/appsscript.json';const m=JSON.parse(fs.readFileSync(p,'utf8'));m.webapp={...(m.webapp||{}),executeAs:'USER_DEPLOYING',access:'ANYONE_ANONYMOUS'};fs.writeFileSync(p,JSON.stringify(m,null,2)+'\\n');console.log('Manifest webapp:',JSON.stringify(m.webapp));"
           if [ -f ./gas-deploy/Kode.js ] || [ -f ./gas-deploy/Kode.gs ]; then
             rm -f ./gas-deploy/Code.js ./gas-deploy/Code.gs
             if [ -f ./gas-deploy/Kode.js ]; then
