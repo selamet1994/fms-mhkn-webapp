@@ -1,0 +1,102 @@
+// Uji regresi urutan kelompok menu web FMS (pratinjau disetujui 2026-12-22).
+// Jalankan: npm run test:menu
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const legacy = fs.readFileSync(path.join(__dirname, '..', 'public', 'legacy', 'app.js'), 'utf8');
+
+// Segmen definisi menu utama (array `fe` di komponen header $p).
+const menuStart = legacy.indexOf('fe=(0,N.useMemo)(()=>[{id:`home`');
+assert.ok(menuStart >= 0, 'definisi menu utama fe tidak ditemukan');
+const menuEnd = legacy.indexOf('],[e,r,h,i,o,s,a,c,l,u,d,f,p,m])', menuStart);
+assert.ok(menuEnd > menuStart, 'akhir definisi menu fe tidak ditemukan');
+const menu = legacy.slice(menuStart, menuEnd);
+
+let passed = 0;
+function check(name, fn) {
+  fn();
+  passed++;
+  console.log(`PASS ${name}`);
+}
+
+function groupIndex(id, label) {
+  const idx = menu.indexOf(`{id:\`${id}\`,label:\`${label}\``);
+  assert.ok(idx >= 0, `kelompok ${label} (${id}) tidak ditemukan`);
+  return idx;
+}
+
+check('urutan kelompok persis pratinjau: Home, SDM & SPO, Operasional, Utilitas & Energi, Aset & PPM, Biomedis, Tiket Portal', () => {
+  const groups = [
+    ['home', 'Home'],
+    ['sdm-spo', 'SDM & SPO'],
+    ['operasional', 'Operasional'],
+    ['utilitas', 'Utilitas & Energi'],
+    ['aset-ppm', 'Aset & PPM'],
+    ['biomedis', 'Biomedis'],
+    ['portal-tickets', 'Tiket Portal'],
+  ];
+  const positions = groups.map(([id, label]) => groupIndex(id, label));
+  const sorted = [...positions].sort((a, b) => a - b);
+  assert.deepEqual(positions, sorted, `urutan kelompok salah: ${groups.map((g, i) => `${g[1]}@${positions[i]}`).join(', ')}`);
+});
+
+check('urutan item SDM & SPO: Perpustakaan SPO, Training FMS, Kuis Mingguan', () => {
+  const start = groupIndex('sdm-spo', 'SDM & SPO');
+  const end = groupIndex('operasional', 'Operasional');
+  const seg = menu.slice(start, end);
+  const items = ['spo', 'training', 'weekly-quiz'].map((id) => seg.indexOf(`{id:\`${id}\``));
+  assert.ok(items.every((i) => i >= 0), 'item SDM & SPO hilang');
+  assert.deepEqual(items, [...items].sort((a, b) => a - b));
+});
+
+check('urutan item Operasional, Utilitas & Energi, Biomedis sesuai pratinjau', () => {
+  const order = [
+    'reports', 'technical-meeting', 'roster', 'daily-checklist',
+    'utilities', 'panel-kwh', 'utility-test', 'tools-ike-sni', 'kpi-keandalan-utilitas',
+    'biomedis:aset', 'biomedis:kalibrasi', 'biomedis:penjadwalan-ppm',
+    'biomedis:uji-fungsi', 'biomedis:mutasi', 'biomedis:repair',
+  ];
+  const positions = order.map((id) => {
+    const idx = menu.indexOf(`{id:\`${id}\``);
+    assert.ok(idx >= 0, `item ${id} hilang`);
+    return idx;
+  });
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
+});
+
+check('semua menu lama tetap ada (tidak ada yang dihapus)', () => {
+  const ids = [
+    'home', 'sdm-spo', 'operasional', 'utilitas', 'aset-ppm', 'biomedis', 'portal-tickets',
+    'spo', 'training', 'weekly-quiz',
+    'reports', 'technical-meeting', 'roster', 'daily-checklist',
+    'utilities', 'panel-kwh', 'utility-test', 'tools-ike-sni', 'kpi-keandalan-utilitas',
+    'fms-assets', 'ppm-hvac', 'equipment-history', 'inventory', 'permintaan-part',
+    'as-built-drawing', 'vendor-ba',
+    'biomedis:aset', 'biomedis:kalibrasi', 'biomedis:penjadwalan-ppm',
+    'biomedis:uji-fungsi', 'biomedis:mutasi', 'biomedis:repair',
+  ];
+  for (const id of ids) assert.ok(menu.includes(`{id:\`${id}\``), `menu ${id} hilang`);
+});
+
+check('badge angka tetap dari data (bukan angka pratinjau statis)', () => {
+  assert.ok(menu.includes('label:`Perpustakaan SPO`') && /Perpustakaan SPO`.{0,220}?badge:a/.test(menu), 'badge SPO harus dari spoCount (a)');
+  assert.ok(/Training FMS`.{0,220}?badge:c/.test(menu), 'badge Training harus dari trainingCount (c)');
+  assert.ok(/Laporan Harian`.{0,220}?badge:r/.test(menu), 'badge Laporan Harian harus dari reportsCount (r)');
+  assert.ok(/Tiket Portal`.{0,220}?badge:p/.test(menu), 'badge Tiket Portal harus dari portalTicketsCount (p)');
+  assert.ok(/Aset Medis`.{0,220}?badge:o/.test(menu), 'badge Aset Medis harus dari biomedisCount (o)');
+  assert.ok(/Complain & Repair`.{0,220}?badge:s/.test(menu), 'badge Complain & Repair harus dari biomedisOpenRepairs (s)');
+});
+
+check('desktop dan drawer HP memakai array urutan yang sama', () => {
+  assert.ok(legacy.includes('children:fe.map(e=>'), 'navigasi desktop harus memetakan fe langsung');
+  assert.ok(legacy.includes('children:fe.filter(e=>e.id!==`home`).map(e=>'), 'drawer HP harus memetakan fe tanpa Home (SDM & SPO paling atas)');
+});
+
+check('buka-tutup kelompok tidak mengacak urutan (satu dropdown terbuka, awal tertutup)', () => {
+  assert.ok(legacy.includes('[ae,D]=(0,N.useState)(()=>({}))'), 'status awal kelompok harus tertutup semua');
+  assert.ok(legacy.includes('D(t=>({[e.id]:!t?.[e.id]}))'), 'toggle harus membuka satu kelompok saja');
+  assert.ok(!legacy.includes('D(t=>({...t,[e.id]:!t?.[e.id]}))'), 'toggle lama multi-terbuka harus hilang');
+});
+
+console.log(`\n${passed} test lulus.`);

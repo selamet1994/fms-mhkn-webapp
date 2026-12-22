@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test:roster": "node --experimental-strip-types tests/roster-schedule.test.mjs",
-    "test:ceklis-jam": "node tests/daily-checklist-created-time.test.cjs"
+    "test:ceklis-jam": "node tests/daily-checklist-created-time.test.cjs",
+    "test:menu": "node tests/menu-order.test.cjs"
   },
   "dependencies": {
     "qrcode": "^1.5.4",
