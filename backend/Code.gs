@@ -12746,7 +12746,7 @@ function buildFmsAssetRowValues_(item, now) {
 function saveFmsAsset(item, actorRole) {
   assertWritableActorRole_(actorRole);
   if (!item || typeof item !== 'object' || !item.id) {
-    throw new Error('Data Aset FMS tidak valid.');
+    throw new Error('Data Inventaris FMS tidak valid.');
   }
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
@@ -12772,7 +12772,7 @@ function saveFmsAsset(item, actorRole) {
 function saveFmsAssetsBatch(items, actorRole, skipReturnList) {
   assertWritableActorRole_(actorRole);
   if (!Array.isArray(items) || items.length === 0) {
-    throw new Error('Daftar import Aset FMS kosong.');
+    throw new Error('Daftar import Inventaris FMS kosong.');
   }
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -12840,7 +12840,7 @@ function deleteFmsAsset(id, actorRole) {
       module: 'ASET_FMS',
       action: 'DELETE_ASSET',
       targetId: String(id || ''),
-      summary: 'Menghapus Aset FMS ' + String(id || '')
+      summary: 'Menghapus Inventaris FMS ' + String(id || '')
     });
     return { ok: true, id: String(id), fmsAssets: readFmsAssetsFromSheet_(ss) };
   } finally {
@@ -14468,7 +14468,7 @@ function buildFmsAiContext_(question, monthOverride) {
         ringkasanPerKategori: byCat,
         daftarAsetTerkait: matchedFms
       };
-      sources.push('Daftar Aset FMS');
+      sources.push('Daftar Inventaris FMS');
     } catch (e) {}
   }
 
@@ -14924,7 +14924,7 @@ const QUIZ_TOPICS_BY_TEAM_ = {
     1: 'Keselamatan Listrik Alat Medis, Infusion Pump & Patient Monitor',
     2: 'Ventilator, Mesin Anestesi & Alat Terapi Kritis',
     3: 'Kalibrasi, PPM & Regulasi Alat Kesehatan Rumah Sakit',
-    4: 'Troubleshooting, Uji Fungsi & Manajemen Aset Alat Medis'
+    4: 'Troubleshooting, Uji Fungsi & Manajemen Inventaris Alat Medis'
   }
 };
 

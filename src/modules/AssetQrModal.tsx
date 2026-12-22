@@ -39,7 +39,7 @@ function normalizeAssets(
       code,
       name: str(a.namaItem) || code,
       location: str(a.lokasi),
-      category: str(a.kategori) || 'Aset FMS',
+      category: str(a.kategori) || 'Inventaris FMS',
       merk: str(a.merk),
       serial: str(a.serialNumber),
       view: 'fms-assets',
@@ -249,7 +249,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
       }
       const link = document.createElement('a');
       link.href = canvas.toDataURL('image/png');
-      link.download = `label-qr-aset-massal-${chosen.length}.png`;
+      link.download = `label-qr-inventaris-massal-${chosen.length}.png`;
       link.click();
     } finally {
       setMassBusy(false);
@@ -265,7 +265,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
     let stopped = false;
     const Detector = (window as unknown as { BarcodeDetector?: new (o: object) => { detect: (v: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> } }).BarcodeDetector;
     if (!Detector || !navigator.mediaDevices?.getUserMedia) {
-      setScanMsg('Scanner kamera tidak didukung browser ini. Ketik kode aset di pencarian, atau scan label pakai kamera HP biasa.');
+      setScanMsg('Scanner kamera tidak didukung browser ini. Ketik kode inventaris di pencarian, atau scan label pakai kamera HP biasa.');
       return;
     }
     const detector = new Detector({ formats: ['qr_code'] });
@@ -301,7 +301,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
         };
         void tick();
       })
-      .catch(() => setScanMsg('Izin kamera ditolak. Aktifkan izin kamera, atau ketik kode aset manual.'));
+      .catch(() => setScanMsg('Izin kamera ditolak. Aktifkan izin kamera, atau ketik kode inventaris manual.'));
     return () => {
       stopped = true;
       window.cancelAnimationFrame(raf);
@@ -329,7 +329,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
     const w = window.open('', '_blank');
     if (!w) return;
     w.document.write(
-      `<!doctype html><html><head><meta charset="utf-8"><title>Cetak Stiker QR Aset FMS</title>` +
+      `<!doctype html><html><head><meta charset="utf-8"><title>Cetak Stiker QR Inventaris FMS</title>` +
         `<style>@page{size:A4 portrait;margin:8mm}*{box-sizing:border-box;font-family:Arial,sans-serif}` +
         `body{margin:0}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:6mm}` +
         `.card{border:2px solid #0f766e;border-radius:4mm;padding:4mm;display:flex;gap:4mm;align-items:center;page-break-inside:avoid}` +
@@ -353,7 +353,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
       className="fms-ops-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="QR Label Aset"
+      aria-label="QR Label Inventaris"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -361,9 +361,9 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
       <div className="fms-ops-modal" style={{ maxWidth: 760, width: '96vw' }}>
         <div className="fms-ops-header">
           <div>
-            <h2>▦ Cetak Stiker QR Aset FMS</h2>
+            <h2>▦ Cetak Stiker QR Inventaris FMS</h2>
             <p>
-              Tempel di fisik peralatan · Scan lewat tombol “Scan QR Aset” atau kamera HP untuk membuka riwayat,
+              Tempel di fisik peralatan · Scan lewat tombol “Scan QR Inventaris” atau kamera HP untuk membuka riwayat,
               dan tiket peralatan tersebut.
             </p>
           </div>
@@ -377,7 +377,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
           className="fms-setup-input"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Cari kode aset, nama peralatan, lokasi, merk..."
+          placeholder="Cari kode inventaris, nama peralatan, lokasi, merk..."
           style={{ marginBottom: 10 }}
         />
 
@@ -398,7 +398,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
 
         {assets.length === 0 ? (
           <div style={{ padding: 18, textAlign: 'center', fontSize: 12.5, opacity: 0.8 }}>
-            Data aset belum termuat. Tunggu sinkronisasi selesai, lalu buka lagi menu ini.
+            Data inventaris belum termuat. Tunggu sinkronisasi selesai, lalu buka lagi menu ini.
           </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
@@ -431,7 +431,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
                   🖨 Cetak A4 ({checked.size > 0 ? checked.size : selected ? 1 : 0})
                 </button>
                 <button type="button" className="fms-btn-secondary" onClick={() => setScanOpen((v) => !v)}>
-                  📷 Scan QR Aset
+                  📷 Scan QR Inventaris
                 </button>
               </div>
               <div style={{ maxHeight: 340, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -474,7 +474,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
               ))}
               {filtered.length === 0 && (
                 <div style={{ fontSize: 12, opacity: 0.75, padding: 12, textAlign: 'center' }}>
-                  Tidak ada aset yang cocok.
+                  Tidak ada inventaris yang cocok.
                 </div>
               )}
               </div>
@@ -483,7 +483,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
             <div>
               {!selected ? (
                 <div style={{ padding: 18, textAlign: 'center', fontSize: 12.5, opacity: 0.8 }}>
-                  Pilih aset di sebelah kiri untuk membuat label QR-nya.
+                  Pilih inventaris di sebelah kiri untuk membuat label QR-nya.
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -532,7 +532,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
                         onNavigate(selected.view);
                       }}
                     >
-                      Buka Data Aset
+                      Buka Data Inventaris
                     </button>
                   </div>
 
@@ -554,7 +554,7 @@ export const AssetQrModal: React.FC<AssetQrModalProps> = ({
 
                   {detailRows.length > 0 && (
                     <details style={{ fontSize: 12 }}>
-                      <summary style={{ cursor: 'pointer', fontWeight: 700 }}>Detail data aset</summary>
+                      <summary style={{ cursor: 'pointer', fontWeight: 700 }}>Detail data inventaris</summary>
                       <div style={{ marginTop: 8, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px' }}>
                         {detailRows.map(([k, v]) => (
                           <React.Fragment key={k}>

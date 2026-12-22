@@ -3,7 +3,7 @@ import { callGas } from '../services/gasBridge';
 import { buildPengajuanXlsx } from './permintaanPartXlsx';
 
 /**
- * Permintaan Part / Barang — halaman menu biasa di grup Aset & PPM
+ * Permintaan Part / Barang — halaman menu biasa di grup Inventaris & PPM
  * (view permintaan-part), gaya C terang + A gelap seperti menu lain.
  * Alur: Menunggu Persetujuan -> Disetujui -> Dipesan -> Datang -> Selesai
  * (atau Ditolak). Persetujuan & perubahan status khusus admin/Kanit.
@@ -379,7 +379,7 @@ export const PermintaanPartModal: React.FC<Props> = ({ open, isAdmin = false, ca
       <div className="fms-monthly-shell fms-kpi-page-shell">
         <div className="fms-monthly-header">
           <div>
-            <span className="fms-monthly-kicker">Aset &amp; PPM · Mayapada Hospital Kuningan</span>
+            <span className="fms-monthly-kicker">Inventaris &amp; PPM · Mayapada Hospital Kuningan</span>
             <h2>Permintaan Part / Barang</h2>
             <p>Menunggu Persetujuan → Disetujui → Dipesan → Datang → Selesai. Persetujuan oleh admin/Kanit FMS.</p>
           </div>

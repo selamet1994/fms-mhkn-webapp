@@ -239,7 +239,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   }, [kpiPageOpen]);
 
   // Permintaan Part / Barang: halaman menu biasa (view permintaan-part)
-  // di grup Aset & PPM, dirender penuh di area konten utama seperti KPI.
+  // di grup Inventaris & PPM, dirender penuh di area konten utama seperti KPI.
   const partPageOpen = loggedIn && currentView === 'permintaan-part';
   useEffect(() => {
     if (!partPageOpen) {
@@ -343,8 +343,8 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
       if (text.includes(q)) {
         hits.push({
           id: `fa-${i}`,
-          category: 'Aset FMS',
-          title: String(a.namaItem || a.kodeAset || 'Aset'),
+          category: 'Inventaris FMS',
+          title: String(a.namaItem || a.kodeAset || 'Inventaris'),
           subtitle: `${a.serialNumber || a.merk || (a.no ? `No.${a.no}` : '-')} · ${a.lokasi || '-'}`,
           view: 'fms-assets',
         });
@@ -554,7 +554,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
           <button
             type="button"
             onClick={openAssetQr}
-            title="Cetak Stiker QR Aset FMS — tempel di peralatan, scan untuk riwayat & status"
+            title="Cetak Stiker QR Inventaris FMS — tempel di peralatan, scan untuk riwayat & status"
             style={{
               border: '1px solid rgba(45,212,191,0.5)',
               background: 'rgba(19,78,74,0.88)',
@@ -677,7 +677,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
             <div className="fms-ops-header">
               <div>
                 <h2>Pencarian Cepat FMS</h2>
-                <p>Cari Aset FMS, Alat Medis, Sparepart, Tiket Portal, SPO &amp; Laporan (Ctrl+K)</p>
+                <p>Cari Inventaris FMS, Alat Medis, Sparepart, Tiket Portal, SPO &amp; Laporan (Ctrl+K)</p>
               </div>
               <button type="button" className="fms-ops-close" onClick={() => setSearchOpen(false)}>
                 ✕

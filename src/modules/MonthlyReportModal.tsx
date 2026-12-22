@@ -462,7 +462,7 @@ export const MonthlyReportModal: React.FC<Props> = ({ open, userName = '', snaps
       item('Portal','Total YTD sama dengan jumlah status YTD', draft.portal.ytdTotal, calc.portalYtdStatusTotal, calc.portalYtdDiff === 0, `Selisih ${fmt(calc.portalYtdDiff)} tiket YTD perlu diperiksa.`),
       item('PM','Compliance riwayat sama dengan hitungan tabel PM', `${fmt(draft.pm.reportedCompliance,2)}%`, pct(calc.pmCompliance), Math.abs(draft.pm.reportedCompliance / 100 - calc.pmCompliance) < 0.0005, 'Samakan definisi selesai vs selesai tepat waktu.'),
       item('Self assessment','CCTV total sama dengan baik + tidak baik', num(cctv?.total), num(cctv?.good) + num(cctv?.bad), num(cctv?.total) === num(cctv?.good) + num(cctv?.bad), 'Periksa total/kondisi CCTV.'),
-      item('Self assessment','Alarm total sama dengan baik + tidak baik', num(alarm?.total), num(alarm?.good) + num(alarm?.bad), num(alarm?.total) === num(alarm?.good) + num(alarm?.bad), 'Samakan total alarm dengan daftar aset.'),
+      item('Self assessment','Alarm total sama dengan baik + tidak baik', num(alarm?.total), num(alarm?.good) + num(alarm?.bad), num(alarm?.total) === num(alarm?.good) + num(alarm?.bad), 'Samakan total alarm dengan daftar inventaris.'),
       item('Pompa','Total pompa breakdown sama dengan self assessment', num(pumpRate?.total), num(pumpSelf?.total), num(pumpRate?.total) === num(pumpSelf?.total), 'Tentukan definisi pompa yang dihitung.'),
       item('Panel','Panel self assessment sama dengan total infrared', num(panelSelf?.total), draft.kpi.infraredTotal, num(panelSelf?.total) === draft.kpi.infraredTotal, 'Samakan daftar panel atau jelaskan cakupan infrared.'),
       item('Kalibrasi','Alat wajib sama dengan sudah kalibrasi / terjelaskan', draft.calibration.required, draft.calibration.done, draft.calibration.required === draft.calibration.done, 'Jelaskan selisih alat belum/tidak wajib/beda cakupan.'),
@@ -630,7 +630,7 @@ export const MonthlyReportModal: React.FC<Props> = ({ open, userName = '', snaps
         {snapshotHint && (
           <div className="fms-monthly-detected">
             <strong>Data web terdeteksi ({snapshotHint.month})</strong>
-            <span>Laporan harian bulan ini {fmt(snapshotHint.reportsThisMonth)} · Portal tercatat {fmt(snapshotHint.portalTotal)} ({fmt(snapshotHint.portalOpen)} aktif) · Aset FMS {fmt(snapshotHint.fmsAssets)} · Alat medis {fmt(snapshotHint.biomedisAssets)} · Ceklis {fmt(snapshotHint.checklistRecords)} · Log utilitas {fmt(snapshotHint.utilityLogs)}. Angka ini hanya petunjuk snapshot, belum otomatis menimpa form karena definisi laporan bulanan perlu disamakan.</span>
+            <span>Laporan harian bulan ini {fmt(snapshotHint.reportsThisMonth)} · Portal tercatat {fmt(snapshotHint.portalTotal)} ({fmt(snapshotHint.portalOpen)} aktif) · Inventaris FMS {fmt(snapshotHint.fmsAssets)} · Alat medis {fmt(snapshotHint.biomedisAssets)} · Ceklis {fmt(snapshotHint.checklistRecords)} · Log utilitas {fmt(snapshotHint.utilityLogs)}. Angka ini hanya petunjuk snapshot, belum otomatis menimpa form karena definisi laporan bulanan perlu disamakan.</span>
           </div>
         )}
 

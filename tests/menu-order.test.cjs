@@ -26,13 +26,13 @@ function groupIndex(id, label) {
   return idx;
 }
 
-check('urutan kelompok persis pratinjau: Home, SDM & SPO, Operasional, Utilitas & Energi, Aset & PPM, Biomedis, Tiket Portal', () => {
+check('urutan kelompok persis pratinjau: Home, SDM & SPO, Operasional, Utilitas & Energi, Inventaris & PPM, Biomedis, Tiket Portal', () => {
   const groups = [
     ['home', 'Home'],
     ['sdm-spo', 'SDM & SPO'],
     ['operasional', 'Operasional'],
     ['utilitas', 'Utilitas & Energi'],
-    ['aset-ppm', 'Aset & PPM'],
+    ['aset-ppm', 'Inventaris & PPM'],
     ['biomedis', 'Biomedis'],
     ['portal-tickets', 'Tiket Portal'],
   ];
@@ -84,7 +84,7 @@ check('badge angka tetap dari data (bukan angka pratinjau statis)', () => {
   assert.ok(/Training FMS`.{0,220}?badge:c/.test(menu), 'badge Training harus dari trainingCount (c)');
   assert.ok(/Laporan Harian`.{0,220}?badge:r/.test(menu), 'badge Laporan Harian harus dari reportsCount (r)');
   assert.ok(/Tiket Portal`.{0,220}?badge:p/.test(menu), 'badge Tiket Portal harus dari portalTicketsCount (p)');
-  assert.ok(/Aset Medis`.{0,220}?badge:o/.test(menu), 'badge Aset Medis harus dari biomedisCount (o)');
+  assert.ok(/Inventaris Medis`.{0,220}?badge:o/.test(menu), 'badge Inventaris Medis harus dari biomedisCount (o)');
   assert.ok(/Complain & Repair`.{0,220}?badge:s/.test(menu), 'badge Complain & Repair harus dari biomedisOpenRepairs (s)');
 });
 

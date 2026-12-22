@@ -659,8 +659,8 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
     void saveConfig({ unitId: d.unitId, nama: d.nama, merk: d.merk, serial: d.serial, ruangan: d.ruangan, hariKerja: d.hariKerja, jamPerHari: d.jamPerHari, target: d.target, removed: true });
   };
 
-  // Sumber alat: data Aset FMS yang sudah ada di web (tanpa duplikasi master
-  // aset; konfigurasi KPI hanya menyimpan referensi id/kode aset + snapshot
+  // Sumber alat: data Inventaris FMS yang sudah ada di web (tanpa duplikasi master
+  // inventaris; konfigurasi KPI hanya menyimpan referensi id/kode inventaris + snapshot
   // nama/merk/serial/ruangan untuk laporan).
   const UTILITY_RE = /(genset|chiller|ahu|fcu|boiler|lift|elevator|ups|pompa|stp|wtp|panel|fire|hvac|elektrikal|mep|plumbing|utilitas|trafo|kompresor|cooling|tower|water|air bersih|air kotor|gas medis|vakum|vacuum)/i;
   const allAssetOptions = fmsAssets
@@ -683,7 +683,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
 
   const addFromAsset = () => {
     const a = assetOptions.find((x) => x.code === addAssetCode);
-    if (!a) return setError('Pilih aset FMS dulu sebelum menambahkannya ke daftar pantau.');
+    if (!a) return setError('Pilih inventaris FMS dulu sebelum menambahkannya ke daftar pantau.');
     void saveConfig({ unitId: `kpi-asset-${a.code}`, nama: a.nama, merk: a.merk, serial: a.serial, ruangan: a.ruangan, hariKerja: 26, jamPerHari: 12, target: 98, removed: false });
     setAddAssetCode('');
   };
@@ -1120,7 +1120,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
             <>
               <p className="fms-monthly-help">
                 Daftar bawaan (Genset, Chiller, AHU, Boiler, Lift, UPS, Pompa Air, STP/WTP, Panel Distribusi, Fire Alarm) adalah
-                contoh yang bisa diubah admin. Admin dapat menambah alat dari Aset FMS atau manual, menghapusnya dari daftar pantau,
+                contoh yang bisa diubah admin. Admin dapat menambah alat dari Inventaris FMS atau manual, menghapusnya dari daftar pantau,
                 dan mengatur hari kerja/bulan, jam operasional/hari, serta target KPI per alat. Perubahan tersinkron ke Spreadsheet.
               </p>
               {devices.map((d) => {
@@ -1150,16 +1150,16 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
                 );
               })}
               <div className="fms-monthly-card">
-                <b>Tambah alat dari Aset FMS</b>
+                <b>Tambah alat dari Inventaris FMS</b>
                 <p className="fms-monthly-help">
-                  Daftar alat diambil dari data Aset FMS yang sudah ada di web — tidak menduplikasi master aset;
-                  konfigurasi KPI hanya menyimpan referensi asetnya. {allAssetOptions.length} aset belum dipantau
+                  Daftar alat diambil dari data Inventaris FMS yang sudah ada di web — tidak menduplikasi master inventaris;
+                  konfigurasi KPI hanya menyimpan referensi asetnya. {allAssetOptions.length} inventaris belum dipantau
                   {utilityOnly && !assetQuery ? `, ${assetOptions.length} di antaranya terdeteksi utilitas gedung` : ''}.
-                  {fmsAssets.length === 0 ? ' Data Aset FMS belum termuat di perangkat ini — buka menu Aset FMS sekali atau tekan Muat Ulang.' : ''}
+                  {fmsAssets.length === 0 ? ' Data Inventaris FMS belum termuat di perangkat ini — buka menu Inventaris FMS sekali atau tekan Muat Ulang.' : ''}
                 </p>
                 <div className="fms-monthly-actions" style={{ alignItems: 'end' }}>
                   <label className="fms-monthly-field" style={{ flex: '1 1 220px' }}>
-                    Cari aset (nama/kategori/merk/serial/ruangan)
+                    Cari inventaris (nama/kategori/merk/serial/ruangan)
                     <input value={assetSearch} placeholder="mis. genset, chiller, AHU lantai 5" onChange={(e) => setAssetSearch(e.target.value)} />
                   </label>
                   <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12.5 }}>
@@ -1169,11 +1169,11 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
                 </div>
                 <div className="fms-monthly-actions" style={{ alignItems: 'end' }}>
                   <label className="fms-monthly-field" style={{ flex: '1 1 300px' }}>
-                    Pilih aset untuk dipantau KPI
+                    Pilih inventaris untuk dipantau KPI
                     <select value={addAssetCode} onChange={(e) => setAddAssetCode(e.target.value)}>
-                      <option value="">— pilih aset ({assetOptions.length}) —</option>
+                      <option value="">— pilih inventaris ({assetOptions.length}) —</option>
                       {assetOptions.slice(0, 300).map((a) => (
-                        <option key={a.code} value={a.code}>{a.nama} — {a.kategori || 'Aset FMS'}{a.ruangan ? ` · ${a.ruangan}` : ''}{a.serial ? ` · Serial ${a.serial}` : ''}</option>
+                        <option key={a.code} value={a.code}>{a.nama} — {a.kategori || 'Inventaris FMS'}{a.ruangan ? ` · ${a.ruangan}` : ''}{a.serial ? ` · Serial ${a.serial}` : ''}</option>
                       ))}
                     </select>
                   </label>
@@ -1182,7 +1182,7 @@ export const KpiKeandalanModal: React.FC<Props> = ({ open, isAdmin = false, canW
                 <p className="fms-monthly-help">Setelah ditambahkan, atur hari kerja, jam operasional/hari, dan targetnya pada kartu alat di atas.</p>
               </div>
               <div className="fms-monthly-card">
-                <b>Tambah manual — item belum terdaftar di Aset FMS</b>
+                <b>Tambah manual — item belum terdaftar di Inventaris FMS</b>
                 <div className="fms-monthly-grid">
                   <label className="fms-monthly-field">Nama alat *
                     <input value={manual.nama} placeholder="mis. Genset 2, Chiller 2, AHU Lantai 5" onChange={(e) => setManual({ ...manual, nama: e.target.value })} />
