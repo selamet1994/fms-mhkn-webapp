@@ -106,12 +106,17 @@ check('buka-tutup kelompok tidak mengacak urutan (satu dropdown terbuka, awal te
 });
 
 
-check('Tugas Saya membuka panel yang sama dan chip melayang lama hilang', () => {
+check('Tugas Saya halaman biasa view tugas-saya, bukan pop-up, chip lama hilang', () => {
   assert.ok(menu.includes('label:`Tugas Saya`'), 'label Tugas Saya harus ada di menu');
-  assert.ok(legacy.includes('if(e===`tugas-saya`){window.__FMS_OPEN_TUGAS_SAYA__?.();return}'), 'klik Tugas Saya harus membuka panel Tugas Saya');
+  assert.ok(!legacy.includes('if(e===`tugas-saya`)'), 'klik Tugas Saya tidak boleh dicegat jadi pop-up; harus navigasi view biasa');
   const quick = fs.readFileSync(path.join(__dirname, '..', 'src', 'modules', 'QuickToolsModal.tsx'), 'utf8');
-  assert.ok(quick.includes('__FMS_OPEN_TUGAS_SAYA__'), 'QuickTools harus mendaftarkan pembuka Tugas Saya');
+  assert.ok(quick.includes("currentView === 'tugas-saya'"), 'halaman Tugas Saya harus dari view tugas-saya');
+  assert.ok(quick.includes('fms-tugas-page-host') && quick.includes('createPortal('), 'isi Tugas Saya dirender penuh di area konten utama');
+  assert.ok(!quick.includes('aria-label="Tugas Saya Hari Ini"'), 'popup Tugas Saya lama harus hilang');
+  assert.ok(quick.includes('<PpmTugasSection') && quick.includes('Ceklis 20 Sistem Hari Ini') && quick.includes('Operan Shift Sebelumnya'), 'isi PPM/ceklis/tiket/operan harus tetap');
   assert.ok(!quick.includes('title="Tugas Saya Hari Ini'), 'chip melayang Tugas Saya lama harus hilang (pindah, bukan dobel)');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'style.css'), 'utf8');
+  assert.ok(css.includes('body.fms-tugas-page-open #root main > *:not(.fms-tugas-page-host)'), 'CSS halaman Tugas Saya harus menyembunyikan konten legacy lain');
 });
 
 check('navigasi bawah: Home, Ceklis, Laporan, Tugas Saya, Menu (Biomedis hanya di sidebar)', () => {
@@ -124,7 +129,7 @@ check('navigasi bawah: Home, Ceklis, Laporan, Tugas Saya, Menu (Biomedis hanya d
   assert.ok(seg.includes('label:`Tugas Saya`'), 'label Tugas Saya harus ada di navigasi bawah');
   assert.ok(!seg.includes('`biomedis`') && !seg.includes('label:`Biomedis`'), 'Biomedis tidak boleh lagi di navigasi bawah');
   assert.ok(menu.includes('{id:`biomedis`,label:`Biomedis`'), 'kelompok Biomedis sidebar harus tetap ada');
-  assert.ok(legacy.includes('onClick:()=>he(e.id)'), 'klik navigasi bawah harus lewat handler he (tugas-saya membuka panel)');
+  assert.ok(legacy.includes('onClick:()=>he(e.id)'), 'klik navigasi bawah harus lewat handler he (tugas-saya navigasi halaman)');
 });
 
 console.log(`\n${passed} test lulus.`);

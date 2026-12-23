@@ -2935,3 +2935,16 @@ body.fms-part-page-open #root main > *:not(.fms-part-page-host){display:none!imp
   html.dark .fms-kpi-page .fms-kpi-ongoing-item b{color:#fff!important}
   @keyframes fms-ongoing-pulse{0%,100%{opacity:1}50%{opacity:.72}}
 }
+
+/* Tugas Saya: halaman menu biasa (view tugas-saya), bukan pop-up. */
+body.fms-tugas-page-open #root main > *:not(.fms-tugas-page-host){display:none!important}
+.fms-tugas-page{width:100%}
+.fms-tugas-page-shell{background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:20px;padding:22px 24px;box-shadow:0 10px 34px rgba(15,23,42,.10);font-family:'DM Sans',system-ui,-apple-system,sans-serif}
+.fms-tugas-page-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.fms-tugas-page-header h2{margin:0;font-size:20px;font-weight:800;font-family:'Plus Jakarta Sans',system-ui,sans-serif}
+.fms-tugas-page-header p{margin:3px 0 0;font-size:12.5px;color:#64748b}
+.fms-tugas-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:14px}
+.fms-tugas-page-body{display:flex;flex-direction:column;gap:10px}
+html.dark .fms-tugas-page-shell{background:#0f172a;color:#f1f5f9;border-color:#1e293b}
+html.dark .fms-tugas-page-header p{color:#94a3b8}
+@media (max-width:640px){.fms-tugas-page-shell{padding:16px 14px;border-radius:16px}.fms-tugas-summary{grid-template-columns:1fr}}

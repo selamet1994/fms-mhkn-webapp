@@ -120,7 +120,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   useEffect(() => {
     if (energyToolsOpen) setEnergyEverOpened(true);
   }, [energyToolsOpen]);
-  const [tasksOpen, setTasksOpen] = useState(false);
+  const [tugasHost, setTugasHost] = useState<HTMLElement | null>(null);
   const [assetQrOpen, setAssetQrOpen] = useState(false);
   const [monthlyReportOpen, setMonthlyReportOpen] = useState(false);
   const [kpiHost, setKpiHost] = useState<HTMLElement | null>(null);
@@ -169,7 +169,6 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
       if (e.key === 'Escape') {
         setSearchOpen(false);
         setReportOpen(false);
-        setTasksOpen(false);
         setMonthlyReportOpen(false);
       }
     };
@@ -193,21 +192,50 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
     };
   }, []);
 
-  // Tugas Saya kini menu utama berdiri sendiri di bawah SDM & SPO (bukan sub, bukan chip melayang):
-  // klik menu legacy memanggil pembuka ini, panelnya tetap sama persis.
+  // Tugas Saya: halaman menu biasa (view tugas-saya), bukan pop-up.
+  // Klik menu utama/navigasi bawah menavigasi ke view ini; isinya dirender
+  // penuh di area konten utama seperti KPI/Permintaan Part.
+  const tugasPageOpen = loggedIn && currentView === 'tugas-saya';
   useEffect(() => {
     const win = window as unknown as { __FMS_OPEN_TUGAS_SAYA__?: () => void };
     win.__FMS_OPEN_TUGAS_SAYA__ = () => {
-      if (!loggedIn) return;
-      const cur = getSnapshot();
-      setSnap(cur);
-      setTasksOpen(true);
-      triggerLazyHydrationIfNeeded(cur, setSnap);
+      if (loggedIn) navigateToView('tugas-saya');
     };
     return () => {
       delete win.__FMS_OPEN_TUGAS_SAYA__;
     };
   }, [loggedIn]);
+
+  useEffect(() => {
+    if (!tugasPageOpen) {
+      setTugasHost(null);
+      document.body.classList.remove('fms-tugas-page-open');
+      return;
+    }
+    const cur = getSnapshot();
+    setSnap(cur);
+    triggerLazyHydrationIfNeeded(cur, setSnap);
+    document.body.classList.add('fms-tugas-page-open');
+    let host: HTMLElement | null = null;
+    const ensureHost = () => {
+      const main = document.querySelector('#root main');
+      if (!main) return;
+      if (!host) {
+        host = document.createElement('div');
+        host.className = 'fms-tugas-page-host';
+      }
+      if (host.parentElement !== main) main.appendChild(host);
+      setTugasHost((prev) => (prev === host ? prev : host));
+    };
+    ensureHost();
+    const timer = window.setInterval(ensureHost, 600);
+    return () => {
+      window.clearInterval(timer);
+      document.body.classList.remove('fms-tugas-page-open');
+      host?.remove();
+      setTugasHost(null);
+    };
+  }, [tugasPageOpen]);
 
   // KPI Keandalan Utilitas adalah halaman menu biasa (view
   // kpi-keandalan-utilitas): isi KPI dirender penuh di area konten utama
@@ -825,116 +853,128 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         </div>
       )}
 
-      {tasksOpen && (
-        <div className="fms-ops-backdrop" role="dialog" aria-modal="true" aria-label="Tugas Saya Hari Ini">
-          <div className="fms-ops-modal" style={{ maxWidth: 980 }}>
-            <div className="fms-ops-header">
-              <div>
-                <h2>Tugas Hari Ini ({myTasks.today})</h2>
-                <p>{userName ? `Teknisi: ${userName}` : 'Ringkasan kerja lapangan'} · PPM tim HVAC, Electrical &amp; Sipil, ceklis, tiket, operan</p>
-              </div>
-              <button type="button" className="fms-ops-close" onClick={() => setTasksOpen(false)}>
-                ✕
-              </button>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '72vh', overflowY: 'auto' }}>
-              <React.Suspense fallback={<div className="fms-ops-box"><small>Memuat tugas PPM…</small></div>}>
-                <PpmTugasSection
-                  snap={snap}
-                  isAdmin={isAdmin}
-                  userName={userName}
-                  onNavigate={(view) => {
-                    setTasksOpen(false);
-                    navigateToView(view);
-                  }}
-                  onRefresh={() => {
-                    const syncFn = (window as unknown as { __FMS_SYNC__?: (opts?: unknown) => Promise<unknown> | void }).__FMS_SYNC__;
-                    if (typeof syncFn === 'function') {
-                      Promise.resolve(syncFn({ hydrateModules: true, forceModules: true }))
-                        .then(() => setSnap(getSnapshot()))
-                        .catch(() => setSnap(getSnapshot()));
-                    } else {
-                      setSnap(getSnapshot());
-                    }
-                  }}
-                />
-              </React.Suspense>
-              <div className="fms-ops-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      {tugasPageOpen && tugasHost &&
+        createPortal(
+          <section className="fms-tugas-page" aria-label="Tugas Saya">
+            <div className="fms-tugas-page-shell">
+              <div className="fms-tugas-page-header">
                 <div>
+                  <h2>Tugas Saya</h2>
+                  <p>Tugas Hari Ini ({myTasks.today}){userName ? ` · Teknisi: ${userName}` : ''} · PPM tim HVAC, Electrical &amp; Sipil, ceklis, tiket, operan</p>
+                </div>
+                <button type="button" className="fms-btn-secondary" onClick={() => navigateToView('dashboard')}>
+                  ← Home
+                </button>
+              </div>
+              <div className="fms-tugas-summary">
+                <div className="fms-ops-box">
                   <span className="fms-ops-kicker">Ceklis 20 Sistem Hari Ini</span>
                   <strong>{myTasks.chkCount} / 20 sistem terisi</strong>
                 </div>
+                <div className="fms-ops-box">
+                  <span className="fms-ops-kicker">Tiket Portal Aktif</span>
+                  <strong>{myTasks.openPortalCount} tiket</strong>
+                </div>
+                <div className="fms-ops-box">
+                  <span className="fms-ops-kicker">Operan Shift</span>
+                  <strong>{myTasks.operReports.length} operan aktif</strong>
+                </div>
+              </div>
+              <div className="fms-tugas-page-body">
+            <React.Suspense fallback={<div className="fms-ops-box"><small>Memuat tugas PPM…</small></div>}>
+              <PpmTugasSection
+                snap={snap}
+                isAdmin={isAdmin}
+                userName={userName}
+                onNavigate={(view) => {
+                              navigateToView(view);
+                }}
+                onRefresh={() => {
+                  const syncFn = (window as unknown as { __FMS_SYNC__?: (opts?: unknown) => Promise<unknown> | void }).__FMS_SYNC__;
+                  if (typeof syncFn === 'function') {
+                    Promise.resolve(syncFn({ hydrateModules: true, forceModules: true }))
+                      .then(() => setSnap(getSnapshot()))
+                      .catch(() => setSnap(getSnapshot()));
+                  } else {
+                    setSnap(getSnapshot());
+                  }
+                }}
+              />
+            </React.Suspense>
+            <div className="fms-ops-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <span className="fms-ops-kicker">Ceklis 20 Sistem Hari Ini</span>
+                <strong>{myTasks.chkCount} / 20 sistem terisi</strong>
+              </div>
+              <button
+                type="button"
+                className="fms-btn-secondary"
+                onClick={() => {
+                              navigateToView('daily-checklist');
+                }}
+              >
+                Isi Ceklis →
+              </button>
+            </div>
+
+            <div className="fms-ops-box">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <span className="fms-ops-kicker">
+                  {myTasks.isPersonalMatch ? 'Tiket Portal Ditugaskan ke Saya' : `Tiket Portal Aktif (${myTasks.openPortalCount})`}
+                </span>
                 <button
                   type="button"
                   className="fms-btn-secondary"
                   onClick={() => {
-                    setTasksOpen(false);
-                    navigateToView('daily-checklist');
+                                  navigateToView('portal-tickets');
                   }}
                 >
-                  Isi Ceklis →
+                  Buka Portal →
                 </button>
               </div>
-
-              <div className="fms-ops-box">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <span className="fms-ops-kicker">
-                    {myTasks.isPersonalMatch ? 'Tiket Portal Ditugaskan ke Saya' : `Tiket Portal Aktif (${myTasks.openPortalCount})`}
-                  </span>
-                  <button
-                    type="button"
-                    className="fms-btn-secondary"
-                    onClick={() => {
-                      setTasksOpen(false);
-                      navigateToView('portal-tickets');
-                    }}
-                  >
-                    Buka Portal →
-                  </button>
+              {myTasks.myTickets.length === 0 ? (
+                <small>Tidak ada tiket portal aktif.</small>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                  {myTasks.myTickets.map((t, idx) => (
+                    <div key={idx} style={{ padding: '4px 0', borderBottom: '1px dashed rgba(148,163,184,0.25)' }}>
+                      <strong>{String(t.noTiket || '-')}</strong> · {String(t.lokasi || '-')} — {String(t.keluhan || '-').slice(0, 55)}
+                    </div>
+                  ))}
                 </div>
-                {myTasks.myTickets.length === 0 ? (
-                  <small>Tidak ada tiket portal aktif.</small>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                    {myTasks.myTickets.map((t, idx) => (
-                      <div key={idx} style={{ padding: '4px 0', borderBottom: '1px dashed rgba(148,163,184,0.25)' }}>
-                        <strong>{String(t.noTiket || '-')}</strong> · {String(t.lokasi || '-')} — {String(t.keluhan || '-').slice(0, 55)}
-                      </div>
-                    ))}
-                  </div>
-                )}
+              )}
+            </div>
+
+            <div className="fms-ops-box">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <span className="fms-ops-kicker">Operan Shift Sebelumnya ({myTasks.operReports.length})</span>
+                <button
+                  type="button"
+                  className="fms-btn-secondary"
+                  onClick={() => {
+                                  navigateToView('reports');
+                  }}
+                >
+                  Buka Laporan →
+                </button>
               </div>
-
-              <div className="fms-ops-box">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <span className="fms-ops-kicker">Operan Shift Sebelumnya ({myTasks.operReports.length})</span>
-                  <button
-                    type="button"
-                    className="fms-btn-secondary"
-                    onClick={() => {
-                      setTasksOpen(false);
-                      navigateToView('reports');
-                    }}
-                  >
-                    Buka Laporan →
-                  </button>
+              {myTasks.operReports.length === 0 ? (
+                <small>Tidak ada operan shift aktif.</small>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                  {myTasks.operReports.map((r, idx) => (
+                    <div key={idx} style={{ padding: '4px 0', borderBottom: '1px dashed rgba(148,163,184,0.25)' }}>
+                      <strong>{String(r.tanggal || '-')}</strong> ({String(r.tim || '-')}) — {String(r.kegiatan || '-').slice(0, 60)}
+                    </div>
+                  ))}
                 </div>
-                {myTasks.operReports.length === 0 ? (
-                  <small>Tidak ada operan shift aktif.</small>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                    {myTasks.operReports.map((r, idx) => (
-                      <div key={idx} style={{ padding: '4px 0', borderBottom: '1px dashed rgba(148,163,184,0.25)' }}>
-                        <strong>{String(r.tanggal || '-')}</strong> ({String(r.tim || '-')}) — {String(r.kegiatan || '-').slice(0, 60)}
-                      </div>
-                    ))}
-                  </div>
-                )}
+              )}
+            </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </section>,
+          tugasHost
+        )}
 
       {monthlyReportOpen && isAdmin && (
         <React.Suspense fallback={null}>
