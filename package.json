@@ -2,7 +2,7 @@
   "name": "fms-mhkn-webapp",
   "version": "2.0.0",
   "private": true,
-  "description": "FMS Mayapada Hospital Kuningan — Hybrid Web App (GitHub Pages Frontend + Google Apps Script / Google Drive Database)",
+  "description": "FMS Mayapada Hospital Kuningan \u2014 Hybrid Web App (GitHub Pages Frontend + Google Apps Script / Google Drive Database)",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,8 @@
     "test:roster": "node --experimental-strip-types tests/roster-schedule.test.mjs",
     "test:ceklis-jam": "node tests/daily-checklist-created-time.test.cjs",
     "test:menu": "node tests/menu-order.test.cjs",
-    "test:inventaris": "node tests/label-inventaris.test.cjs"
+    "test:inventaris": "node tests/label-inventaris.test.cjs",
+    "test:ppm-timer": "node tests/ppm-timer.test.cjs"
   },
   "dependencies": {
     "qrcode": "^1.5.4",

@@ -132,5 +132,17 @@ check('navigasi bawah: Home, Ceklis, Laporan, Tugas Saya, Menu (Biomedis hanya d
   assert.ok(legacy.includes('onClick:()=>he(e.id)'), 'klik navigasi bawah harus lewat handler he (tugas-saya navigasi halaman)');
 });
 
+check('pilihan kategori PPM: Semua, HVAC, SIPIL, MEP, ELECTRICAL=PANEL tanpa dobel', () => {
+  const ppm = fs.readFileSync(path.join(__dirname, '..', 'src', 'modules', 'PpmTugasSection.tsx'), 'utf8');
+  const ids = ["'Semua'", "'HVAC'", "'SIPIL'", "'MEP'", "'ELECTRICAL'"].map((x) => ppm.indexOf(`id: ${x}`));
+  assert.ok(ids.every((i) => i >= 0), 'pilihan kategori PPM hilang');
+  assert.deepEqual(ids, [...ids].sort((a, b) => a - b), 'urutan pilihan kategori salah');
+  assert.ok(ppm.includes("{ id: 'ELECTRICAL', label: 'ELECTRICAL', source: 'PANEL' }"), 'ELECTRICAL harus PANEL saja agar tidak dobel dengan MEP');
+  assert.ok(ppm.includes('aria-label="Pilihan kategori PPM"') && ppm.includes('aria-selected={active}'), 'chip kategori harus terlihat dan aktif ter-highlight');
+  assert.ok(ppm.includes('categoryCounts[c.id]'), 'chip harus menampilkan jumlah per kategori');
+  assert.ok(ppm.includes("Semua: weekTasks.length"), 'total Semua harus dari seluruh tugas minggu ini');
+  assert.ok(ppm.includes('setCategoryFilter(c.id); setSelected(new Set())'), 'ganti kategori harus membersihkan pilihan bagi tugas');
+});
+
 console.log(`\n${passed} test lulus.`);
 

@@ -340,7 +340,10 @@ const PPM_UNIT_HEADERS_ = [
   'CATATAN DAN KESIMPULAN',
   'TTD PETUGAS',
   'TTD KANIT',
-  'FOTO DOKUMENTASI'
+  'FOTO DOKUMENTASI',
+  'WAKTU MULAI',
+  'WAKTU SELESAI',
+  'DURASI DETIK'
 ];
 const PPM_UNIT_KEYS_ = [
   'lokasi',
@@ -381,7 +384,10 @@ const PPM_UNIT_KEYS_ = [
   'catatanKesimpulan',
   'ttdPetugas',
   'ttdKanit',
-  'fotoDokumentasi'
+  'fotoDokumentasi',
+  'waktuMulai',
+  'waktuSelesai',
+  'durasiDetik'
 ];
 
 const PPM_MEP_UNIT_HEADERS_ = [
@@ -398,7 +404,10 @@ const PPM_MEP_UNIT_HEADERS_ = [
   'TEKNISI 2',
   'TINDAKAN PREVENTIVE',
   'ANALISA KERUSAKAN',
-  'FOTO DOKUMENTASI'
+  'FOTO DOKUMENTASI',
+  'WAKTU MULAI',
+  'WAKTU SELESAI',
+  'DURASI DETIK'
 ];
 
 const PPM_MEP_UNIT_KEYS_ = [
@@ -415,7 +424,10 @@ const PPM_MEP_UNIT_KEYS_ = [
   'teknisi2',
   'tindakanPreventive',
   'analisaKerusakan',
-  'fotoDokumentasi'
+  'fotoDokumentasi',
+  'waktuMulai',
+  'waktuSelesai',
+  'durasiDetik'
 ];
 
 const PPM_PANEL_UNIT_HEADERS_ = [
@@ -462,7 +474,10 @@ const PPM_PANEL_UNIT_HEADERS_ = [
   'SPARE MCB 1 PHASE',
   'SPARE MCB 3 PHASE',
   'TYPE / JENIS KONTAKTOR',
-  'FOTO DOKUMENTASI'
+  'FOTO DOKUMENTASI',
+  'WAKTU MULAI',
+  'WAKTU SELESAI',
+  'DURASI DETIK'
 ];
 
 const PPM_PANEL_UNIT_KEYS_ = [
@@ -509,12 +524,15 @@ const PPM_PANEL_UNIT_KEYS_ = [
   'spareMcb1Phase',
   'spareMcb3Phase',
   'typeJenisKontaktor',
-  'fotoDokumentasi'
+  'fotoDokumentasi',
+  'waktuMulai',
+  'waktuSelesai',
+  'durasiDetik'
 ];
 
-const PPM_SIPIL_UNIT_HEADERS_ = ['NO','KODE ASET','NAMA ITEM SIPIL','LOKASI','PERIODE','TANGGAL SCEDULE','TANGGAL REALISASI','STATUS PREVENTIVE','KONDISI','TEKNISI 1','TEKNISI 2','CHECK STRUKTUR / DINDING','CHECK PLAFON','CHECK LANTAI','CHECK PINTU / JENDELA','CHECK ATAP / DAK','CHECK KEBOCORAN / WATERPROOFING','CHECK DRAINASE / SANITASI','CHECK CAT / FINISHING','TINDAKAN PREVENTIVE','ANALISA KERUSAKAN','FOTO DOKUMENTASI'];
+const PPM_SIPIL_UNIT_HEADERS_ = ['NO','KODE ASET','NAMA ITEM SIPIL','LOKASI','PERIODE','TANGGAL SCEDULE','TANGGAL REALISASI','STATUS PREVENTIVE','KONDISI','TEKNISI 1','TEKNISI 2','CHECK STRUKTUR / DINDING','CHECK PLAFON','CHECK LANTAI','CHECK PINTU / JENDELA','CHECK ATAP / DAK','CHECK KEBOCORAN / WATERPROOFING','CHECK DRAINASE / SANITASI','CHECK CAT / FINISHING','TINDAKAN PREVENTIVE','ANALISA KERUSAKAN','FOTO DOKUMENTASI','WAKTU MULAI','WAKTU SELESAI','DURASI DETIK'];
 
-const PPM_SIPIL_UNIT_KEYS_ = ['no','kodeUnit','namaAlat','lokasi','periodeService','tanggalSchedule','tanggalRealisasi','statusPreventive','kondisi','teknisi1','teknisi2','checkStrukturDinding','checkPlafon','checkLantai','checkPintuJendela','checkAtapDak','checkKebocoran','checkDrainaseSanitasi','checkCatFinishing','tindakanPreventive','analisaKerusakan','fotoDokumentasi'];
+const PPM_SIPIL_UNIT_KEYS_ = ['no','kodeUnit','namaAlat','lokasi','periodeService','tanggalSchedule','tanggalRealisasi','statusPreventive','kondisi','teknisi1','teknisi2','checkStrukturDinding','checkPlafon','checkLantai','checkPintuJendela','checkAtapDak','checkKebocoran','checkDrainaseSanitasi','checkCatFinishing','tindakanPreventive','analisaKerusakan','fotoDokumentasi','waktuMulai','waktuSelesai','durasiDetik'];
 
 // Opsional: isi dengan ID Google Spreadsheet lama jika menggunakan script standalone dan ingin memigrasi data dari Sheet lama tertentu.
 // Jika ENABLE_FIVE_SPREADSHEET_SPLIT = true, seluruh database otomatis dipecah ke 5 file Spreadsheet privat di folder Google Drive "Database_FMS_MHKN".
@@ -5243,6 +5261,24 @@ function upsertPpmUnitsForYearOrMonth_(ss, category, safeYear, monthFilter, unit
     headerToKey[unitHeaders[hIdx]] = unitKeys[hIdx];
   }
 
+  // Timer PPM yang sudah tercatat jangan hilang bila klien lama menyimpan
+  // form tanpa field timer: simpan nilai lama per Id untuk dipulihkan.
+  var timerCols = {};
+  ['WAKTU MULAI', 'WAKTU SELESAI', 'DURASI DETIK'].forEach(function (h) {
+    var idx = headerRow.indexOf(h);
+    if (idx >= 0) timerCols[h] = idx;
+  });
+  var oldTimerById = {};
+  for (var ti = 1; ti < data.length; ti++) {
+    if (Number(data[ti][0]) === safeYear && data[ti][3]) {
+      oldTimerById[String(data[ti][3])] = {
+        waktuMulai: timerCols['WAKTU MULAI'] !== undefined ? data[ti][timerCols['WAKTU MULAI']] : '',
+        waktuSelesai: timerCols['WAKTU SELESAI'] !== undefined ? data[ti][timerCols['WAKTU SELESAI']] : '',
+        durasiDetik: timerCols['DURASI DETIK'] !== undefined ? data[ti][timerCols['DURASI DETIK']] : ''
+      };
+    }
+  }
+
   // Filter out replaced year/month rows in memory (avoids 50-100+ slow deleteRow RPCs)
   var keptRows = [];
   for (var i = 1; i < data.length; i++) {
@@ -5287,6 +5323,10 @@ function upsertPpmUnitsForYearOrMonth_(ss, category, safeYear, monthFilter, unit
           rowArr.push(ensureDriveSignature_(u[mappedKey], monthKey, mappedKey + '_' + unitTag));
         } else {
           var val = u[mappedKey];
+          if ((mappedKey === 'waktuMulai' || mappedKey === 'waktuSelesai' || mappedKey === 'durasiDetik') &&
+              (val === undefined || val === null || val === '') && u.id && oldTimerById[String(u.id)]) {
+            val = oldTimerById[String(u.id)][mappedKey];
+          }
           rowArr.push(val !== undefined && val !== null ? String(val) : '');
         }
       }
@@ -5552,6 +5592,10 @@ function assignPpmTask(payload) {
   if (newStatus && newStatus !== 'Dikerjakan' && newStatus !== 'Terjadwal') {
     throw new Error('Status dari Tugas Saya hanya Dikerjakan/Terjadwal; Selesai lewat form PPM.');
   }
+  var timerAction = payload.timerAction !== undefined ? String(payload.timerAction || '').trim() : '';
+  if (timerAction && timerAction !== 'start' && timerAction !== 'finish' && timerAction !== 'cancel') {
+    throw new Error('Aksi timer PPM tidak valid.');
+  }
   var newSchedule = payload.tanggalSchedule !== undefined ? String(payload.tanggalSchedule || '').trim() : '';
   if (newSchedule && !/^\d{4}-\d{2}-\d{2}$/.test(newSchedule)) {
     throw new Error('Tanggal schedule harus format YYYY-MM-DD.');
@@ -5589,6 +5633,45 @@ function assignPpmTask(payload) {
     if (payload.teknisi2 !== undefined) setCell('TEKNISI 2', String(payload.teknisi2 || '').trim().slice(0, 120));
     if (payload.tanggalSchedule !== undefined) setCell('TANGGAL SCEDULE', newSchedule);
     if (newStatus) setCell('STATUS PREVENTIVE', newStatus);
+    // Timer PPM: waktu dicap server (epoch ms) agar tahan reload/ganti perangkat.
+    // start/finish idempoten: klik dobel tidak mereset waktu mulai/selesai.
+    var timerResult = null;
+    if (timerAction) {
+      function getCell(header) {
+        var col = headerIdx[header];
+        return typeof col === 'number' ? data[rowIdx][col] : '';
+      }
+      var mulaiRaw = getCell('WAKTU MULAI');
+      var selesaiRaw = getCell('WAKTU SELESAI');
+      var mulaiMs = mulaiRaw instanceof Date ? mulaiRaw.getTime() : Number(mulaiRaw) || 0;
+      var selesaiMs = selesaiRaw instanceof Date ? selesaiRaw.getTime() : Number(selesaiRaw) || 0;
+      var nowMs = Date.now();
+      if (timerAction === 'start') {
+        if (!mulaiMs) { mulaiMs = nowMs; setCell('WAKTU MULAI', mulaiMs); }
+        if (selesaiMs) { selesaiMs = 0; setCell('WAKTU SELESAI', ''); setCell('DURASI DETIK', ''); }
+        setCell('STATUS PREVENTIVE', 'Dikerjakan');
+      } else if (timerAction === 'finish') {
+        if (!mulaiMs) throw new Error('Timer belum dimulai. Klik Mulai Dikerjakan dulu.');
+        if (!selesaiMs) {
+          selesaiMs = nowMs;
+          setCell('WAKTU SELESAI', selesaiMs);
+          setCell('DURASI DETIK', Math.max(0, Math.round((selesaiMs - mulaiMs) / 1000)));
+        }
+        setCell('STATUS PREVENTIVE', 'Selesai');
+        if (!getCell('TANGGAL REALISASI')) {
+          setCell('TANGGAL REALISASI', Utilities.formatDate(new Date(selesaiMs), APP_TIMEZONE_, 'yyyy-MM-dd'));
+        }
+      } else if (timerAction === 'cancel') {
+        mulaiMs = 0; selesaiMs = 0;
+        setCell('WAKTU MULAI', ''); setCell('WAKTU SELESAI', ''); setCell('DURASI DETIK', '');
+        setCell('STATUS PREVENTIVE', 'Terjadwal');
+      }
+      timerResult = {
+        waktuMulai: mulaiMs || '',
+        waktuSelesai: selesaiMs || '',
+        durasiDetik: mulaiMs && selesaiMs ? Math.max(0, Math.round((selesaiMs - mulaiMs) / 1000)) : ''
+      };
+    }
     if (typeof headerIdx['UpdatedAt'] === 'number') {
       sheet.getRange(rowIdx + 1, headerIdx['UpdatedAt'] + 1).setValue(Date.now());
     }
@@ -5599,7 +5682,8 @@ function assignPpmTask(payload) {
       category: cfg.category,
       year: yearNum,
       monthIndex: monthIndex,
-      unitId: unitId
+      unitId: unitId,
+      timer: timerResult
     };
   } finally {
     lock.releaseLock();

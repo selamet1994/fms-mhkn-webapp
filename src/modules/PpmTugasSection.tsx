@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { callGas } from '../services/gasBridge';
 
 /**
@@ -8,10 +8,21 @@ import { callGas } from '../services/gasBridge';
  * ke unit PPM yang sama lewat RPC assignPpmTask, sehingga realisasi di
  * form PPM otomatis sinkron dengan status di sini.
  * Pemetaan tim: HVAC -> HVAC, PANEL & MEP -> Electrical, SIPIL -> Sipil.
+ * Pilihan kategori: HVAC=PPM HVAC, SIPIL=PPM SIPIL, MEP=PPM MEP,
+ * ELECTRICAL=PPM PANEL saja (MEP terpisah) agar jumlah tidak dobel.
  */
 
 type PpmCategory = 'HVAC' | 'MEP' | 'PANEL' | 'SIPIL';
 type PpmTeam = 'HVAC' | 'Electrical' | 'Sipil';
+// ELECTRICAL = kategori PANEL saja; MEP pilihan tersendiri, tanpa dobel hitung.
+type PpmCategoryChoice = 'Semua' | 'HVAC' | 'SIPIL' | 'MEP' | 'ELECTRICAL';
+const CATEGORY_CHOICES: Array<{ id: PpmCategoryChoice; label: string; source: PpmCategory | null }> = [
+  { id: 'Semua', label: 'Semua', source: null },
+  { id: 'HVAC', label: 'HVAC', source: 'HVAC' },
+  { id: 'SIPIL', label: 'SIPIL', source: 'SIPIL' },
+  { id: 'MEP', label: 'MEP', source: 'MEP' },
+  { id: 'ELECTRICAL', label: 'ELECTRICAL', source: 'PANEL' },
+];
 type PpmStatus = 'Belum' | 'Dikerjakan' | 'Selesai' | 'Terlambat';
 
 interface PpmUnit extends Record<string, unknown> {
@@ -48,6 +59,9 @@ interface PpmTask {
   statusPreventive: string;
   teknisi1: string;
   teknisi2: string;
+  waktuMulai: number;
+  waktuSelesai: number;
+  durasiDetik: number;
   status: PpmStatus;
   view: string;
 }
@@ -165,6 +179,9 @@ export function collectPpmTasks(snap: PpmTugasSnapshot, today: string): PpmTask[
             statusPreventive,
             teknisi1: str(u.teknisi1),
             teknisi2: str(u.teknisi2),
+            waktuMulai: Number(u.waktuMulai) || 0,
+            waktuSelesai: Number(u.waktuSelesai) || 0,
+            durasiDetik: Number(u.durasiDetik) || 0,
             status: derivePpmStatus(statusPreventive, tanggalSchedule, tanggalRealisasi, today),
             view: CATEGORY_VIEW[category],
           });
@@ -173,6 +190,21 @@ export function collectPpmTasks(snap: PpmTugasSnapshot, today: string): PpmTask[
     });
   });
   return tasks;
+}
+
+export function formatDurasi(totalDetik: number): string {
+  const d = Math.max(0, Math.floor(totalDetik || 0));
+  const h = String(Math.floor(d / 3600)).padStart(2, '0');
+  const m = String(Math.floor((d % 3600) / 60)).padStart(2, '0');
+  const sec = String(d % 60).padStart(2, '0');
+  return `${h}:${m}:${sec}`;
+}
+
+export function timerDetik(t: { waktuMulai: number; waktuSelesai: number; durasiDetik: number }, nowMs: number): number {
+  if (t.durasiDetik > 0) return t.durasiDetik;
+  if (t.waktuMulai && t.waktuSelesai) return Math.max(0, Math.round((t.waktuSelesai - t.waktuMulai) / 1000));
+  if (t.waktuMulai) return Math.max(0, Math.floor((nowMs - t.waktuMulai) / 1000));
+  return 0;
 }
 
 const STATUS_STYLE: Record<PpmStatus, React.CSSProperties> = {
@@ -193,6 +225,7 @@ interface Props {
 export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNavigate, onRefresh }) => {
   const today = todayWib();
   const [weekOffset, setWeekOffset] = useState(0);
+  const [categoryFilter, setCategoryFilter] = useState<PpmCategoryChoice>('Semua');
   const [teamFilter, setTeamFilter] = useState<'Semua' | PpmTeam>('Semua');
   const [statusFilter, setStatusFilter] = useState<'Semua' | PpmStatus>('Semua');
   const [teknisiFilter, setTeknisiFilter] = useState('');
@@ -205,6 +238,17 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [overrides, setOverrides] = useState<Record<string, Partial<PpmTask>>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const hasRunningTimer = useMemo(
+    () => collectPpmTasks(snap, today).some((t) => t.waktuMulai && !t.waktuSelesai) ||
+      Object.values(overrides).some((o) => o.waktuMulai && !o.waktuSelesai),
+    [snap, today, overrides]
+  );
+  useEffect(() => {
+    if (!hasRunningTimer) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [hasRunningTimer]);
 
   const weekStart = useMemo(() => {
     const base = parseYmd(today) || new Date();
@@ -261,10 +305,20 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
     });
   }, [allTasks, weekStart, weekStartYmd, weekEndYmd, weekOffset]);
 
+  const categoryCounts = useMemo(() => {
+    const c: Record<PpmCategoryChoice, number> = { Semua: weekTasks.length, HVAC: 0, SIPIL: 0, MEP: 0, ELECTRICAL: 0 };
+    weekTasks.forEach((t) => {
+      if (t.category === 'PANEL') c.ELECTRICAL += 1;
+      else c[t.category] += 1;
+    });
+    return c;
+  }, [weekTasks]);
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     const me = userName.trim().toLowerCase();
     return weekTasks
+      .filter((t) => categoryFilter === 'Semua' || t.category === CATEGORY_CHOICES.find((c) => c.id === categoryFilter)?.source)
       .filter((t) => teamFilter === 'Semua' || t.team === teamFilter)
       .filter((t) => statusFilter === 'Semua' || t.status === statusFilter)
       .filter((t) => !teknisiFilter || t.teknisi1 === teknisiFilter || t.teknisi2 === teknisiFilter)
@@ -287,7 +341,7 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
         if (da !== db) return da.localeCompare(db);
         return a.team.localeCompare(b.team) || a.nama.localeCompare(b.nama, 'id');
       });
-  }, [weekTasks, teamFilter, statusFilter, teknisiFilter, mineOnly, search, userName]);
+  }, [weekTasks, categoryFilter, teamFilter, statusFilter, teknisiFilter, mineOnly, search, userName]);
 
   const counts = useMemo(() => {
     const c: Record<PpmStatus, number> = { Belum: 0, Dikerjakan: 0, Selesai: 0, Terlambat: 0 };
@@ -354,33 +408,55 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
     onRefresh();
   };
 
-  const setStatus = async (t: PpmTask, statusPreventive: 'Dikerjakan' | 'Terjadwal') => {
+  const timerAction = async (t: PpmTask, action: 'start' | 'finish' | 'cancel') => {
+    if (action === 'cancel' && !window.confirm(`Batalkan timer PPM ${t.nama}? Waktu mulai akan dihapus.`)) return;
     setBusy(true);
     setMessage('');
     try {
-      await callGas('assignPpmTask', {
+      const res = await callGas<{ timer?: { waktuMulai?: number | string; waktuSelesai?: number | string; durasiDetik?: number | string } }>('assignPpmTask', {
         category: t.category,
         year: t.year,
         monthIndex: t.monthIndex,
         unitId: t.unitId,
-        statusPreventive,
+        timerAction: action,
       });
-      setOverrides((prev) => ({ ...prev, [t.key]: { ...prev[t.key], statusPreventive } }));
-      setMessage(statusPreventive === 'Dikerjakan' ? `PPM ${t.nama} ditandai Dikerjakan.` : `PPM ${t.nama} kembali Terjadwal.`);
+      const timer = res?.timer || {};
+      const waktuMulai = Number(timer.waktuMulai) || (action === 'start' ? t.waktuMulai || Date.now() : 0);
+      const waktuSelesai = Number(timer.waktuSelesai) || (action === 'finish' ? Date.now() : 0);
+      const durasiDetik = Number(timer.durasiDetik) || (waktuMulai && waktuSelesai ? Math.round((waktuSelesai - waktuMulai) / 1000) : 0);
+      setOverrides((prev) => ({
+        ...prev,
+        [t.key]: {
+          ...prev[t.key],
+          waktuMulai: action === 'cancel' ? 0 : waktuMulai,
+          waktuSelesai: action === 'cancel' ? 0 : waktuSelesai,
+          durasiDetik: action === 'cancel' ? 0 : durasiDetik,
+          statusPreventive: action === 'start' ? 'Dikerjakan' : action === 'finish' ? 'Selesai' : 'Terjadwal',
+          tanggalRealisasi: action === 'finish' ? today : t.tanggalRealisasi,
+        },
+      }));
+      setNowMs(Date.now());
+      setMessage(
+        action === 'start'
+          ? `Timer PPM ${t.nama} berjalan.`
+          : action === 'finish'
+            ? `PPM ${t.nama} selesai dalam ${formatDurasi(durasiDetik)}. Lengkapi form PPM bila belum.`
+            : `Timer PPM ${t.nama} dibatalkan.`
+      );
       onRefresh();
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : 'Gagal mengubah status PPM.');
+      setMessage(e instanceof Error ? e.message : 'Gagal mengubah timer PPM.');
     } finally {
       setBusy(false);
     }
   };
 
   const downloadCsv = () => {
-    const head = ['Hari/Tanggal', 'Tim', 'Kategori PPM', 'Peralatan', 'Kode Unit', 'Lokasi', 'Periode', 'Teknisi 1', 'Teknisi 2', 'Status', 'Tanggal Realisasi'];
+    const head = ['Hari/Tanggal', 'Tim', 'Kategori PPM', 'Peralatan', 'Kode Unit', 'Lokasi', 'Periode', 'Teknisi 1', 'Teknisi 2', 'Status', 'Tanggal Realisasi', 'Durasi (HH:MM:SS)'];
     const esc = (v: string) => `"${String(v || '').replace(/"/g, '""')}"`;
     const lines = [head.map(esc).join(';')].concat(
       visible.map((t) =>
-        [t.tanggalSchedule, t.team, t.category, t.nama, t.kode, t.lokasi, t.periode, t.teknisi1, t.teknisi2, t.status, t.tanggalRealisasi]
+        [t.tanggalSchedule, t.team, t.category, t.nama, t.kode, t.lokasi, t.periode, t.teknisi1, t.teknisi2, t.status, t.tanggalRealisasi, t.waktuMulai ? formatDurasi(timerDetik(t, Date.now())) : '']
           .map(esc)
           .join(';')
       )
@@ -458,6 +534,29 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
         {fmtTanggal(weekStartYmd)} s.d. {fmtTanggal(weekEndYmd)} · Belum {counts.Belum} · Dikerjakan {counts.Dikerjakan} ·
         Selesai {counts.Selesai} · <span style={{ color: '#b91c1c', fontWeight: 700 }}>Terlambat {counts.Terlambat}</span>
       </small>
+
+      <div role="tablist" aria-label="Pilihan kategori PPM" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {CATEGORY_CHOICES.map((c) => {
+          const active = categoryFilter === c.id;
+          return (
+            <button
+              key={c.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => { setCategoryFilter(c.id); setSelected(new Set()); }}
+              style={{
+                padding: '7px 14px', borderRadius: 999, fontSize: 12, fontWeight: 800, cursor: 'pointer',
+                border: `1px solid ${active ? '#0284c7' : 'rgba(148,163,184,0.45)'}`,
+                background: active ? '#0284c7' : 'transparent',
+                color: active ? '#ffffff' : 'inherit',
+              }}
+            >
+              {c.label} ({categoryCounts[c.id]})
+            </button>
+          );
+        })}
+      </div>
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         <select style={inputStyle} value={teamFilter} onChange={(e) => setTeamFilter(e.target.value as 'Semua' | PpmTeam)} aria-label="Filter tim">
@@ -602,19 +701,38 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
                   Teknisi: {t.teknisi1 || 'belum dibagi'}
                   {t.teknisi2 ? ` / ${t.teknisi2}` : ''}
                 </div>
+                {t.waktuMulai > 0 && (
+                  <div
+                    aria-live="off"
+                    style={{
+                      marginTop: 5, display: 'inline-flex', alignItems: 'center', gap: 7,
+                      padding: '4px 10px', borderRadius: 999, fontWeight: 800, fontVariantNumeric: 'tabular-nums',
+                      background: t.waktuSelesai ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.18)',
+                      color: t.waktuSelesai ? '#047857' : '#b45309',
+                    }}
+                  >
+                    <span>{t.waktuSelesai ? '✓ Selesai dalam' : '⏱ Timer berjalan'}</span>
+                    <span style={{ fontSize: 14 }}>{formatDurasi(timerDetik(t, nowMs))}</span>
+                  </div>
+                )}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                 <button type="button" className="fms-btn-secondary" onClick={() => onNavigate(t.view)}>
                   Buka Form PPM →
                 </button>
                 {t.status === 'Belum' || t.status === 'Terlambat' ? (
-                  <button type="button" className="fms-btn-secondary" disabled={busy} onClick={() => setStatus(t, 'Dikerjakan')}>
-                    Mulai Dikerjakan
+                  <button type="button" className="fms-btn-secondary" disabled={busy} onClick={() => timerAction(t, 'start')}>
+                    ▶ Mulai Dikerjakan
                   </button>
                 ) : t.status === 'Dikerjakan' ? (
-                  <button type="button" className="fms-btn-secondary" disabled={busy} onClick={() => setStatus(t, 'Terjadwal')}>
-                    Batalkan Mulai
-                  </button>
+                  <>
+                    <button type="button" className="fms-btn-primary" disabled={busy} onClick={() => timerAction(t, 'finish')}>
+                      ✓ Selesai
+                    </button>
+                    <button type="button" className="fms-btn-secondary" disabled={busy} onClick={() => timerAction(t, 'cancel')}>
+                      Batalkan Timer
+                    </button>
+                  </>
                 ) : null}
               </div>
             </div>
@@ -630,7 +748,7 @@ export const PpmTugasSection: React.FC<Props> = ({ snap, isAdmin, userName, onNa
           Cetak Rekap A4
         </button>
         <small style={{ alignSelf: 'center' }}>
-          Status Selesai otomatis dari realisasi form PPM. HVAC = PPM HVAC, Electrical = PPM PANEL &amp; MEP, Sipil = PPM SIPIL.
+          Status Selesai otomatis dari realisasi form PPM. Pilihan kategori: HVAC = PPM HVAC, SIPIL = PPM SIPIL, MEP = PPM MEP, ELECTRICAL = PPM PANEL (tim Electrical menangani MEP + PANEL).
         </small>
       </div>
     </div>
