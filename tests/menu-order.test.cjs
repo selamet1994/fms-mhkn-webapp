@@ -114,4 +114,18 @@ check('Tugas Saya membuka panel yang sama dan chip melayang lama hilang', () => 
   assert.ok(!quick.includes('title="Tugas Saya Hari Ini'), 'chip melayang Tugas Saya lama harus hilang (pindah, bukan dobel)');
 });
 
+check('navigasi bawah: Home, Ceklis, Laporan, Tugas Saya, Menu (Biomedis hanya di sidebar)', () => {
+  const start = legacy.indexOf('_e=[{id:`dashboard`,label:`Home`');
+  assert.ok(start >= 0, 'definisi navigasi bawah _e tidak ditemukan');
+  const seg = legacy.slice(start, legacy.indexOf('],ve=', start));
+  const ids = ['dashboard', 'daily-checklist', 'reports', 'tugas-saya'].map((id) => seg.indexOf(`{id:\`${id}\``));
+  assert.ok(ids.every((i) => i >= 0), 'item navigasi bawah hilang');
+  assert.deepEqual(ids, [...ids].sort((a, b) => a - b), 'urutan navigasi bawah salah');
+  assert.ok(seg.includes('label:`Tugas Saya`'), 'label Tugas Saya harus ada di navigasi bawah');
+  assert.ok(!seg.includes('`biomedis`') && !seg.includes('label:`Biomedis`'), 'Biomedis tidak boleh lagi di navigasi bawah');
+  assert.ok(menu.includes('{id:`biomedis`,label:`Biomedis`'), 'kelompok Biomedis sidebar harus tetap ada');
+  assert.ok(legacy.includes('onClick:()=>he(e.id)'), 'klik navigasi bawah harus lewat handler he (tugas-saya membuka panel)');
+});
+
 console.log(`\n${passed} test lulus.`);
+
