@@ -2948,3 +2948,24 @@ body.fms-tugas-page-open #root main > *:not(.fms-tugas-page-host){display:none!i
 html.dark .fms-tugas-page-shell{background:#0f172a;color:#f1f5f9;border-color:#1e293b}
 html.dark .fms-tugas-page-header p{color:#94a3b8}
 @media (max-width:640px){.fms-tugas-page-shell{padding:16px 14px;border-radius:16px}.fms-tugas-summary{grid-template-columns:1fr}}
+/* Kartu ceklis Tugas Saya: nama sistem belum (menonjol) + sudah (chip hijau, bisa dilipat) */
+.fms-ceklis-status{display:flex;flex-direction:column;gap:6px;margin-top:8px;padding:9px 11px;border-radius:10px}
+.fms-ceklis-belum{background:#fffbeb;border:1px solid #f59e0b}
+.fms-ceklis-lengkap{background:#ecfdf5;border:1px solid #34d399}
+.fms-ceklis-status-label{font-size:12px;font-weight:800;color:#92400e}
+.fms-ceklis-lengkap .fms-ceklis-status-label{color:#065f46}
+.fms-ceklis-chips{display:flex;flex-wrap:wrap;gap:5px}
+.fms-ceklis-chip{font-size:11px;font-weight:700;line-height:1.35;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.fms-ceklis-chip.belum{background:#fef3c7;color:#92400e;border:1px solid #fbbf24}
+.fms-ceklis-chip.sudah{background:#dcfce7;color:#166534;border:1px solid #86efac}
+.fms-ceklis-sudah{margin-top:8px}
+.fms-ceklis-sudah summary{cursor:pointer;font-size:12px;font-weight:800;color:#047857;padding:2px 0}
+.fms-ceklis-sudah .fms-ceklis-chips{margin-top:6px}
+html.dark .fms-ceklis-belum{background:rgba(120,53,15,.35);border-color:#b45309}
+html.dark .fms-ceklis-lengkap{background:rgba(6,78,59,.35);border-color:#059669}
+html.dark .fms-ceklis-status-label{color:#fcd34d}
+html.dark .fms-ceklis-lengkap .fms-ceklis-status-label{color:#6ee7b7}
+html.dark .fms-ceklis-chip.belum{background:rgba(146,64,14,.45);color:#fde68a;border-color:#b45309}
+html.dark .fms-ceklis-chip.sudah{background:rgba(22,101,52,.4);color:#bbf7d0;border-color:#15803d}
+html.dark .fms-ceklis-sudah summary{color:#34d399}
+@media (max-width:640px){.fms-ceklis-chip{font-size:10.5px;padding:2px 7px}}

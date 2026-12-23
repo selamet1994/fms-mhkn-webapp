@@ -170,6 +170,67 @@ function navigateToView(view: string): void {
   }
 }
 
+// 20 sistem ceklis harian (kode + nama pendek sama dengan menu Ceklis
+// Harian legacy) agar kartu Tugas Saya bisa menyebut nama sistem yang
+// sudah dan belum diceklis hari ini, bukan hanya angka 19/20.
+export const CEKLIS_20_SISTEM: Array<{ kode: string; nama: string }> = [
+  { kode: 'GENSET', nama: 'GENSET' },
+  { kode: 'PUTM', nama: 'PUTM' },
+  { kode: 'PUTR', nama: 'PUTR' },
+  { kode: 'PLN_METER', nama: 'PLN METER' },
+  { kode: 'POMPA_SUMPIT', nama: 'POMPA SUMPIT' },
+  { kode: 'FIRE_PUMP', nama: 'FIRE PUMP' },
+  { kode: 'CHILLER', nama: 'CHILLER' },
+  { kode: 'AHU_OT', nama: 'AHU OT 1 & 2' },
+  { kode: 'GWT_PUMP', nama: 'GWT PUMP' },
+  { kode: 'SISTEM_RO', nama: 'SISTEM RO (LT.10 & B1)' },
+  { kode: 'HEAT_PUMP', nama: 'HEAT PUMP' },
+  { kode: 'GAS_MEDIS', nama: 'GAS MEDIS' },
+  { kode: 'UPS_OT', nama: 'UPS OT' },
+  { kode: 'UPS_LT6', nama: 'UPS Lt. 6' },
+  { kode: 'UPS_CATHLAB', nama: 'UPS Cathlab (1×/Mgg)' },
+  { kode: 'ROOFTANK', nama: 'ROOF WATER TANK' },
+  { kode: 'IPAL', nama: 'NETRALISIR' },
+  { kode: 'DEBIT_LIMBAH', nama: 'DEBIT LIMBAH' },
+  { kode: 'GAS_LPG', nama: 'GAS LPG' },
+  { kode: 'AEROCOM', nama: 'AEROCOM' },
+];
+
+const CEKLIS_KATEGORI_ALIAS: Record<string, string> = {
+  NETRALISIR: 'IPAL',
+  ROOF_WATER_TANK: 'ROOFTANK',
+  AHU_OT_1_2: 'AHU_OT',
+  SISTEM_RO_LT_10_B1: 'SISTEM_RO',
+  UPS_LT_6: 'UPS_LT6',
+  UPS_CATHLAB_1_MGG: 'UPS_CATHLAB',
+};
+
+export function normalizeCeklisKategori(raw: unknown): string {
+  const key = String(raw || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return CEKLIS_KATEGORI_ALIAS[key] || key;
+}
+
+export function checklistSystemStatus(
+  records: Array<Record<string, unknown>> | undefined,
+  today: string
+): { done: string[]; pending: string[] } {
+  const doneKode = new Set(
+    (records || [])
+      .filter((c) => !c.isExample && String(c.tanggal || '').slice(0, 10) === today)
+      .map((c) => normalizeCeklisKategori(c.kategori))
+  );
+  const done: string[] = [];
+  const pending: string[] = [];
+  CEKLIS_20_SISTEM.forEach((s) => {
+    if (doneKode.has(s.kode)) done.push(s.nama);
+    else pending.push(s.nama);
+  });
+  return { done, pending };
+}
+
 export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; isAdmin?: boolean; userName?: string }> = ({
   tvMode,
   loggedIn = false,
@@ -617,10 +678,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
 
   const myTasks = useMemo(() => {
     const today = getTodayWibYmd();
-    const todayChk = (snap.dailyChecklistRecords || []).filter(
-      (c) => !c.isExample && String(c.tanggal || '').slice(0, 10) === today
-    );
-    const doneSystems = new Set(todayChk.map((c) => String(c.kategori || '')).filter(Boolean));
+    const chkStatus = checklistSystemStatus(snap.dailyChecklistRecords, today);
     const openTickets = (snap.portalTickets || []).filter((t) => {
       const s = `${t.statusInternalFms || ''} ${t.statusPortal || ''}`.toLowerCase();
       return !s.includes('selesai') && !s.includes('closed') && !s.includes('done');
@@ -632,7 +690,9 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
     const operReports = (snap.reports || []).filter((r) => String(r.status || '').toLowerCase() === 'oper');
     return {
       today,
-      chkCount: doneSystems.size,
+      chkCount: chkStatus.done.length,
+      chkDoneNames: chkStatus.done,
+      chkPendingNames: chkStatus.pending,
       myTickets: (myTickets.length > 0 ? myTickets : openTickets).slice(0, 5),
       isPersonalMatch: myTickets.length > 0,
       openPortalCount: openTickets.length,
@@ -1001,20 +1061,48 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
                 }}
               />
             </React.Suspense>
-            <div className="fms-ops-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <span className="fms-ops-kicker">Ceklis 20 Sistem Hari Ini</span>
-                <strong>{myTasks.chkCount} / 20 sistem terisi</strong>
+            <div className="fms-ops-box">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span className="fms-ops-kicker">Ceklis 20 Sistem Hari Ini</span>
+                  <strong>{myTasks.chkCount} / 20 sistem terisi</strong>
+                </div>
+                <button
+                  type="button"
+                  className="fms-btn-secondary"
+                  onClick={() => {
+                                navigateToView('daily-checklist');
+                  }}
+                >
+                  Isi Ceklis →
+                </button>
               </div>
-              <button
-                type="button"
-                className="fms-btn-secondary"
-                onClick={() => {
-                              navigateToView('daily-checklist');
-                }}
-              >
-                Isi Ceklis →
-              </button>
+              {myTasks.chkPendingNames.length > 0 ? (
+                <div className="fms-ceklis-status fms-ceklis-belum" role="status">
+                  <span className="fms-ceklis-status-label">
+                    ⚠ Belum diceklis ({myTasks.chkPendingNames.length}):
+                  </span>
+                  <span className="fms-ceklis-chips">
+                    {myTasks.chkPendingNames.map((nama) => (
+                      <span key={nama} className="fms-ceklis-chip belum">{nama}</span>
+                    ))}
+                  </span>
+                </div>
+              ) : (
+                <div className="fms-ceklis-status fms-ceklis-lengkap" role="status">
+                  <span className="fms-ceklis-status-label">✓ Semua 20 sistem sudah diceklis hari ini.</span>
+                </div>
+              )}
+              {myTasks.chkDoneNames.length > 0 && (
+                <details className="fms-ceklis-sudah" open>
+                  <summary>✓ Sudah diceklis ({myTasks.chkDoneNames.length})</summary>
+                  <span className="fms-ceklis-chips">
+                    {myTasks.chkDoneNames.map((nama) => (
+                      <span key={nama} className="fms-ceklis-chip sudah">{nama}</span>
+                    ))}
+                  </span>
+                </details>
+              )}
             </div>
 
             <div className="fms-ops-box">
