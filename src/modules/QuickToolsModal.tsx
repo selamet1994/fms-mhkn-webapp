@@ -213,22 +213,46 @@ export function normalizeCeklisKategori(raw: unknown): string {
   return CEKLIS_KATEGORI_ALIAS[key] || key;
 }
 
+// UPS Cathlab diceklis 1x seminggu: bila sudah diisi dalam minggu berjalan
+// (Senin-Minggu, tanggal WIB pada record), ia terpenuhi untuk minggu itu —
+// tidak tampil "Belum diceklis" di hari lain dan capaian bisa 20/20 (100%).
+export const CEKLIS_MINGGUAN_KODE = 'UPS_CATHLAB';
+
+export function weekRangeYmd(today: string): { monday: string; sunday: string } {
+  const d = new Date(`${today}T00:00:00Z`);
+  const dow = d.getUTCDay(); // 0=Minggu
+  const monday = new Date(d.getTime() - ((dow + 6) % 7) * 86400000);
+  const sunday = new Date(monday.getTime() + 6 * 86400000);
+  const ymd = (x: Date) => x.toISOString().slice(0, 10);
+  return { monday: ymd(monday), sunday: ymd(sunday) };
+}
+
 export function checklistSystemStatus(
   records: Array<Record<string, unknown>> | undefined,
   today: string
-): { done: string[]; pending: string[] } {
+): { done: string[]; pending: string[]; cathlabWeekly: boolean; cathlabDate: string } {
+  const clean = (records || []).filter((c) => !c.isExample);
   const doneKode = new Set(
-    (records || [])
-      .filter((c) => !c.isExample && String(c.tanggal || '').slice(0, 10) === today)
+    clean
+      .filter((c) => String(c.tanggal || '').slice(0, 10) === today)
       .map((c) => normalizeCeklisKategori(c.kategori))
   );
+  const { monday, sunday } = weekRangeYmd(today);
+  const cathlabDates = clean
+    .filter((c) => normalizeCeklisKategori(c.kategori) === CEKLIS_MINGGUAN_KODE)
+    .map((c) => String(c.tanggal || '').slice(0, 10))
+    .filter((t) => t >= monday && t <= sunday)
+    .sort();
+  const cathlabDate = cathlabDates.length > 0 ? cathlabDates[cathlabDates.length - 1] : '';
+  const cathlabWeekly = cathlabDate !== '' && !doneKode.has(CEKLIS_MINGGUAN_KODE);
+  if (cathlabDate !== '') doneKode.add(CEKLIS_MINGGUAN_KODE);
   const done: string[] = [];
   const pending: string[] = [];
   CEKLIS_20_SISTEM.forEach((s) => {
     if (doneKode.has(s.kode)) done.push(s.nama);
     else pending.push(s.nama);
   });
-  return { done, pending };
+  return { done, pending, cathlabWeekly, cathlabDate };
 }
 
 export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; isAdmin?: boolean; userName?: string }> = ({
@@ -693,6 +717,8 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
       chkCount: chkStatus.done.length,
       chkDoneNames: chkStatus.done,
       chkPendingNames: chkStatus.pending,
+      chkCathlabWeekly: chkStatus.cathlabWeekly,
+      chkCathlabDate: chkStatus.cathlabDate,
       myTickets: (myTickets.length > 0 ? myTickets : openTickets).slice(0, 5),
       isPersonalMatch: myTickets.length > 0,
       openPortalCount: openTickets.length,
@@ -1029,7 +1055,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
               <div className="fms-tugas-summary">
                 <div className="fms-ops-box">
                   <span className="fms-ops-kicker">Ceklis 20 Sistem Hari Ini</span>
-                  <strong>{myTasks.chkCount} / 20 sistem terisi</strong>
+                  <strong>{myTasks.chkCount} / 20 sistem terisi{myTasks.chkCount === 20 ? ' · 100%' : ''}</strong>
                 </div>
                 <div className="fms-ops-box">
                   <span className="fms-ops-kicker">Tiket Portal Aktif</span>
@@ -1065,7 +1091,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <span className="fms-ops-kicker">Ceklis 20 Sistem Hari Ini</span>
-                  <strong>{myTasks.chkCount} / 20 sistem terisi</strong>
+                  <strong>{myTasks.chkCount} / 20 sistem terisi{myTasks.chkCount === 20 ? ' · 100%' : ''}</strong>
                 </div>
                 <button
                   type="button"
@@ -1090,7 +1116,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
                 </div>
               ) : (
                 <div className="fms-ceklis-status fms-ceklis-lengkap" role="status">
-                  <span className="fms-ceklis-status-label">✓ Semua 20 sistem sudah diceklis hari ini.</span>
+                  <span className="fms-ceklis-status-label">{myTasks.chkCathlabWeekly ? '✓ Semua 20 sistem terpenuhi (100%) — UPS Cathlab mingguan sudah diisi minggu ini.' : '✓ Semua 20 sistem sudah diceklis hari ini.'}</span>
                 </div>
               )}
               {myTasks.chkDoneNames.length > 0 && (
@@ -1098,7 +1124,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
                   <summary>✓ Sudah diceklis ({myTasks.chkDoneNames.length})</summary>
                   <span className="fms-ceklis-chips">
                     {myTasks.chkDoneNames.map((nama) => (
-                      <span key={nama} className="fms-ceklis-chip sudah">{nama}</span>
+                      <span key={nama} className="fms-ceklis-chip sudah">{nama}{myTasks.chkCathlabWeekly && nama.startsWith('UPS Cathlab') ? ` ✓ minggu ini (${myTasks.chkCathlabDate})` : ''}</span>
                     ))}
                   </span>
                 </details>
