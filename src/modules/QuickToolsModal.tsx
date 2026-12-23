@@ -72,14 +72,78 @@ function getSnapshot(): FmsSnapshot {
   }
 }
 
-function triggerLazyHydrationIfNeeded(snap: FmsSnapshot, onUpdated: (next: FmsSnapshot) => void): void {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-  const needsHydration =
+// Halaman Tugas Saya membaca snapshot legacy yang bisa masih kosong bila
+// dibuka sebelum sinkron modul PPM/tiket selesai. Snapshot tidak membawa
+// penanda sinkron, jadi halaman memperbaruinya berkala selama terbuka
+// (pola polling yang sama dengan QR aset) dan indikator memuat dibatasi
+// waktu agar keadaan kosong yang sah tidak tampil memuat selamanya.
+export const TUGAS_POLL_MS = 3000;
+export const TUGAS_LOADING_MAX_POLLS = 5;
+
+export function ppmPlansEmpty(plans: FmsSnapshot['ppmHvacPlans']): boolean {
+  if (!plans) return true;
+  return !Object.values(plans).some((plan) => (plan?.rows || []).length > 0);
+}
+
+export function snapshotNeedsHydration(snap: FmsSnapshot): boolean {
+  return (
     !snap.fmsAssets?.length ||
     !snap.biomedisData ||
     !snap.spoDocuments?.length ||
-    !snap.dailyChecklistRecords?.length;
-  if (!needsHydration) return;
+    !snap.dailyChecklistRecords?.length ||
+    !snap.portalTickets?.length ||
+    (ppmPlansEmpty(snap.ppmHvacPlans) &&
+      ppmPlansEmpty(snap.ppmMepPlans) &&
+      ppmPlansEmpty(snap.ppmPanelPlans) &&
+      ppmPlansEmpty(snap.ppmSipilPlans))
+  );
+}
+
+export function tugasSnapshotHasData(snap: FmsSnapshot): boolean {
+  return Boolean(
+    snap.portalTickets?.length ||
+      !ppmPlansEmpty(snap.ppmHvacPlans) ||
+      !ppmPlansEmpty(snap.ppmMepPlans) ||
+      !ppmPlansEmpty(snap.ppmPanelPlans) ||
+      !ppmPlansEmpty(snap.ppmSipilPlans)
+  );
+}
+
+export function tugasSnapshotSignature(snap: FmsSnapshot): string {
+  let ppmUnits = 0;
+  let ppmDone = 0;
+  [snap.ppmHvacPlans, snap.ppmMepPlans, snap.ppmPanelPlans, snap.ppmSipilPlans].forEach((plans) => {
+    Object.values(plans || {}).forEach((plan) => {
+      (plan?.rows || []).forEach((row) => {
+        (row.units || []).forEach((unit) => {
+          ppmUnits += 1;
+          if (unit.waktuSelesai || unit.tanggalRealisasi) ppmDone += 1;
+        });
+      });
+    });
+  });
+  const portalOpen = (snap.portalTickets || []).filter((ticket) => {
+    const status = `${ticket.statusInternalFms || ''} ${ticket.statusPortal || ''}`.toLowerCase();
+    return !status.includes('selesai') && !status.includes('closed') && !status.includes('done');
+  }).length;
+  return [
+    snap.portalTickets?.length || 0,
+    portalOpen,
+    snap.reports?.length || 0,
+    snap.dailyChecklistRecords?.length || 0,
+    snap.fmsAssets?.length || 0,
+    ppmUnits,
+    ppmDone,
+  ].join(':');
+}
+
+export function shouldShowTugasLoading(state: { hasData: boolean; pollsElapsed: number }): boolean {
+  return !state.hasData && state.pollsElapsed < TUGAS_LOADING_MAX_POLLS;
+}
+
+function triggerLazyHydrationIfNeeded(snap: FmsSnapshot, onUpdated: (next: FmsSnapshot) => void): void {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (!snapshotNeedsHydration(snap)) return;
   const syncFn = (window as unknown as { __FMS_SYNC__?: (opts?: unknown) => Promise<unknown> | void }).__FMS_SYNC__;
   if (typeof syncFn !== 'function') return;
   Promise.resolve(syncFn({ hydrateModules: true, forceModules: false }))
@@ -146,6 +210,7 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
   }, []);
   const [query, setQuery] = useState('');
   const [snap, setSnap] = useState<FmsSnapshot>({});
+  const [tugasLoading, setTugasLoading] = useState(false);
 
   useEffect(() => {
     document.body.classList.toggle('fms-printing-exec-report', reportOpen);
@@ -214,7 +279,11 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
     }
     const cur = getSnapshot();
     setSnap(cur);
-    triggerLazyHydrationIfNeeded(cur, setSnap);
+    setTugasLoading(shouldShowTugasLoading({ hasData: tugasSnapshotHasData(cur), pollsElapsed: 0 }));
+    triggerLazyHydrationIfNeeded(cur, (next) => {
+      setSnap(next);
+      if (tugasSnapshotHasData(next)) setTugasLoading(false);
+    });
     document.body.classList.add('fms-tugas-page-open');
     let host: HTMLElement | null = null;
     const ensureHost = () => {
@@ -229,11 +298,31 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
     };
     ensureHost();
     const timer = window.setInterval(ensureHost, 600);
+    // Snapshot bisa masih kosong saat halaman dibuka (modul PPM/tiket belum
+    // sinkron) dan hydration modul selesai belakangan tanpa event. Baca
+    // ulang berkala selama halaman terbuka agar angka terisi sendiri tanpa
+    // reload; berhenti total saat halaman ditutup/unmount.
+    let polls = 0;
+    let lastSignature = tugasSnapshotSignature(cur);
+    const pollTimer = window.setInterval(() => {
+      polls += 1;
+      const next = getSnapshot();
+      const signature = tugasSnapshotSignature(next);
+      if (signature !== lastSignature) {
+        lastSignature = signature;
+        setSnap(next);
+      }
+      if (!shouldShowTugasLoading({ hasData: tugasSnapshotHasData(next), pollsElapsed: polls })) {
+        setTugasLoading(false);
+      }
+    }, TUGAS_POLL_MS);
     return () => {
       window.clearInterval(timer);
+      window.clearInterval(pollTimer);
       document.body.classList.remove('fms-tugas-page-open');
       host?.remove();
       setTugasHost(null);
+      setTugasLoading(false);
     };
   }, [tugasPageOpen]);
 
@@ -866,6 +955,17 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
                   ← Home
                 </button>
               </div>
+              {tugasLoading && (
+                <div
+                  className="fms-ops-box"
+                  role="status"
+                  aria-live="polite"
+                  style={{ marginBottom: 14, border: '1px solid rgba(14,165,233,0.45)', background: 'rgba(14,165,233,0.10)' }}
+                >
+                  <strong>⏳ Memuat data…</strong>
+                  <small>Angka PPM &amp; tiket portal akan terisi otomatis begitu sinkron selesai — tidak perlu reload, dan angka 0 saat ini bukan berarti tidak connect.</small>
+                </div>
+              )}
               <div className="fms-tugas-summary">
                 <div className="fms-ops-box">
                   <span className="fms-ops-kicker">Ceklis 20 Sistem Hari Ini</span>

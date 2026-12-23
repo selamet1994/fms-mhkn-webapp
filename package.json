@@ -12,7 +12,8 @@
     "test:ceklis-jam": "node tests/daily-checklist-created-time.test.cjs",
     "test:menu": "node tests/menu-order.test.cjs",
     "test:inventaris": "node tests/label-inventaris.test.cjs",
-    "test:ppm-timer": "node tests/ppm-timer.test.cjs"
+    "test:ppm-timer": "node tests/ppm-timer.test.cjs",
+    "test:tugas-muat": "node tests/tugas-saya-muat-data.test.cjs"
   },
   "dependencies": {
     "qrcode": "^1.5.4",
