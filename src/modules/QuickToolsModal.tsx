@@ -193,6 +193,22 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
     };
   }, []);
 
+  // Tugas Saya kini menu utama berdiri sendiri di bawah SDM & SPO (bukan sub, bukan chip melayang):
+  // klik menu legacy memanggil pembuka ini, panelnya tetap sama persis.
+  useEffect(() => {
+    const win = window as unknown as { __FMS_OPEN_TUGAS_SAYA__?: () => void };
+    win.__FMS_OPEN_TUGAS_SAYA__ = () => {
+      if (!loggedIn) return;
+      const cur = getSnapshot();
+      setSnap(cur);
+      setTasksOpen(true);
+      triggerLazyHydrationIfNeeded(cur, setSnap);
+    };
+    return () => {
+      delete win.__FMS_OPEN_TUGAS_SAYA__;
+    };
+  }, [loggedIn]);
+
   // KPI Keandalan Utilitas adalah halaman menu biasa (view
   // kpi-keandalan-utilitas): isi KPI dirender penuh di area konten utama
   // legacy (<main>), sidebar tetap tampil, tanpa pop-up/overlay.
@@ -321,13 +337,6 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
     setSnap(cur);
     setReportOpen(false);
     setMonthlyReportOpen(true);
-    triggerLazyHydrationIfNeeded(cur, setSnap);
-  };
-
-  const openTasks = () => {
-    const cur = getSnapshot();
-    setSnap(cur);
-    setTasksOpen(true);
     triggerLazyHydrationIfNeeded(cur, setSnap);
   };
 
@@ -530,26 +539,6 @@ export const QuickToolsOverlay: React.FC<{ tvMode: boolean; loggedIn?: boolean; 
         }}
         className="fms-quick-tools-bar"
       >
-        {loggedIn && (
-          <button
-            type="button"
-            onClick={openTasks}
-            title="Tugas Saya Hari Ini (PPM HVAC/Electrical/Sipil, Ceklis, Tiket Portal & Operan)"
-            style={{
-              border: '1px solid rgba(56,189,248,0.45)',
-              background: 'rgba(12,74,110,0.85)',
-              color: '#e0f2fe',
-              borderRadius: 999,
-              padding: '5px 11px',
-              fontSize: 11.5,
-              fontWeight: 700,
-              cursor: 'pointer',
-              backdropFilter: 'blur(8px)',
-            }}
-          >
-            Tugas Saya
-          </button>
-        )}
         {loggedIn && currentView === 'fms-assets' && (
           <button
             type="button"

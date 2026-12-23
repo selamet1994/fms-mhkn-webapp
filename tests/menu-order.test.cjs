@@ -26,10 +26,11 @@ function groupIndex(id, label) {
   return idx;
 }
 
-check('urutan kelompok persis pratinjau: Home, SDM & SPO, Operasional, Utilitas & Energi, Inventaris & PPM, Biomedis, Tiket Portal', () => {
+check('urutan menu utama: Home, SDM & SPO, Tugas Saya, Operasional, Utilitas & Energi, Inventaris & PPM, Biomedis, Tiket Portal', () => {
   const groups = [
     ['home', 'Home'],
     ['sdm-spo', 'SDM & SPO'],
+    ['tugas-saya', 'Tugas Saya'],
     ['operasional', 'Operasional'],
     ['utilitas', 'Utilitas & Energi'],
     ['aset-ppm', 'Inventaris & PPM'],
@@ -41,13 +42,18 @@ check('urutan kelompok persis pratinjau: Home, SDM & SPO, Operasional, Utilitas 
   assert.deepEqual(positions, sorted, `urutan kelompok salah: ${groups.map((g, i) => `${g[1]}@${positions[i]}`).join(', ')}`);
 });
 
-check('urutan item SDM & SPO: Perpustakaan SPO, Training FMS, Kuis Mingguan', () => {
+check('Tugas Saya menu utama berdiri sendiri di bawah SDM & SPO, bukan sub', () => {
   const start = groupIndex('sdm-spo', 'SDM & SPO');
+  const tugas = groupIndex('tugas-saya', 'Tugas Saya');
   const end = groupIndex('operasional', 'Operasional');
-  const seg = menu.slice(start, end);
+  const seg = menu.slice(start, tugas);
   const items = ['spo', 'training', 'weekly-quiz'].map((id) => seg.indexOf(`{id:\`${id}\``));
   assert.ok(items.every((i) => i >= 0), 'item SDM & SPO hilang');
   assert.deepEqual(items, [...items].sort((a, b) => a - b));
+  assert.ok(!seg.includes('tugas-saya'), 'Tugas Saya tidak boleh jadi item/sub di dalam SDM & SPO');
+  assert.ok(menu.includes('...(e?[{id:`tugas-saya`,label:`Tugas Saya`'), 'Tugas Saya hanya tampil saat login');
+  assert.ok(menu.includes('directView:`tugas-saya`'), 'Tugas Saya harus menu utama directView sejajar Home/Tiket Portal');
+  assert.ok(tugas < end, 'Tugas Saya harus sebelum Operasional');
 });
 
 check('urutan item Operasional, Utilitas & Energi, Biomedis sesuai pratinjau', () => {
@@ -68,7 +74,7 @@ check('urutan item Operasional, Utilitas & Energi, Biomedis sesuai pratinjau', (
 check('semua menu lama tetap ada (tidak ada yang dihapus)', () => {
   const ids = [
     'home', 'sdm-spo', 'operasional', 'utilitas', 'aset-ppm', 'biomedis', 'portal-tickets',
-    'spo', 'training', 'weekly-quiz',
+    'spo', 'training', 'weekly-quiz', 'tugas-saya',
     'reports', 'technical-meeting', 'roster', 'daily-checklist',
     'utilities', 'panel-kwh', 'utility-test', 'tools-ike-sni', 'kpi-keandalan-utilitas',
     'fms-assets', 'ppm-hvac', 'equipment-history', 'inventory', 'permintaan-part',
@@ -97,6 +103,15 @@ check('buka-tutup kelompok tidak mengacak urutan (satu dropdown terbuka, awal te
   assert.ok(legacy.includes('[ae,D]=(0,N.useState)(()=>({}))'), 'status awal kelompok harus tertutup semua');
   assert.ok(legacy.includes('D(t=>({[e.id]:!t?.[e.id]}))'), 'toggle harus membuka satu kelompok saja');
   assert.ok(!legacy.includes('D(t=>({...t,[e.id]:!t?.[e.id]}))'), 'toggle lama multi-terbuka harus hilang');
+});
+
+
+check('Tugas Saya membuka panel yang sama dan chip melayang lama hilang', () => {
+  assert.ok(menu.includes('label:`Tugas Saya`'), 'label Tugas Saya harus ada di menu');
+  assert.ok(legacy.includes('if(e===`tugas-saya`){window.__FMS_OPEN_TUGAS_SAYA__?.();return}'), 'klik Tugas Saya harus membuka panel Tugas Saya');
+  const quick = fs.readFileSync(path.join(__dirname, '..', 'src', 'modules', 'QuickToolsModal.tsx'), 'utf8');
+  assert.ok(quick.includes('__FMS_OPEN_TUGAS_SAYA__'), 'QuickTools harus mendaftarkan pembuka Tugas Saya');
+  assert.ok(!quick.includes('title="Tugas Saya Hari Ini'), 'chip melayang Tugas Saya lama harus hilang (pindah, bukan dobel)');
 });
 
 console.log(`\n${passed} test lulus.`);
